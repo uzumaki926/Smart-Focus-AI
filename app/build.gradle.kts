@@ -12,8 +12,8 @@ android {
         applicationId = "com.smartfocusai.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildFeatures {
@@ -27,6 +27,20 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    buildTypes {
+        getByName("debug") {
+            isMinifyEnabled = false
+        }
+
+        getByName("release") {
+            isMinifyEnabled = false
+
+            // Abhi testing aur doosre phone par install ke liye
+            // debug signing key use hogi.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 }
 
