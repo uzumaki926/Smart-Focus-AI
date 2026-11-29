@@ -34,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -289,10 +291,10 @@ fun SmartFocusApp() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF080A0F)),
+                    .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                WelcomeBranding()
+                SplashWelcomeBranding()
             }
         } else {
             Surface(
@@ -343,7 +345,6 @@ fun SmartFocusApp() {
                             .fillMaxWidth()
                     ) {
                         when (selectedPage) {
-
                             "Focus Timer" -> {
                                 FocusTimerPage(
                                     slots = slots,
@@ -688,6 +689,54 @@ fun cancelDailyNotification(context: Context) {
     )
 
     alarmManager.cancel(pendingIntent)
+}
+
+@Composable
+fun SplashWelcomeBranding() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.smart_focus_logo),
+            contentDescription = "Smart Focus AI Logo",
+            modifier = Modifier.size(250.dp),
+            contentScale = ContentScale.Fit
+        )
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            "WELCOME",
+            color = Color.White,
+            fontSize = 34.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 3.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text("❤️", fontSize = 14.sp)
+            Spacer(Modifier.width(5.dp))
+
+            Text(
+                "made with love by Siddharth",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+
+            Spacer(Modifier.width(5.dp))
+            Text("❤️", fontSize = 14.sp)
+        }
+    }
 }
 
 @Composable
