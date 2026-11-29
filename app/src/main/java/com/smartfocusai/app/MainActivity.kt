@@ -30,9 +30,9 @@ data class AppFeature(
 
 private val featureList = listOf(
     AppFeature("AI Tutor", "🤖", "Your personal study partner"),
+    AppFeature("Focus Timer", "⌛", "Enter your focus zone"),
     AppFeature("Daily Routine", "📅", "Plan your day"),
-    AppFeature("App Usage", "📊", "Understand your usage"),
-    AppFeature("Focus Timer", "⌛", "Enter your focus zone")
+    AppFeature("App Usage", "📊", "Understand your usage")
 )
 
 private val accentColors = listOf(
@@ -54,9 +54,19 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SmartFocusApp() {
-    var selectedPage by remember { mutableStateOf("Home") }
-    var accent by remember { mutableStateOf(accentColors[0].second) }
-    var showSettings by remember { mutableStateOf(false) }
+
+    // App khulte hi Focus Timer page khulega
+    var selectedPage by remember {
+        mutableStateOf("Focus Timer")
+    }
+
+    var accent by remember {
+        mutableStateOf(accentColors[0].second)
+    }
+
+    var showSettings by remember {
+        mutableStateOf(false)
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -72,42 +82,90 @@ fun SmartFocusApp() {
             Column(
                 modifier = Modifier.fillMaxSize()
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    when (selectedPage) {
-                        "Home" -> HomePage(
-                            accent = accent,
-                            onOpen = { selectedPage = it },
-                            onSettings = { showSettings = true }
+
+                // Top Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = 20.dp,
+                            vertical = 15.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            "SMART FOCUS",
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
 
-                        "AI Tutor" -> FeaturePage(
-                            featureList[0], accent
+                        Text(
+                            "YOUR PRODUCTIVITY SPACE",
+                            color = accent,
+                            fontSize = 9.sp,
+                            letterSpacing = 2.sp
                         )
+                    }
 
-                        "Daily Routine" -> FeaturePage(
-                            featureList[1], accent
-                        )
-
-                        "App Usage" -> FeaturePage(
-                            featureList[2], accent
-                        )
-
-                        "Focus Timer" -> FeaturePage(
-                            featureList[3], accent
+                    Box(
+                        modifier = Modifier
+                            .size(45.dp)
+                            .border(
+                                1.dp,
+                                accent.copy(alpha = 0.6f),
+                                CircleShape
+                            )
+                            .background(
+                                cardBg,
+                                CircleShape
+                            )
+                            .clickable {
+                                showSettings = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "⚙",
+                            fontSize = 23.sp,
+                            color = accent
                         )
                     }
                 }
 
+                // Sirf selected feature ka page dikhega
+                Box(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val selectedFeature = featureList.first {
+                        it.name == selectedPage
+                    }
+
+                    FeaturePage(
+                        feature = selectedFeature,
+                        accent = accent
+                    )
+                }
+
+                // Bottom navigation
                 BottomNavigation(
                     selectedPage = selectedPage,
                     accent = accent,
-                    onSelect = { selectedPage = it }
+                    onSelect = {
+                        selectedPage = it
+                    }
                 )
             }
 
+            // Theme settings
             if (showSettings) {
                 AlertDialog(
-                    onDismissRequest = { showSettings = false },
+                    onDismissRequest = {
+                        showSettings = false
+                    },
                     containerColor = cardBg,
                     title = {
                         Text(
@@ -136,7 +194,11 @@ fun SmartFocusApp() {
                                                 CircleShape
                                             )
                                     )
-                                    Spacer(Modifier.width(14.dp))
+
+                                    Spacer(
+                                        Modifier.width(14.dp)
+                                    )
+
                                     Text(
                                         item.first,
                                         color = Color.White
@@ -147,158 +209,16 @@ fun SmartFocusApp() {
                     },
                     confirmButton = {
                         TextButton(
-                            onClick = { showSettings = false }
+                            onClick = {
+                                showSettings = false
+                            }
                         ) {
-                            Text("Close", color = accent)
+                            Text(
+                                "Close",
+                                color = accent
+                            )
                         }
                     }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun HomePage(
-    accent: Color,
-    onOpen: (String) -> Unit,
-    onSettings: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "SMART FOCUS",
-                    color = Color.White,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    "YOUR PRODUCTIVITY SPACE",
-                    color = accent,
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .border(1.dp, accent.copy(alpha = 0.5f), CircleShape)
-                    .background(cardBg, CircleShape)
-                    .clickable { onSettings() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("⚙", fontSize = 23.sp, color = accent)
-            }
-        }
-
-        Spacer(Modifier.height(27.dp))
-
-        Text(
-            "Welcome Back",
-            color = Color.White,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Text(
-            "Choose your space and stay focused",
-            color = muted,
-            fontSize = 13.sp
-        )
-
-        Spacer(Modifier.height(27.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            CircularFeature(
-                featureList[0], accent,
-                onClick = { onOpen("AI Tutor") }
-            )
-            CircularFeature(
-                featureList[1], accent,
-                onClick = { onOpen("Daily Routine") }
-            )
-        }
-
-        Spacer(Modifier.height(18.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            CircularFeature(
-                featureList[2], accent,
-                onClick = { onOpen("App Usage") }
-            )
-            CircularFeature(
-                featureList[3], accent,
-                onClick = { onOpen("Focus Timer") }
-            )
-        }
-
-        Spacer(Modifier.weight(1f))
-
-        Text(
-            "SMALL STEPS • BIG ACHIEVEMENTS",
-            color = accent.copy(alpha = 0.8f),
-            fontSize = 10.sp,
-            letterSpacing = 1.5.sp
-        )
-    }
-}
-
-@Composable
-fun CircularFeature(
-    feature: AppFeature,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable { onClick() }
-    ) {
-        Box(
-            modifier = Modifier
-                .size(145.dp)
-                .border(
-                    width = 1.5.dp,
-                    color = accent.copy(alpha = 0.65f),
-                    shape = CircleShape
-                )
-                .background(cardBg, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(feature.emoji, fontSize = 35.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    feature.name,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "EXPLORE",
-                    color = accent,
-                    fontSize = 9.sp,
-                    letterSpacing = 1.sp
                 )
             }
         }
@@ -317,15 +237,30 @@ fun FeaturePage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+
+        Text(
+            feature.name.uppercase(),
+            color = accent,
+            fontSize = 13.sp,
+            letterSpacing = 3.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(30.dp))
+
+        // Ab ek samay par sirf ek feature ka icon dikhega
         Box(
             modifier = Modifier
-                .size(190.dp)
+                .size(175.dp)
                 .border(
                     2.dp,
                     accent.copy(alpha = 0.7f),
                     CircleShape
                 )
-                .background(cardBg, CircleShape),
+                .background(
+                    cardBg,
+                    CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -352,25 +287,38 @@ fun FeaturePage(
             textAlign = TextAlign.Center
         )
 
-        Spacer(Modifier.height(24.dp))
-
-        Text(
-            "FEATURE COMING SOON",
-            color = accent,
-            fontSize = 12.sp,
-            letterSpacing = 2.sp
-        )
-
         if (feature.name == "Focus Timer") {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(25.dp))
+
             Text(
                 "⌛",
-                fontSize = 48.sp
+                fontSize = 42.sp
             )
+
+            Spacer(Modifier.height(8.dp))
+
             Text(
-                "Your sand hourglass is coming!",
+                "YOUR FOCUS SPACE",
                 color = accent,
-                fontSize = 13.sp
+                fontSize = 12.sp,
+                letterSpacing = 2.sp
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "Sand hourglass timer coming soon",
+                color = muted,
+                fontSize = 12.sp
+            )
+        } else {
+            Spacer(Modifier.height(25.dp))
+
+            Text(
+                "FEATURE COMING SOON",
+                color = accent,
+                fontSize = 12.sp,
+                letterSpacing = 2.sp
             )
         }
     }
@@ -382,11 +330,13 @@ fun BottomNavigation(
     accent: Color,
     onSelect: (String) -> Unit
 ) {
+    // Button order: AI Tutor, Focus Timer,
+    // Daily Routine, App Usage
     val pages = listOf(
-        Triple("AI Tutor", "🤖", "AI"),
+        Triple("AI Tutor", "🤖", "AI Tutor"),
+        Triple("Focus Timer", "⌛", "Focus"),
         Triple("Daily Routine", "📅", "Routine"),
-        Triple("App Usage", "📊", "Usage"),
-        Triple("Focus Timer", "⌛", "Focus")
+        Triple("App Usage", "📊", "Usage")
     )
 
     Row(
@@ -394,17 +344,23 @@ fun BottomNavigation(
             .fillMaxWidth()
             .background(Color(0xFF0D111B))
             .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(
+                horizontal = 7.dp,
+                vertical = 10.dp
+            ),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         pages.forEach { page ->
+
             val selected = selectedPage == page.first
 
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable { onSelect(page.first) }
+                    .clickable {
+                        onSelect(page.first)
+                    }
                     .padding(vertical = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -412,19 +368,28 @@ fun BottomNavigation(
                     modifier = Modifier
                         .size(49.dp)
                         .background(
-                            if (selected) accent.copy(alpha = 0.17f)
-                            else cardBg,
+                            if (selected) {
+                                accent.copy(alpha = 0.17f)
+                            } else {
+                                cardBg
+                            },
                             CircleShape
                         )
                         .border(
                             1.dp,
-                            if (selected) accent
-                            else Color.Transparent,
+                            if (selected) {
+                                accent
+                            } else {
+                                Color.Transparent
+                            },
                             CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(page.second, fontSize = 21.sp)
+                    Text(
+                        page.second,
+                        fontSize = 21.sp
+                    )
                 }
 
                 Spacer(Modifier.height(4.dp))
@@ -432,9 +397,13 @@ fun BottomNavigation(
                 Text(
                     page.third,
                     color = if (selected) accent else muted,
-                    fontSize = 10.sp,
-                    fontWeight = if (selected) FontWeight.Bold
-                    else FontWeight.Normal
+                    fontSize = 9.sp,
+                    fontWeight = if (selected) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Normal
+                    },
+                    textAlign = TextAlign.Center
                 )
             }
         }
