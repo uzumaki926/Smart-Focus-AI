@@ -14,13 +14,12 @@
         tools:ignore="ProtectedPermissions" />
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:allowBackup="true"
+        android:icon="@drawable/smart_focus_logo"
         android:label="Smart Focus AI"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
