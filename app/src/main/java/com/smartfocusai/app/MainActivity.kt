@@ -51,7 +51,6 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SmartFocusApp() {
-
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var showSplash by remember { mutableStateOf(true) }
@@ -79,7 +78,7 @@ fun SmartFocusApp() {
     var selectedSection by remember { mutableStateOf("Morning") }
 
     LaunchedEffect(Unit) {
-        delay(2300)
+        delay(2500)
         showSplash = false
     }
 
@@ -119,7 +118,6 @@ fun SmartFocusApp() {
             }
 
             installedApps.sortBy { it.name.lowercase() }
-
         } catch (_: Exception) {
         }
     }
@@ -147,33 +145,43 @@ fun SmartFocusApp() {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        "SMART FOCUS AI",
-                        color = accent,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.Bold
+                        text = "WELCOME",
+                        color = Color(0xFF2196F3),
+                        fontSize = 42.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 2.sp
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(2.dp))
 
-                    Text(
-                        "Made with love",
-                        color = Color.White,
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text("❤️", fontSize = 17.sp)
 
-                    Text(
-                        "by Siddharth",
-                        color = accent,
-                        fontSize = 19.sp
-                    )
+                        Spacer(Modifier.width(5.dp))
 
-                    Spacer(Modifier.height(25.dp))
+                        Text(
+                            "made with love by",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
 
-                    CircularProgressIndicator(
-                        color = accent,
-                        strokeWidth = 3.dp
-                    )
+                        Spacer(Modifier.width(5.dp))
+
+                        Text(
+                            "Siddharth",
+                            color = Color(0xFF2196F3),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.width(5.dp))
+
+                        Text("❤️", fontSize = 17.sp)
+                    }
                 }
             }
         } else {
@@ -200,6 +208,7 @@ fun SmartFocusApp() {
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
                             )
+
                             Text(
                                 "Stay focused. Stay productive.",
                                 color = Color.LightGray,
@@ -353,10 +362,7 @@ fun SmartFocusApp() {
                                 )
 
                                 if (selectedAccent == index) {
-                                    Text(
-                                        "  ✓",
-                                        color = Color.White
-                                    )
+                                    Text("  ✓", color = Color.White)
                                 }
                             }
                         }
