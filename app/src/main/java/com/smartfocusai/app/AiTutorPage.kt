@@ -1,4 +1,3 @@
-
 package com.smartfocusai.app
 
 import android.content.Context
@@ -104,31 +103,40 @@ fun AiTutorPage(accent: Color) {
         )
     }
 
+    var hasConfirmedWellbeing by remember {
+        mutableStateOf(
+            prefs.getBoolean("wellbeing_confirmed", false)
+        )
+    }
+
     var inputText by remember {
         mutableStateOf("")
     }
 
     val messages = remember {
-        mutableStateListOf<GuruMessage>()
-    }
-
-    LaunchedEffect(userName) {
-        messages.clear()
-
-        if (userName.isBlank()) {
-            messages.add(
-                GuruMessage(
-                    "Namaste bachhe! Main AI Guru Ji hoon. ❤️\n\nBachhe, tera kya naam hai?",
-                    false
+        mutableStateListOf<GuruMessage>().apply {
+            if (userName.isNotBlank()) {
+                add(
+                    GuruMessage(
+                        "Namaste $userName! ❤️\n\nMain AI Guru Ji hoon. Tumhara swagat hai!",
+                        false
+                    )
                 )
-            )
-        } else {
-            messages.add(
-                GuruMessage(
-                    "Namaste $userName! ❤️\n\nMain AI Guru Ji hoon. Tumhara swagat hai! Kuch bhi poochho.",
-                    false
+            } else if (hasConfirmedWellbeing) {
+                add(
+                    GuruMessage(
+                        "का नाम बा तोहार?\nWhat should I call you?",
+                        false
+                    )
                 )
-            )
+            } else {
+                add(
+                    GuruMessage(
+                        "का हाल बा,करेजा?\nHow are you?",
+                        false
+                    )
+                )
+            }
         }
     }
 
@@ -148,6 +156,7 @@ fun AiTutorPage(accent: Color) {
                 )
                 .padding(16.dp)
         ) {
+
             Text(
                 "AI GURU JI",
                 color = accent,
@@ -180,6 +189,7 @@ fun AiTutorPage(accent: Color) {
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+
             items(messages) { item ->
 
                 Row(
@@ -233,63 +243,52 @@ fun AiTutorPage(accent: Color) {
             }
         }
 
-        if (userName.isBlank()) {
-
-            Text(
-                "Apna naam yahan likho:",
-                color = Color.LightGray,
-                fontSize = 12.sp
-            )
-
-            Spacer(Modifier.height(5.dp))
+        if (userName.isBlank() && !hasConfirmedWellbeing) {
 
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Color(0xFF151922),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
 
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = {
-                        Text("Tumhara naam...")
+                Checkbox(
+                    checked = false,
+                    onCheckedChange = { checked ->
+
+                        if (checked && !hasConfirmedWellbeing) {
+
+                            hasConfirmedWellbeing = true
+
+                            prefs.edit()
+                                .putBoolean("wellbeing_confirmed", true)
+                                .apply()
+
+                            messages.add(
+                                GuruMessage(
+                                    "का नाम बा तोहार?\nWhat should I call you?",
+                                    false
+                                )
+                            )
+                        }
                     },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = ImeAction.Done
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = accent,
-                        unfocusedBorderColor = Color.Gray,
-                        cursorColor = accent
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = accent,
+                        uncheckedColor = Color.LightGray,
+                        checkmarkColor = Color.Black
                     )
                 )
 
-                Spacer(Modifier.width(7.dp))
-
-                Button(
-                    onClick = {
-                        val name = inputText.trim()
-
-                        if (name.isNotBlank()) {
-                            userName = name
-
-                            prefs.edit()
-                                .putString("user_name", name)
-                                .apply()
-
-                            inputText = ""
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color.Black
-                    )
-                ) {
-                    Text("OK")
-                }
+                Text(
+                    "मैं बढ़िया हूँ",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
         } else {
@@ -303,7 +302,13 @@ fun AiTutorPage(accent: Color) {
                     onValueChange = { inputText = it },
                     modifier = Modifier.weight(1f),
                     placeholder = {
-                        Text("AI Guru Ji se kuch poochho...")
+                        Text(
+                            if (userName.isBlank()) {
+                                "Apna naam likho..."
+                            } else {
+                                "AI Guru Ji se kuch poochho..."
+                            }
+                        )
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -322,21 +327,45 @@ fun AiTutorPage(accent: Color) {
 
                 Button(
                     onClick = {
-                        val question = inputText.trim()
 
-                        if (question.isNotBlank()) {
-                            messages.add(
-                                GuruMessage(question, true)
-                            )
+                        val text = inputText.trim()
 
-                            val reply = getGuruReply(
-                                question,
-                                userName
-                            )
+                        if (text.isNotBlank()) {
 
-                            messages.add(
-                                GuruMessage(reply, false)
-                            )
+                            if (userName.isBlank()) {
+
+                                userName = text
+
+                                prefs.edit()
+                                    .putString("user_name", text)
+                                    .apply()
+
+                                messages.add(
+                                    GuruMessage(text, true)
+                                )
+
+                                messages.add(
+                                    GuruMessage(
+                                        "स्वागत बा, $text! ❤️\n\nअब बताव, आज का सीखल चाहत बाड़ऽ?",
+                                        false
+                                    )
+                                )
+
+                            } else {
+
+                                messages.add(
+                                    GuruMessage(text, true)
+                                )
+
+                                val reply = getGuruReply(
+                                    text,
+                                    userName
+                                )
+
+                                messages.add(
+                                    GuruMessage(reply, false)
+                                )
+                            }
 
                             inputText = ""
                         }
@@ -357,9 +386,19 @@ fun AiTutorPage(accent: Color) {
             "❤️ made with love by Siddharth ❤️",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 5.dp),
+                .padding(bottom = 2.dp),
             color = Color.Gray,
             fontSize = 10.sp
+        )
+
+        Text(
+            "एहिजा बेईमानी ना चली बाबु!",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 5.dp),
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold
         )
     }
 }
