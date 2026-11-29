@@ -12,6 +12,19 @@ class TimerNotificationReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
 
+        val prefs = context.getSharedPreferences(
+            FocusSchedulePrefs.PREFS,
+            Context.MODE_PRIVATE
+        )
+
+        if (!prefs.getBoolean(FocusSchedulePrefs.ENABLED, false)) {
+            return
+        }
+
+        val hour = prefs.getInt(FocusSchedulePrefs.HOUR, 8)
+        val minute = prefs.getInt(FocusSchedulePrefs.MINUTE, 0)
+        val duration = prefs.getInt(FocusSchedulePrefs.DURATION, 25)
+
         val manager = context.getSystemService(
             Context.NOTIFICATION_SERVICE
         ) as NotificationManager
@@ -43,11 +56,16 @@ class TimerNotificationReceiver : BroadcastReceiver() {
         )
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Smart Focus AI")
-            .setContentText("Tumhara scheduled focus time aa gaya hai. App kholo aur Start dabao.")
+            .setContentText(
+                "Tumhara $duration minute ka focus time aa gaya hai. App kholo aur Start dabao."
+            )
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
 
         manager.notify(1001, notification)
+
+        // Schedule the next day's notification.
+        scheduleDailyNotification(context, hour, minute)
     }
 }
