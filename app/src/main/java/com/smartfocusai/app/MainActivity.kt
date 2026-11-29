@@ -6,10 +6,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +28,8 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -91,7 +96,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SmartFocusApp() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+
     val prefs = remember {
         context.getSharedPreferences(
             FocusSchedulePrefs.PREFS,
@@ -104,19 +110,25 @@ fun SmartFocusApp() {
     var selectedAccent by remember {
         mutableIntStateOf(prefs.getInt("accent", 0).coerceIn(0, 5))
     }
+
     var showThemeDialog by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var selectedSlot by remember { mutableIntStateOf(0) }
 
     val accent = accentOptions[selectedAccent].second
 
+    // Purane multi-app slots ko bhi single-app slots mein convert karta hai.
     val slots = remember {
         List(6) { index ->
             mutableStateListOf<String>().apply {
-                addAll(
-                    prefs.getStringSet("slot_$index", emptySet())
-                        ?: emptySet()
-                )
+                val savedApps = prefs.getStringSet(
+                    "slot_$index",
+                    emptySet()
+                ) ?: emptySet()
+
+                savedApps.sorted().firstOrNull()?.let {
+                    add(it)
+                }
             }
         }
     }
@@ -318,10 +330,25 @@ fun SmartFocusApp() {
                             "Focus Timer" -> {
                                 FocusTimerPage(
                                     slots = slots,
+                                    installedApps = installedApps,
                                     accent = accent,
                                     onSlotClick = {
                                         selectedSlot = it
                                         showAppPicker = true
+                                    },
+                                    onOpenSlot = { index ->
+                                        val packageName =
+                                            slots[index].firstOrNull()
+
+                                        val launchIntent =
+                                            packageName?.let {
+                                                context.packageManager
+                                                    .getLaunchIntentForPackage(it)
+                                            }
+
+                                        if (launchIntent != null) {
+                                            context.startActivity(launchIntent)
+                                        }
                                     }
                                 )
                             }
@@ -503,61 +530,81 @@ fun SmartFocusApp() {
                 containerColor = Color(0xFF151922),
                 title = {
                     Text(
-                        "Slot ${selectedSlot + 1} - Choose Apps",
+                        "Slot ${selectedSlot + 1}",
                         color = Color.White
                     )
                 },
                 text = {
                     Column {
-                        Text(
-                            "Select the apps you want in this slot.",
-                            color = Color.LightGray,
-                            fontSize = 12.sp
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
-                        if (installedApps.isEmpty()) {
+                        if (slots[selectedSlot].isNotEmpty()) {
                             Text(
-                                "Apps load nahi hui hain. Thodi der baad dobara kholo.",
-                                color = Color.White
+                                "Is slot mein pehle se ek app hai. Nayi app add karne se pehle purani app remove karo.",
+                                color = Color.LightGray,
+                                fontSize = 13.sp
                             )
-                        }
 
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 400.dp)
-                        ) {
-                            items(
-                                installedApps,
-                                key = { it.packageName }
-                            ) { app ->
-                                val checked =
-                                    slots[selectedSlot].contains(app.packageName)
+                            Spacer(Modifier.height(12.dp))
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { value ->
-                                            if (value && !checked) {
-                                                slots[selectedSlot].add(app.packageName)
-                                            } else if (!value) {
-                                                slots[selectedSlot].remove(app.packageName)
-                                            }
-                                        },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = accent
+                            Button(
+                                onClick = {
+                                    slots[selectedSlot].clear()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFB83232),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("REMOVE CURRENT APP")
+                            }
+                        } else {
+                            Text(
+                                "Choose one app for this slot.",
+                                color = Color.LightGray,
+                                fontSize = 12.sp
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            if (installedApps.isEmpty()) {
+                                Text(
+                                    "Apps load nahi hui hain. Thodi der baad dobara kholo.",
+                                    color = Color.White
+                                )
+                            }
+
+                            LazyColumn(
+                                modifier = Modifier.heightIn(max = 400.dp)
+                            ) {
+                                items(
+                                    installedApps,
+                                    key = { it.packageName }
+                                ) { app ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = false,
+                                            onClick = {
+                                                if (slots[selectedSlot].isEmpty()) {
+                                                    slots[selectedSlot].add(app.packageName)
+                                                    showAppPicker = false
+                                                }
+                                            },
+                                            colors = RadioButtonDefaults.colors(
+                                                selectedColor = accent,
+                                                unselectedColor = Color.LightGray
+                                            )
                                         )
-                                    )
 
-                                    Text(
-                                        app.name,
-                                        color = Color.White
-                                    )
+                                        Text(
+                                            app.name,
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -567,7 +614,7 @@ fun SmartFocusApp() {
                     TextButton(
                         onClick = { showAppPicker = false }
                     ) {
-                        Text("Done", color = accent)
+                        Text("Close", color = accent)
                     }
                 }
             )
@@ -718,9 +765,12 @@ fun NavigationCircle(
 @Composable
 fun FocusTimerPage(
     slots: List<SnapshotStateList<String>>,
+    installedApps: List<InstalledApp>,
     accent: Color,
-    onSlotClick: (Int) -> Unit
+    onSlotClick: (Int) -> Unit,
+    onOpenSlot: (Int) -> Unit
 ) {
+    val context = LocalContext.current
     val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
 
     var selectedMinutes by remember { mutableIntStateOf(1) }
@@ -886,12 +936,22 @@ fun FocusTimerPage(
             ) {
                 for (column in 0..1) {
                     val index = row * 2 + column
+                    val packageName = slots[index].firstOrNull()
+                    val app = installedApps.firstOrNull {
+                        it.packageName == packageName
+                    }
 
                     OutlinedButton(
-                        onClick = { onSlotClick(index) },
+                        onClick = {
+                            if (packageName == null) {
+                                onSlotClick(index)
+                            } else {
+                                onOpenSlot(index)
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
-                            .height(76.dp),
+                            .height(88.dp),
                         shape = RoundedCornerShape(17.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = Color.White
@@ -900,27 +960,95 @@ fun FocusTimerPage(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                "SLOT ${index + 1}",
-                                color = accent,
-                                fontWeight = FontWeight.Bold
-                            )
+                            if (app != null) {
+                                val iconBitmap = remember(app.packageName) {
+                                    try {
+                                        val drawable = context.packageManager
+                                            .getApplicationIcon(app.packageName)
 
-                            Text(
-                                "${slots[index].size} Apps",
-                                color = Color.LightGray,
-                                fontSize = 11.sp
-                            )
+                                        val width = drawable.intrinsicWidth.coerceAtLeast(1)
+                                        val height = drawable.intrinsicHeight.coerceAtLeast(1)
+
+                                        val bitmap = Bitmap.createBitmap(
+                                            width,
+                                            height,
+                                            Bitmap.Config.ARGB_8888
+                                        )
+
+                                        val canvas = Canvas(bitmap)
+                                        drawable.setBounds(0, 0, width, height)
+                                        drawable.draw(canvas)
+                                        bitmap.asImageBitmap()
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+
+                                if (iconBitmap != null) {
+                                    Image(
+                                        bitmap = iconBitmap,
+                                        contentDescription = app.name,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+
+                                Text(
+                                    app.name,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Text(
+                                    "＋",
+                                    color = accent,
+                                    fontSize = 25.sp
+                                )
+                                Text(
+                                    "EMPTY SLOT",
+                                    color = Color.LightGray,
+                                    fontSize = 10.sp
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(5.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (column in 0..1) {
+                    val index = row * 2 + column
+                    val hasApp = slots[index].isNotEmpty()
+
+                    TextButton(
+                        onClick = {
+                            if (hasApp) {
+                                onSlotClick(index)
+                            } else {
+                                onSlotClick(index)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            if (hasApp) "Remove / Change"
+                            else "Add App",
+                            color = accent,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(3.dp))
         }
 
         Text(
-            "Tap a slot to add apps",
+            "Ek slot = ek app",
             color = Color.LightGray,
             fontSize = 11.sp
         )
