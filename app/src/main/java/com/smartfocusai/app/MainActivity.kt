@@ -1,3 +1,4 @@
+
 package com.smartfocusai.app
 
 import android.Manifest
@@ -455,11 +456,7 @@ fun SmartFocusApp() {
                             }
 
                             "AI Tutor" -> {
-                                PlaceholderPage(
-                                    "AI Tutor",
-                                    "Your AI learning space",
-                                    accent
-                                )
+                                AiTutorPage(accent)
                             }
 
                             "App Usage" -> {
