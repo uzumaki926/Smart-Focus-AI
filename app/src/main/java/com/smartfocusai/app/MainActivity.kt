@@ -1,24 +1,38 @@
 package com.smartfocusai.app
 
-import android.os.Bundle
+import android.Manifest
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
 
 data class InstalledApp(
     val name: String,
@@ -31,6 +45,14 @@ data class RoutineTask(
     val done: Boolean = false
 )
 
+object FocusSchedulePrefs {
+    const val PREFS = "smart_focus_preferences"
+    const val HOUR = "schedule_hour"
+    const val MINUTE = "schedule_minute"
+    const val DURATION = "schedule_duration"
+    const val ENABLED = "schedule_enabled"
+}
+
 private val accentOptions = listOf(
     "Blue" to Color(0xFF448AFF),
     "Purple" to Color(0xFFBB86FC),
@@ -40,9 +62,27 @@ private val accentOptions = listOf(
     "Cyan" to Color(0xFF00BCD4)
 )
 
+private val restrictedPackages = setOf(
+    "com.instagram.android",
+    "com.facebook.katana",
+    "com.facebook.lite",
+    "com.google.android.youtube"
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                200
+            )
+        }
+
         setContent {
             SmartFocusApp()
         }
@@ -52,10 +92,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SmartFocusApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences(
+            FocusSchedulePrefs.PREFS,
+            Context.MODE_PRIVATE
+        )
+    }
 
     var showSplash by remember { mutableStateOf(true) }
     var selectedPage by remember { mutableStateOf("Focus Timer") }
-    var selectedAccent by remember { mutableIntStateOf(0) }
+    var selectedAccent by remember {
+        mutableIntStateOf(prefs.getInt("accent", 0).coerceIn(0, 5))
+    }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var selectedSlot by remember { mutableIntStateOf(0) }
@@ -63,7 +111,14 @@ fun SmartFocusApp() {
     val accent = accentOptions[selectedAccent].second
 
     val slots = remember {
-        List(6) { mutableStateListOf<String>() }
+        List(6) { index ->
+            mutableStateListOf<String>().apply {
+                addAll(
+                    prefs.getStringSet("slot_$index", emptySet())
+                        ?: emptySet()
+                )
+            }
+        }
     }
 
     val installedApps = remember {
@@ -71,11 +126,88 @@ fun SmartFocusApp() {
     }
 
     val tasks = remember {
-        mutableStateListOf<RoutineTask>()
+        mutableStateListOf<RoutineTask>().apply {
+            try {
+                val array = JSONArray(
+                    prefs.getString("routine_tasks", "[]")
+                )
+
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    add(
+                        RoutineTask(
+                            item.getString("section"),
+                            item.getString("title"),
+                            item.optBoolean("done", false)
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     var taskText by remember { mutableStateOf("") }
     var selectedSection by remember { mutableStateOf("Morning") }
+
+    var scheduleHour by remember {
+        mutableStateOf(
+            prefs.getInt(FocusSchedulePrefs.HOUR, 8).toString()
+        )
+    }
+
+    var scheduleMinute by remember {
+        mutableStateOf(
+            prefs.getInt(FocusSchedulePrefs.MINUTE, 0)
+                .toString().padStart(2, '0')
+        )
+    }
+
+    var scheduleDuration by remember {
+        mutableIntStateOf(
+            prefs.getInt(FocusSchedulePrefs.DURATION, 25)
+        )
+    }
+
+    var scheduleEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(FocusSchedulePrefs.ENABLED, false)
+        )
+    }
+
+    // Save selected apps in all six slots.
+    val slotSnapshot = slots.map { it.toList() }
+
+    LaunchedEffect(slotSnapshot) {
+        slots.forEachIndexed { index, apps ->
+            prefs.edit()
+                .putStringSet("slot_$index", apps.toSet())
+                .apply()
+        }
+    }
+
+    // Save daily routine and completed task status.
+    val taskSnapshot = tasks.toList()
+
+    LaunchedEffect(taskSnapshot) {
+        val array = JSONArray()
+
+        tasks.forEach { task ->
+            val item = JSONObject()
+            item.put("section", task.section)
+            item.put("title", task.title)
+            item.put("done", task.done)
+            array.put(item)
+        }
+
+        prefs.edit()
+            .putString("routine_tasks", array.toString())
+            .apply()
+    }
+
+    LaunchedEffect(selectedAccent) {
+        prefs.edit().putInt("accent", selectedAccent).apply()
+    }
 
     LaunchedEffect(Unit) {
         delay(2500)
@@ -84,14 +216,6 @@ fun SmartFocusApp() {
 
     LaunchedEffect(Unit) {
         val pm = context.packageManager
-
-        val blockedPackages = setOf(
-            "com.instagram.android",
-            "com.facebook.katana",
-            "com.facebook.lite",
-            "com.facebook.orca",
-            "com.google.android.youtube"
-        )
 
         try {
             val apps = pm.getInstalledApplications(
@@ -105,7 +229,7 @@ fun SmartFocusApp() {
 
                 if (
                     packageName != context.packageName &&
-                    packageName !in blockedPackages &&
+                    packageName !in restrictedPackages &&
                     pm.getLaunchIntentForPackage(packageName) != null
                 ) {
                     installedApps.add(
@@ -141,51 +265,9 @@ fun SmartFocusApp() {
                     .background(Color(0xFF080A0F)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "WELCOME",
-                        color = Color(0xFF2196F3),
-                        fontSize = 42.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp
-                    )
-
-                    Spacer(Modifier.height(2.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text("❤️", fontSize = 17.sp)
-
-                        Spacer(Modifier.width(5.dp))
-
-                        Text(
-                            "made with love by",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        Spacer(Modifier.width(5.dp))
-
-                        Text(
-                            "Siddharth",
-                            color = Color(0xFF2196F3),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Spacer(Modifier.width(5.dp))
-
-                        Text("❤️", fontSize = 17.sp)
-                    }
-                }
+                WelcomeBranding()
             }
         } else {
-
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = Color(0xFF080A0F)
@@ -195,7 +277,6 @@ fun SmartFocusApp() {
                         .fillMaxSize()
                         .padding(horizontal = 15.dp, vertical = 12.dp)
                 ) {
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -227,7 +308,7 @@ fun SmartFocusApp() {
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
 
                     Box(
                         modifier = Modifier
@@ -253,6 +334,10 @@ fun SmartFocusApp() {
                                     taskText = taskText,
                                     selectedSection = selectedSection,
                                     accent = accent,
+                                    scheduleHour = scheduleHour,
+                                    scheduleMinute = scheduleMinute,
+                                    scheduleDuration = scheduleDuration,
+                                    scheduleEnabled = scheduleEnabled,
                                     onTaskTextChange = {
                                         taskText = it
                                     },
@@ -276,6 +361,50 @@ fun SmartFocusApp() {
                                     },
                                     onDeleteTask = {
                                         tasks.removeAt(it)
+                                    },
+                                    onHourChange = {
+                                        scheduleHour = it.filter { c -> c.isDigit() }
+                                            .take(2)
+                                    },
+                                    onMinuteChange = {
+                                        scheduleMinute = it.filter { c -> c.isDigit() }
+                                            .take(2)
+                                    },
+                                    onDurationChange = {
+                                        scheduleDuration = it
+                                    },
+                                    onSchedule = {
+                                        val hour = scheduleHour.toIntOrNull()
+                                        val minute = scheduleMinute.toIntOrNull()
+
+                                        if (
+                                            hour != null && hour in 0..23 &&
+                                            minute != null && minute in 0..59
+                                        ) {
+                                            prefs.edit()
+                                                .putInt(FocusSchedulePrefs.HOUR, hour)
+                                                .putInt(FocusSchedulePrefs.MINUTE, minute)
+                                                .putInt(FocusSchedulePrefs.DURATION, scheduleDuration)
+                                                .putBoolean(FocusSchedulePrefs.ENABLED, true)
+                                                .apply()
+
+                                            scheduleEnabled = true
+                                            scheduleDailyNotification(
+                                                context,
+                                                hour,
+                                                minute
+                                            )
+                                        }
+                                    },
+                                    onCancelSchedule = {
+                                        cancelDailyNotification(context)
+                                        scheduleEnabled = false
+                                        prefs.edit()
+                                            .putBoolean(
+                                                FocusSchedulePrefs.ENABLED,
+                                                false
+                                            )
+                                            .apply()
                                     }
                                 )
                             }
@@ -311,27 +440,19 @@ fun SmartFocusApp() {
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        NavigationCircle(
-                            "AI", "AI Tutor", selectedPage, accent
-                        ) {
+                        NavigationCircle("AI", "AI Tutor", selectedPage, accent) {
                             selectedPage = "AI Tutor"
                         }
 
-                        NavigationCircle(
-                            "⌛", "Focus", selectedPage, accent
-                        ) {
+                        NavigationCircle("⌛", "Focus", selectedPage, accent) {
                             selectedPage = "Focus Timer"
                         }
 
-                        NavigationCircle(
-                            "✓", "Routine", selectedPage, accent
-                        ) {
+                        NavigationCircle("✓", "Routine", selectedPage, accent) {
                             selectedPage = "Daily Routine"
                         }
 
-                        NavigationCircle(
-                            "▣", "Usage", selectedPage, accent
-                        ) {
+                        NavigationCircle("▣", "Usage", selectedPage, accent) {
                             selectedPage = "App Usage"
                         }
                     }
@@ -412,11 +533,8 @@ fun SmartFocusApp() {
                                 installedApps,
                                 key = { it.packageName }
                             ) { app ->
-
                                 val checked =
-                                    slots[selectedSlot].contains(
-                                        app.packageName
-                                    )
+                                    slots[selectedSlot].contains(app.packageName)
 
                                 Row(
                                     modifier = Modifier
@@ -427,16 +545,10 @@ fun SmartFocusApp() {
                                     Checkbox(
                                         checked = checked,
                                         onCheckedChange = { value ->
-                                            if (value) {
-                                                if (!checked) {
-                                                    slots[selectedSlot].add(
-                                                        app.packageName
-                                                    )
-                                                }
-                                            } else {
-                                                slots[selectedSlot].remove(
-                                                    app.packageName
-                                                )
+                                            if (value && !checked) {
+                                                slots[selectedSlot].add(app.packageName)
+                                            } else if (!value) {
+                                                slots[selectedSlot].remove(app.packageName)
                                             }
                                         },
                                         colors = CheckboxDefaults.colors(
@@ -465,6 +577,102 @@ fun SmartFocusApp() {
     }
 }
 
+fun scheduleDailyNotification(
+    context: Context,
+    hour: Int,
+    minute: Int
+) {
+    val alarmManager = context.getSystemService(
+        Context.ALARM_SERVICE
+    ) as AlarmManager
+
+    val intent = Intent(context, TimerNotificationReceiver::class.java)
+
+    val pendingIntent = PendingIntent.getBroadcast(
+        context,
+        1001,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val calendar = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+
+        if (timeInMillis <= System.currentTimeMillis()) {
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+    }
+
+    alarmManager.setAndAllowWhileIdle(
+        AlarmManager.RTC_WAKEUP,
+        calendar.timeInMillis,
+        pendingIntent
+    )
+}
+
+fun cancelDailyNotification(context: Context) {
+    val alarmManager = context.getSystemService(
+        Context.ALARM_SERVICE
+    ) as AlarmManager
+
+    val intent = Intent(context, TimerNotificationReceiver::class.java)
+
+    val pendingIntent = PendingIntent.getBroadcast(
+        context,
+        1001,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    alarmManager.cancel(pendingIntent)
+}
+
+@Composable
+fun WelcomeBranding() {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            "WELCOME",
+            color = Color(0xFF2196F3),
+            fontSize = 32.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 2.sp
+        )
+
+        Spacer(Modifier.height(2.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text("❤️", fontSize = 13.sp)
+            Spacer(Modifier.width(4.dp))
+
+            Text(
+                "made with love by",
+                color = Color.White,
+                fontSize = 12.sp
+            )
+
+            Spacer(Modifier.width(4.dp))
+
+            Text(
+                "Siddharth",
+                color = Color(0xFF2196F3),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(Modifier.width(4.dp))
+            Text("❤️", fontSize = 13.sp)
+        }
+    }
+}
+
 @Composable
 fun NavigationCircle(
     symbol: String,
@@ -488,14 +696,8 @@ fun NavigationCircle(
             shape = CircleShape,
             contentPadding = PaddingValues(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isSelected)
-                    accent
-                else
-                    Color(0xFF29303D),
-                contentColor = if (isSelected)
-                    Color.Black
-                else
-                    Color.White
+                containerColor = if (isSelected) accent else Color(0xFF29303D),
+                contentColor = if (isSelected) Color.Black else Color.White
             )
         ) {
             Text(
@@ -517,7 +719,7 @@ fun NavigationCircle(
 
 @Composable
 fun FocusTimerPage(
-    slots: List<MutableList<String>>,
+    slots: List<SnapshotStateList<String>>,
     accent: Color,
     onSlotClick: (Int) -> Unit
 ) {
@@ -538,9 +740,15 @@ fun FocusTimerPage(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        WelcomeBranding()
+
+        Spacer(Modifier.height(12.dp))
+
         Text(
             "FOCUS TIMER",
             color = Color.White,
@@ -553,10 +761,7 @@ fun FocusTimerPage(
         Box(
             modifier = Modifier
                 .size(180.dp)
-                .background(
-                    Color(0xFF151922),
-                    CircleShape
-                ),
+                .background(Color(0xFF151922), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -607,11 +812,7 @@ fun FocusTimerPage(
                     },
                     contentPadding = PaddingValues(horizontal = 5.dp)
                 ) {
-                    Text(
-                        "$minutes",
-                        color = accent,
-                        fontSize = 12.sp
-                    )
+                    Text("$minutes", color = accent, fontSize = 12.sp)
                 }
             }
         }
@@ -629,10 +830,7 @@ fun FocusTimerPage(
                 contentColor = Color.Black
             )
         ) {
-            Text(
-                "START FOCUS",
-                fontWeight = FontWeight.Bold
-            )
+            Text("START FOCUS", fontWeight = FontWeight.Bold)
         }
 
         Spacer(Modifier.height(15.dp))
@@ -700,15 +898,28 @@ fun DailyRoutinePage(
     taskText: String,
     selectedSection: String,
     accent: Color,
+    scheduleHour: String,
+    scheduleMinute: String,
+    scheduleDuration: Int,
+    scheduleEnabled: Boolean,
     onTaskTextChange: (String) -> Unit,
     onSectionChange: (String) -> Unit,
     onAddTask: () -> Unit,
     onTaskChange: (Int, Boolean) -> Unit,
-    onDeleteTask: (Int) -> Unit
+    onDeleteTask: (Int) -> Unit,
+    onHourChange: (String) -> Unit,
+    onMinuteChange: (String) -> Unit,
+    onDurationChange: (Int) -> Unit,
+    onSchedule: () -> Unit,
+    onCancelSchedule: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
+        WelcomeBranding()
+
+        Spacer(Modifier.height(10.dp))
+
         Text(
             "DAILY ROUTINE",
             color = Color.White,
@@ -722,33 +933,23 @@ fun DailyRoutinePage(
             fontSize = 12.sp
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            listOf(
-                "Morning",
-                "Afternoon",
-                "Evening",
-                "Night"
-            ).forEach { section ->
-
-                val selected = selectedSection == section
-
+            listOf("Morning", "Afternoon", "Evening", "Night").forEach {
+                section ->
                 TextButton(
                     onClick = { onSectionChange(section) },
                     contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
                     Text(
                         section,
-                        color = if (selected) accent else Color.LightGray,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected)
-                            FontWeight.Bold
-                        else
-                            FontWeight.Normal
+                        color = if (selectedSection == section)
+                            accent else Color.LightGray,
+                        fontSize = 10.sp
                     )
                 }
             }
@@ -771,7 +972,7 @@ fun DailyRoutinePage(
             )
         )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
 
         Button(
             onClick = onAddTask,
@@ -781,10 +982,106 @@ fun DailyRoutinePage(
                 contentColor = Color.Black
             )
         ) {
-            Text("＋  ADD TASK", fontWeight = FontWeight.Bold)
+            Text("＋ ADD TASK", fontWeight = FontWeight.Bold)
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+
+        // Daily focus timer schedule
+        Text(
+            "DAILY FOCUS TIMER SCHEDULE",
+            color = accent,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(5.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = scheduleHour,
+                onValueChange = onHourChange,
+                modifier = Modifier.weight(1f),
+                label = { Text("Hour 0-23") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number
+                )
+            )
+
+            Text(":", color = Color.White)
+
+            OutlinedTextField(
+                value = scheduleMinute,
+                onValueChange = onMinuteChange,
+                modifier = Modifier.weight(1f),
+                label = { Text("Minute") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number
+                )
+            )
+        }
+
+        Spacer(Modifier.height(5.dp))
+
+        Text(
+            "Timer duration",
+            color = Color.White,
+            fontSize = 12.sp
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            listOf(5, 15, 25, 30, 45, 60).forEach { minutes ->
+                TextButton(
+                    onClick = { onDurationChange(minutes) },
+                    contentPadding = PaddingValues(horizontal = 5.dp)
+                ) {
+                    Text(
+                        if (scheduleDuration == minutes)
+                            "✓ $minutes"
+                        else
+                            "$minutes",
+                        color = accent,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        Button(
+            onClick = onSchedule,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = accent,
+                contentColor = Color.Black
+            )
+        ) {
+            Text(
+                if (scheduleEnabled) "UPDATE DAILY SCHEDULE"
+                else "SET DAILY SCHEDULE"
+            )
+        }
+
+        if (scheduleEnabled) {
+            Text(
+                "Daily reminder is scheduled. Timer will not start automatically.",
+                color = Color.LightGray,
+                fontSize = 11.sp
+            )
+
+            TextButton(onClick = onCancelSchedule) {
+                Text("Cancel schedule", color = Color(0xFFFF7777))
+            }
+        }
+
+        Spacer(Modifier.height(5.dp))
 
         val sectionTasks = tasks.indices.filter {
             tasks[it].section == selectedSection
@@ -795,8 +1092,6 @@ fun DailyRoutinePage(
             color = Color.White,
             fontWeight = FontWeight.Bold
         )
-
-        Spacer(Modifier.height(5.dp))
 
         if (sectionTasks.isEmpty()) {
             Text(
@@ -836,10 +1131,7 @@ fun DailyRoutinePage(
                     Text(
                         task.title,
                         modifier = Modifier.weight(1f),
-                        color = if (task.done)
-                            Color.Gray
-                        else
-                            Color.White
+                        color = if (task.done) Color.Gray else Color.White
                     )
 
                     TextButton(
@@ -862,10 +1154,15 @@ fun PlaceholderPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        WelcomeBranding()
+
+        Spacer(Modifier.height(25.dp))
+
         Text(
             title,
             color = accent,
