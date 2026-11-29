@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -24,7 +25,7 @@ private val Background = Color(0xFF080A10)
 private val CardColor = Color(0xFF111620)
 private val MutedText = Color(0xFF929BAA)
 
-private data class Feature(
+data class Feature(
     val title: String,
     val subtitle: String,
     val emoji: String
@@ -93,7 +94,9 @@ fun SmartFocusApp() {
                         Text("Choose Accent Color", color = Color.White)
                     },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             palettes.forEach { palette ->
                                 Row(
                                     modifier = Modifier
@@ -108,10 +111,16 @@ fun SmartFocusApp() {
                                     Box(
                                         modifier = Modifier
                                             .size(25.dp)
-                                            .background(palette.second, CircleShape)
+                                            .background(
+                                                palette.second,
+                                                CircleShape
+                                            )
                                     )
                                     Spacer(Modifier.width(12.dp))
-                                    Text(palette.first, color = Color.White)
+                                    Text(
+                                        palette.first,
+                                        color = Color.White
+                                    )
                                     Spacer(Modifier.weight(1f))
                                     if (accent == palette.second) {
                                         Text("✓", color = palette.second)
@@ -121,7 +130,9 @@ fun SmartFocusApp() {
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = { showSettings = false }) {
+                        TextButton(
+                            onClick = { showSettings = false }
+                        ) {
                             Text("Close", color = accent)
                         }
                     }
@@ -181,7 +192,9 @@ fun HomeScreen(
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
+
         Spacer(Modifier.height(6.dp))
+
         Text(
             "Make today count.",
             fontSize = 15.sp,
@@ -215,11 +228,12 @@ fun HomeScreen(
         Text(
             "SMALL STEPS. BIG ACHIEVEMENTS.",
             modifier = Modifier.fillMaxWidth(),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            textAlign = TextAlign.Center,
             fontSize = 10.sp,
             letterSpacing = 1.5.sp,
             color = MutedText
         )
+
         Spacer(Modifier.height(15.dp))
     }
 }
@@ -240,7 +254,10 @@ fun FeatureCard(
         colors = CardDefaults.cardColors(
             containerColor = CardColor
         ),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f))
+        border = BorderStroke(
+            1.dp,
+            accent.copy(alpha = 0.25f)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -269,7 +286,9 @@ fun FeatureCard(
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
+
                 Spacer(Modifier.height(5.dp))
+
                 Text(
                     feature.subtitle,
                     fontSize = 12.sp,
@@ -307,6 +326,7 @@ fun FeatureScreen(
         Spacer(Modifier.height(65.dp))
 
         Text(feature.emoji, fontSize = 55.sp)
+
         Spacer(Modifier.height(20.dp))
 
         Text(
