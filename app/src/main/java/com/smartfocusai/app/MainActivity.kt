@@ -175,7 +175,6 @@ fun SmartFocusApp() {
         )
     }
 
-    // Save selected apps in all six slots.
     val slotSnapshot = slots.map { it.toList() }
 
     LaunchedEffect(slotSnapshot) {
@@ -186,7 +185,6 @@ fun SmartFocusApp() {
         }
     }
 
-    // Save daily routine and completed task status.
     val taskSnapshot = tasks.toList()
 
     LaunchedEffect(taskSnapshot) {
@@ -723,7 +721,10 @@ fun FocusTimerPage(
     accent: Color,
     onSlotClick: (Int) -> Unit
 ) {
-    var remainingSeconds by remember { mutableIntStateOf(1500) }
+    val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
+
+    var selectedMinutes by remember { mutableIntStateOf(1) }
+    var remainingSeconds by remember { mutableIntStateOf(60) }
     var isRunning by remember { mutableStateOf(false) }
     var completed by remember { mutableStateOf(false) }
 
@@ -799,23 +800,39 @@ fun FocusTimerPage(
 
         Spacer(Modifier.height(8.dp))
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            listOf(5, 15, 25, 30, 45, 60).forEach { minutes ->
-                TextButton(
-                    onClick = {
-                        if (!isRunning) {
-                            remainingSeconds = minutes * 60
-                            completed = false
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 5.dp)
-                ) {
-                    Text("$minutes", color = accent, fontSize = 12.sp)
+        timerOptions.chunked(4).forEach { rowOptions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                rowOptions.forEach { minutes ->
+                    val selected = selectedMinutes == minutes
+
+                    TextButton(
+                        onClick = {
+                            if (!isRunning) {
+                                selectedMinutes = minutes
+                                remainingSeconds = minutes * 60
+                                completed = false
+                            }
+                        },
+                        enabled = !isRunning,
+                        contentPadding = PaddingValues(horizontal = 5.dp)
+                    ) {
+                        Text(
+                            if (selected) "✓ ${minutes}m"
+                            else "${minutes}m",
+                            color = if (selected) accent else Color.LightGray,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected)
+                                FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
                 }
             }
         }
+
+        Spacer(Modifier.height(5.dp))
 
         Button(
             onClick = {
@@ -831,6 +848,24 @@ fun FocusTimerPage(
             )
         ) {
             Text("START FOCUS", fontWeight = FontWeight.Bold)
+        }
+
+        if (isRunning) {
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = {
+                    remainingSeconds += 10 * 60
+                },
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = accent
+                )
+            ) {
+                Text(
+                    "＋ 10 MINUTES",
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         Spacer(Modifier.height(15.dp))
@@ -987,7 +1022,6 @@ fun DailyRoutinePage(
 
         Spacer(Modifier.height(8.dp))
 
-        // Daily focus timer schedule
         Text(
             "DAILY FOCUS TIMER SCHEDULE",
             color = accent,
@@ -1036,12 +1070,13 @@ fun DailyRoutinePage(
         )
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             listOf(5, 15, 25, 30, 45, 60).forEach { minutes ->
                 TextButton(
                     onClick = { onDurationChange(minutes) },
-                    contentPadding = PaddingValues(horizontal = 5.dp)
+                    contentPadding = PaddingValues(horizontal = 3.dp)
                 ) {
                     Text(
                         if (scheduleDuration == minutes)
@@ -1049,7 +1084,7 @@ fun DailyRoutinePage(
                         else
                             "$minutes",
                         color = accent,
-                        fontSize = 12.sp
+                        fontSize = 11.sp
                     )
                 }
             }
