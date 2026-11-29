@@ -2,7 +2,10 @@ package com.smartfocusai.app
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.PendingIntent
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +13,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -37,7 +42,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class InstalledApp(
     val name: String,
@@ -48,6 +56,14 @@ data class RoutineTask(
     val section: String,
     val title: String,
     val done: Boolean = false
+)
+
+data class UsageSession(
+    val appName: String,
+    val packageName: String,
+    val startTime: Long,
+    val endTime: Long,
+    val ongoing: Boolean
 )
 
 object FocusSchedulePrefs {
@@ -78,9 +94,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
+                != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
@@ -117,7 +134,6 @@ fun SmartFocusApp() {
 
     val accent = accentOptions[selectedAccent].second
 
-    // Purane multi-app slots ko bhi single-app slots mein convert karta hai.
     val slots = remember {
         List(6) { index ->
             mutableStateListOf<String>().apply {
@@ -146,6 +162,7 @@ fun SmartFocusApp() {
 
                 for (i in 0 until array.length()) {
                     val item = array.getJSONObject(i)
+
                     add(
                         RoutineTask(
                             item.getString("section"),
@@ -388,12 +405,12 @@ fun SmartFocusApp() {
                                         tasks.removeAt(it)
                                     },
                                     onHourChange = {
-                                        scheduleHour = it.filter { c -> c.isDigit() }
-                                            .take(2)
+                                        scheduleHour =
+                                            it.filter { c -> c.isDigit() }.take(2)
                                     },
                                     onMinuteChange = {
-                                        scheduleMinute = it.filter { c -> c.isDigit() }
-                                            .take(2)
+                                        scheduleMinute =
+                                            it.filter { c -> c.isDigit() }.take(2)
                                     },
                                     onDurationChange = {
                                         scheduleDuration = it
@@ -414,6 +431,7 @@ fun SmartFocusApp() {
                                                 .apply()
 
                                             scheduleEnabled = true
+
                                             scheduleDailyNotification(
                                                 context,
                                                 hour,
@@ -424,6 +442,7 @@ fun SmartFocusApp() {
                                     onCancelSchedule = {
                                         cancelDailyNotification(context)
                                         scheduleEnabled = false
+
                                         prefs.edit()
                                             .putBoolean(
                                                 FocusSchedulePrefs.ENABLED,
@@ -443,11 +462,7 @@ fun SmartFocusApp() {
                             }
 
                             "App Usage" -> {
-                                PlaceholderPage(
-                                    "App Usage",
-                                    "Your app usage information",
-                                    accent
-                                )
+                                UsageReportPage(accent)
                             }
                         }
                     }
@@ -773,20 +788,70 @@ fun FocusTimerPage(
     val context = LocalContext.current
     val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
 
+    val timerPrefs = remember {
+        context.getSharedPreferences(
+            FocusTimerService.PREFS,
+            Context.MODE_PRIVATE
+        )
+    }
+
+    val savedRunning = timerPrefs.getBoolean(
+        FocusTimerService.RUNNING,
+        false
+    )
+
+    val savedEnd = timerPrefs.getLong(
+        FocusTimerService.END_TIME,
+        0L
+    )
+
+    var remainingSeconds by remember {
+        mutableIntStateOf(
+            if (savedRunning && savedEnd > System.currentTimeMillis()) {
+                ((savedEnd - System.currentTimeMillis()) / 1000L)
+                    .toInt().coerceAtLeast(0)
+            } else {
+                60
+            }
+        )
+    }
+
     var selectedMinutes by remember { mutableIntStateOf(1) }
-    var remainingSeconds by remember { mutableIntStateOf(60) }
-    var isRunning by remember { mutableStateOf(false) }
+    var isRunning by remember {
+        mutableStateOf(
+            savedRunning && savedEnd > System.currentTimeMillis()
+        )
+    }
+
     var completed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isRunning) {
-        while (isRunning && remainingSeconds > 0) {
-            delay(1000)
-            remainingSeconds--
-        }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val running = timerPrefs.getBoolean(
+                FocusTimerService.RUNNING,
+                false
+            )
 
-        if (remainingSeconds == 0) {
-            isRunning = false
-            completed = true
+            val endTime = timerPrefs.getLong(
+                FocusTimerService.END_TIME,
+                0L
+            )
+
+            if (running && endTime > 0L) {
+                remainingSeconds =
+                    ((endTime - System.currentTimeMillis()) / 1000L)
+                        .toInt().coerceAtLeast(0)
+
+                isRunning = remainingSeconds > 0
+                completed = false
+            } else {
+                isRunning = false
+                if (remainingSeconds == 0) {
+                    completed = true
+                }
+            }
+
+            delay(500)
         }
     }
 
@@ -874,8 +939,11 @@ fun FocusTimerPage(
                             else "${minutes}m",
                             color = if (selected) accent else Color.LightGray,
                             fontSize = 13.sp,
-                            fontWeight = if (selected)
-                                FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (selected) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            }
                         )
                     }
                 }
@@ -887,6 +955,10 @@ fun FocusTimerPage(
         Button(
             onClick = {
                 if (!isRunning && remainingSeconds > 0) {
+                    FocusTimerService.start(
+                        context,
+                        remainingSeconds
+                    )
                     isRunning = true
                     completed = false
                 }
@@ -905,7 +977,7 @@ fun FocusTimerPage(
 
             OutlinedButton(
                 onClick = {
-                    remainingSeconds += 10 * 60
+                    FocusTimerService.addTime(context, 600)
                 },
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = accent
@@ -966,8 +1038,11 @@ fun FocusTimerPage(
                                         val drawable = context.packageManager
                                             .getApplicationIcon(app.packageName)
 
-                                        val width = drawable.intrinsicWidth.coerceAtLeast(1)
-                                        val height = drawable.intrinsicHeight.coerceAtLeast(1)
+                                        val width =
+                                            drawable.intrinsicWidth.coerceAtLeast(1)
+
+                                        val height =
+                                            drawable.intrinsicHeight.coerceAtLeast(1)
 
                                         val bitmap = Bitmap.createBitmap(
                                             width,
@@ -1005,6 +1080,7 @@ fun FocusTimerPage(
                                     color = accent,
                                     fontSize = 25.sp
                                 )
+
                                 Text(
                                     "EMPTY SLOT",
                                     color = Color.LightGray,
@@ -1026,17 +1102,12 @@ fun FocusTimerPage(
 
                     TextButton(
                         onClick = {
-                            if (hasApp) {
-                                onSlotClick(index)
-                            } else {
-                                onSlotClick(index)
-                            }
+                            onSlotClick(index)
                         },
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            if (hasApp) "Remove / Change"
-                            else "Add App",
+                            if (hasApp) "Remove / Change" else "Add App",
                             color = accent,
                             fontSize = 11.sp
                         )
@@ -1051,6 +1122,362 @@ fun FocusTimerPage(
             "Ek slot = ek app",
             color = Color.LightGray,
             fontSize = 11.sp
+        )
+    }
+}
+
+fun hasUsageAccess(context: Context): Boolean {
+    return try {
+        val appOps = context.getSystemService(
+            Context.APP_OPS_SERVICE
+        ) as AppOpsManager
+
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+
+        mode == AppOpsManager.MODE_ALLOWED
+    } catch (_: Exception) {
+        false
+    }
+}
+
+fun loadTodayUsage(context: Context): List<UsageSession> {
+    if (!hasUsageAccess(context)) return emptyList()
+
+    val calendar = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+
+    val startOfDay = calendar.timeInMillis
+    val now = System.currentTimeMillis()
+
+    val manager = context.getSystemService(
+        Context.USAGE_STATS_SERVICE
+    ) as UsageStatsManager
+
+    val events = try {
+        manager.queryEvents(startOfDay, now)
+    } catch (_: Exception) {
+        return emptyList()
+    }
+
+    val result = mutableListOf<UsageSession>()
+
+    var activePackage: String? = null
+    var activeStart = 0L
+
+    val event = UsageEvents.Event()
+
+    fun addSession(
+        packageName: String,
+        start: Long,
+        end: Long,
+        ongoing: Boolean
+    ) {
+        if (end <= start) return
+        if (packageName == context.packageName) return
+
+        val appName = try {
+            context.packageManager.getApplicationLabel(
+                context.packageManager.getApplicationInfo(
+                    packageName,
+                    0
+                )
+            ).toString()
+        } catch (_: Exception) {
+            packageName
+        }
+
+        result.add(
+            UsageSession(
+                appName = appName,
+                packageName = packageName,
+                startTime = start,
+                endTime = end,
+                ongoing = ongoing
+            )
+        )
+    }
+
+    while (events.hasNextEvent()) {
+        events.getNextEvent(event)
+
+        val packageName = event.packageName ?: continue
+        val timestamp = event.timeStamp
+
+        val isForeground = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        ) {
+            event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+        } else {
+            event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+        }
+
+        val isBackground = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        ) {
+            event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+        } else {
+            event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+        }
+
+        if (isForeground) {
+            if (activePackage != null && activePackage != packageName) {
+                addSession(
+                    activePackage!!,
+                    activeStart,
+                    timestamp,
+                    false
+                )
+            }
+
+            if (activePackage != packageName) {
+                activePackage = packageName
+                activeStart = timestamp
+            }
+        }
+
+        if (isBackground && activePackage == packageName) {
+            addSession(
+                packageName,
+                activeStart,
+                timestamp,
+                false
+            )
+
+            activePackage = null
+            activeStart = 0L
+        }
+    }
+
+    if (activePackage != null && activeStart > 0L) {
+        addSession(
+            activePackage!!,
+            activeStart,
+            now,
+            true
+        )
+    }
+
+    return result.sortedByDescending { it.startTime }
+}
+
+fun formatUsageTime(time: Long): String {
+    return SimpleDateFormat(
+        "dd MMM, hh:mm:ss a",
+        Locale.getDefault()
+    ).format(Date(time))
+}
+
+fun formatDuration(milliseconds: Long): String {
+    val seconds = (milliseconds / 1000L).coerceAtLeast(0L)
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    val remaining = seconds % 60
+
+    return when {
+        hours > 0 -> "${hours}h ${minutes}m ${remaining}s"
+        minutes > 0 -> "${minutes}m ${remaining}s"
+        else -> "${remaining}s"
+    }
+}
+
+@Composable
+fun UsageReportPage(accent: Color) {
+    val context = LocalContext.current
+
+    val sessions = remember {
+        mutableStateListOf<UsageSession>()
+    }
+
+    var accessGranted by remember {
+        mutableStateOf(hasUsageAccess(context))
+    }
+
+    var loading by remember {
+        mutableStateOf(false)
+    }
+
+    fun refreshReport() {
+        accessGranted = hasUsageAccess(context)
+
+        if (accessGranted) {
+            loading = true
+            sessions.clear()
+            sessions.addAll(loadTodayUsage(context))
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshReport()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 5.dp)
+    ) {
+        WelcomeBranding()
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            "APP USAGE & TRACING",
+            color = Color.White,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            "Today's app activity report",
+            color = Color.LightGray,
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        if (!accessGranted) {
+            Text(
+                "Usage Access permission is required to read app activity.",
+                color = Color.LightGray,
+                fontSize = 13.sp
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Button(
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                        )
+                    } catch (_: Exception) {
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = Color.Black
+                )
+            ) {
+                Text("ENABLE USAGE ACCESS")
+            }
+
+            Text(
+                "Settings mein Smart Focus AI ko Usage Access allow karo. Phir app par wapas aakar Refresh dabao.",
+                color = Color.LightGray,
+                fontSize = 12.sp
+            )
+        } else {
+            Button(
+                onClick = { refreshReport() },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = Color.Black
+                )
+            ) {
+                Text(
+                    if (loading) "LOADING..." else "↻ REFRESH REPORT"
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "App sessions: ${sessions.size}",
+                color = accent,
+                fontWeight = FontWeight.Bold
+            )
+
+            if (sessions.isEmpty()) {
+                Text(
+                    "Aaj ki app activity abhi nahi mili. Kuch apps kholkar Refresh karo.",
+                    color = Color.LightGray,
+                    fontSize = 13.sp
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f)
+            ) {
+                items(
+                    sessions,
+                    key = {
+                        "${it.packageName}_${it.startTime}"
+                    }
+                ) { session ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 5.dp)
+                            .background(
+                                Color(0xFF151922),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            session.appName,
+                            color = accent,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Text(
+                            "Start: ${formatUsageTime(session.startTime)}",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+
+                        Text(
+                            if (session.ongoing) {
+                                "End: Currently running"
+                            } else {
+                                "End: ${formatUsageTime(session.endTime)}"
+                            },
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+
+                        Text(
+                            "Duration: ${
+                                formatDuration(
+                                    session.endTime - session.startTime
+                                )
+                            }",
+                            color = Color.LightGray,
+                            fontSize = 12.sp
+                        )
+
+                        if (session.ongoing) {
+                            Text(
+                                "RUNNING NOW",
+                                color = Color(0xFF00D6A0),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(5.dp))
+
+        Text(
+            "Note: Android Usage Events ke hisaab se report banti hai. Kuch system ya manufacturer restrictions ke kaaran events miss ho sakte hain.",
+            color = Color.Gray,
+            fontSize = 10.sp
         )
     }
 }
@@ -1110,8 +1537,11 @@ fun DailyRoutinePage(
                 ) {
                     Text(
                         section,
-                        color = if (selectedSection == section)
-                            accent else Color.LightGray,
+                        color = if (selectedSection == section) {
+                            accent
+                        } else {
+                            Color.LightGray
+                        },
                         fontSize = 10.sp
                     )
                 }
@@ -1207,10 +1637,11 @@ fun DailyRoutinePage(
                     contentPadding = PaddingValues(horizontal = 3.dp)
                 ) {
                     Text(
-                        if (scheduleDuration == minutes)
+                        if (scheduleDuration == minutes) {
                             "✓ $minutes"
-                        else
-                            "$minutes",
+                        } else {
+                            "$minutes"
+                        },
                         color = accent,
                         fontSize = 11.sp
                     )
@@ -1227,8 +1658,11 @@ fun DailyRoutinePage(
             )
         ) {
             Text(
-                if (scheduleEnabled) "UPDATE DAILY SCHEDULE"
-                else "SET DAILY SCHEDULE"
+                if (scheduleEnabled) {
+                    "UPDATE DAILY SCHEDULE"
+                } else {
+                    "SET DAILY SCHEDULE"
+                }
             )
         }
 
