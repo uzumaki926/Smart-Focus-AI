@@ -1,3 +1,4 @@
+
 package com.smartfocusai.app
 
 import android.content.Context
@@ -22,6 +23,68 @@ data class GuruMessage(
     val message: String,
     val isUser: Boolean
 )
+
+private fun getGuruReply(question: String, userName: String): String {
+    val q = question.lowercase().trim()
+
+    return when {
+        q.contains("namaste") || q == "hello" ||
+                q == "hi" || q == "hey" ->
+            "Namaste $userName! ❤️ Kaise ho? Aaj main tumhari kya madad karun?"
+
+        q.contains("kaise ho") || q.contains("how are you") ->
+            "Main bilkul taiyar hoon tumhari madad karne ke liye! 😊 Tum kaise ho?"
+
+        q.contains("tumhara naam") || q.contains("aapka naam") ||
+                q.contains("who are you") ->
+            "Mera naam AI Guru Ji hai! 🙏 Main tumhara AI learning assistant hoon."
+
+        q.contains("tum kaun ho") || q.contains("aap kaun ho") ->
+            "Main AI Guru Ji hoon, $userName! Main tumhe padhai aur naye topics samajhne mein madad kar sakta hoon."
+
+        q.contains("mera naam") || q.contains("what is my name") ->
+            "Tumhara naam $userName hai! 😊"
+
+        q.contains("thank") || q.contains("dhanyavaad") ||
+                q.contains("shukriya") ->
+            "Arey $userName, ismein thanks ki kya baat! ❤️"
+
+        q.contains("bye") || q.contains("good night") ||
+                q.contains("alvida") ->
+            "Theek hai $userName! Apna khayal rakhna. Phir milenge! ❤️"
+
+        q.contains("padhai") || q.contains("study") ||
+                q.contains("kaise padhu") ->
+            "Padhai ke liye ek chhota plan banao:\n\n1. Ek topic chuno.\n2. Use dhyan se samjho.\n3. Apne shabdon mein notes banao.\n4. Aakhir mein revision karo.\n\nRoz thoda-thoda padhna achhi aadat hai! 📚"
+
+        q.contains("math") || q.contains("ganit") ||
+                q.contains("mathematics") ->
+            "Maths ko samajhne ke liye pehle formula ka matlab samjho, phir ek solved example dekho aur uske baad khud practice karo. Koi question bhejo, main samjhane ki koshish karunga! ✏️"
+
+        q.contains("science") || q.contains("vigyan") ->
+            "Science hamare aas-paas ki duniya ko samajhne ka subject hai! Kisi bhi topic ko examples aur chhote experiments ke concept se samajhna aasaan hota hai. 🔬"
+
+        q.contains("computer") || q.contains("coding") ||
+                q.contains("programming") ->
+            "Coding seekhne ke liye basics se shuru karo. Kotlin, Python aur Java popular programming languages hain. Roz ek chhota program samajhne ki practice karo! 💻"
+
+        q.contains("motivate") || q.contains("motivation") ||
+                q.contains("himmat") ->
+            "$userName, har nayi cheez seekhne mein waqt lagta hai. Galti hona bhi seekhne ka hissa hai. Chhote steps lo aur koshish jaari rakho! ❤️"
+
+        q.contains("joke") || q.contains("chutkula") ->
+            "Teacher: Batao, sabse zyada patience kahan chahiye?\nStudent: Internet ke loading hone par! 😂"
+
+        q.contains("help") || q.contains("madad") ->
+            "Bilkul $userName! ❤️ Batao kis cheez mein madad chahiye? Padhai, maths, science ya coding?"
+
+        q.contains("time") || q.contains("samay") ->
+            "Main abhi tumhare phone ka live time check nahi kar sakta. Phone ki status bar mein time dekh sakte ho. 😊"
+
+        else ->
+            "Achha sawal hai, $userName! 😊 Abhi mujhe iska jawab nahi pata. Filhaal main bina internet ke kuch basic sawalon ke jawab de sakta hoon. Google Search aur real AI connection hum baad mein jodenge."
+    }
+}
 
 @Composable
 fun AiTutorPage(accent: Color) {
@@ -62,7 +125,7 @@ fun AiTutorPage(accent: Color) {
         } else {
             messages.add(
                 GuruMessage(
-                    "Namaste $userName! ❤️\n\nMain AI Guru Ji hoon. Tumhara swagat hai!",
+                    "Namaste $userName! ❤️\n\nMain AI Guru Ji hoon. Tumhara swagat hai! Kuch bhi poochho.",
                     false
                 )
             )
@@ -73,9 +136,8 @@ fun AiTutorPage(accent: Color) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF080A0F))
+            .padding(horizontal = 10.dp)
     ) {
-
-        // Header
 
         Column(
             modifier = Modifier
@@ -111,8 +173,6 @@ fun AiTutorPage(accent: Color) {
 
         Spacer(Modifier.height(12.dp))
 
-        // Chat messages
-
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -135,11 +195,8 @@ fun AiTutorPage(accent: Color) {
                         modifier = Modifier
                             .widthIn(max = 290.dp)
                             .background(
-                                if (item.isUser) {
-                                    accent
-                                } else {
-                                    Color(0xFF202633)
-                                },
+                                if (item.isUser) accent
+                                else Color(0xFF202633),
                                 RoundedCornerShape(17.dp)
                             )
                             .padding(13.dp)
@@ -175,8 +232,6 @@ fun AiTutorPage(accent: Color) {
                 }
             }
         }
-
-        // Name input for first-time users
 
         if (userName.isBlank()) {
 
@@ -239,8 +294,6 @@ fun AiTutorPage(accent: Color) {
 
         } else {
 
-            // Chat input - real AI connection will be added later
-
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -269,19 +322,20 @@ fun AiTutorPage(accent: Color) {
 
                 Button(
                     onClick = {
-                        if (inputText.isNotBlank()) {
+                        val question = inputText.trim()
+
+                        if (question.isNotBlank()) {
                             messages.add(
-                                GuruMessage(
-                                    inputText.trim(),
-                                    true
-                                )
+                                GuruMessage(question, true)
+                            )
+
+                            val reply = getGuruReply(
+                                question,
+                                userName
                             )
 
                             messages.add(
-                                GuruMessage(
-                                    "Tumhara message mil gaya, $userName! AI connection agle step mein jodega. Abhi main internet se jawab nahi de sakta.",
-                                    false
-                                )
+                                GuruMessage(reply, false)
                             )
 
                             inputText = ""
