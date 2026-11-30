@@ -110,9 +110,9 @@ private fun usageReportTitle(
     }
 }
 
-// Show hours and minutes only.
+// Hours and minutes only. Seconds are not displayed.
 private fun usageDuration(milliseconds: Long): String {
-    val totalMinutes = (milliseconds.coerceAtLeast(0L) / 60000L)
+    val totalMinutes = milliseconds.coerceAtLeast(0L) / 60000L
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
 
@@ -130,6 +130,14 @@ private fun usageTime(time: Long): String {
     ).format(Date(time))
 }
 
+/*
+ * Builds app sessions from Android usage events.
+ * Android 10+ uses ACTIVITY_RESUMED / ACTIVITY_PAUSED.
+ * Older Android versions use MOVE_TO_FOREGROUND / MOVE_TO_BACKGROUND.
+ *
+ * A per-package activity counter prevents multiple activities belonging
+ * to the same app from being counted as separate overlapping sessions.
+ */
 private fun loadUsageSessions(
     context: Context,
     rangeStart: Long,
@@ -156,8 +164,8 @@ private fun loadUsageSessions(
     }
 
     val sessions = mutableListOf<UsageSession>()
-    var activePackage: String? = null
-    var activeStart = 0L
+    val activeCounts = mutableMapOf<String, Int>()
+    val activeStarts = mutableMapOf<String, Long>()
 
     fun addSession(
         packageName: String,
@@ -191,64 +199,70 @@ private fun loadUsageSessions(
         )
     }
 
-    fun closeActive(timestamp: Long) {
-        val packageName = activePackage ?: return
-
-        addSession(
-            packageName,
-            activeStart,
-            timestamp,
-            false
-        )
-
-        activePackage = null
-        activeStart = 0L
-    }
-
     val event = UsageEvents.Event()
 
     while (events.hasNextEvent()) {
         events.getNextEvent(event)
 
         val packageName = event.packageName ?: continue
-        val timestamp = event.timeStamp
+        if (packageName == context.packageName) continue
 
+        val timestamp = event.timeStamp
         if (timestamp > end) continue
 
-        val foreground =
-            event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
-                (
-                    Build.VERSION.SDK_INT >= 29 &&
-                        event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-                )
+        val foreground: Boolean
+        val background: Boolean
 
-        val background =
-            event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND ||
-                (
-                    Build.VERSION.SDK_INT >= 29 &&
-                        event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
-                )
+        if (Build.VERSION.SDK_INT >= 29) {
+            foreground =
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
 
-        if (foreground) {
-            if (activePackage != null && activePackage != packageName) {
-                closeActive(timestamp)
-            }
+            background =
+                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
+        } else {
+            foreground =
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
 
-            if (activePackage != packageName) {
-                activePackage = packageName
-                activeStart = timestamp
-            }
+            background =
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
         }
 
-        if (background && activePackage == packageName) {
-            closeActive(timestamp)
+        if (foreground) {
+            val oldCount = activeCounts[packageName] ?: 0
+
+            if (oldCount == 0) {
+                activeStarts[packageName] = timestamp
+            }
+
+            activeCounts[packageName] = oldCount + 1
+        }
+
+        if (background) {
+            val oldCount = activeCounts[packageName] ?: 0
+
+            if (oldCount <= 1) {
+                val start = activeStarts.remove(packageName)
+
+                if (start != null) {
+                    addSession(
+                        packageName,
+                        start,
+                        timestamp,
+                        false
+                    )
+                }
+
+                activeCounts.remove(packageName)
+            } else {
+                activeCounts[packageName] = oldCount - 1
+            }
         }
     }
 
-    if (activePackage != null && activeStart > 0L) {
+    activeStarts.forEach { (packageName, start) ->
         addSession(
-            activePackage!!,
-            activeStart,
+            packageName,
+            start,
             end,
             end >= now
         )
@@ -261,13 +275,51 @@ private fun loadUsageSessions(
         .sortedByDescending { it.startTime }
 }
 
-// Use Android's foreground usage statistics for total time.
-// This avoids adding overlapping activity sessions together.
+/*
+ * Calculates total device foreground time by merging overlapping
+ * app sessions. The same moment is counted only once.
+ */
+private fun calculateCombinedUsage(
+    sessions: List<UsageSession>
+): Long {
+    if (sessions.isEmpty()) return 0L
+
+    val intervals = sessions
+        .mapNotNull {
+            val start = it.startTime
+            val end = it.endTime
+            if (end > start) start to end else null
+        }
+        .sortedBy { it.first }
+
+    if (intervals.isEmpty()) return 0L
+
+    var mergedStart = intervals.first().first
+    var mergedEnd = intervals.first().second
+    var total = 0L
+
+    for (index in 1 until intervals.size) {
+        val current = intervals[index]
+
+        if (current.first <= mergedEnd) {
+            mergedEnd = maxOf(mergedEnd, current.second)
+        } else {
+            total += mergedEnd - mergedStart
+            mergedStart = current.first
+            mergedEnd = current.second
+        }
+    }
+
+    total += mergedEnd - mergedStart
+    return total.coerceAtLeast(0L)
+}
+
+// Per-app foreground totals from Android UsageStats.
 private fun loadUsageTotals(
     context: Context,
     rangeStart: Long,
     rangeEnd: Long
-): Map<String, Pair<Long, Int>> {
+): Map<String, Long> {
     if (!hasUsageAccess(context)) return emptyMap()
 
     val now = System.currentTimeMillis()
@@ -289,24 +341,16 @@ private fun loadUsageTotals(
         return emptyMap()
     }
 
-    val result = mutableMapOf<String, Pair<Long, Int>>()
+    val result = mutableMapOf<String, Long>()
 
     stats.forEach { stat ->
         val packageName = stat.packageName ?: return@forEach
         if (packageName == context.packageName) return@forEach
 
-        val old = result[packageName] ?: (0L to 0)
+        val old = result[packageName] ?: 0L
 
-        val launches = if (Build.VERSION.SDK_INT >= 28) {
-            stat.appLaunchCount.coerceAtLeast(0)
-        } else {
-            0
-        }
-
-        result[packageName] = Pair(
-            old.first + stat.totalTimeInForeground.coerceAtLeast(0L),
-            old.second + launches
-        )
+        result[packageName] =
+            old + stat.totalTimeInForeground.coerceAtLeast(0L)
     }
 
     return result
@@ -315,7 +359,7 @@ private fun loadUsageTotals(
 private fun getInstalledLauncherApps(
     context: Context,
     sessions: List<UsageSession>,
-    usageTotals: Map<String, Pair<Long, Int>>
+    usageTotals: Map<String, Long>
 ): List<UsageAppItem> {
     val packageManager = context.packageManager
     val sessionsByPackage = sessions.groupBy { it.packageName }
@@ -339,18 +383,19 @@ private fun getInstalledLauncherApps(
                 val appName = resolveInfo.loadLabel(packageManager).toString()
                 val icon = resolveInfo.loadIcon(packageManager)
 
-                val appSessions = sessionsByPackage[packageName].orEmpty()
+                val appSessions = sessionsByPackage[packageName]
+                    .orEmpty()
                     .sortedByDescending { it.startTime }
 
-                val total = usageTotals[packageName]?.first ?: 0L
-                val launches = usageTotals[packageName]?.second ?: 0
+                val total = usageTotals[packageName] ?: 0L
 
                 UsageAppItem(
                     packageName = packageName,
                     appName = appName,
                     icon = icon,
                     totalDuration = total,
-                    openCount = if (launches > 0) launches else appSessions.size,
+                    // Use recorded sessions instead of unavailable appLaunchCount.
+                    openCount = appSessions.size,
                     sessions = appSessions
                 )
             } catch (_: Exception) {
@@ -878,6 +923,7 @@ fun AdvancedUsageReportPage(accent: Color) {
         )
 
         sessions = newSessions
+
         apps = getInstalledLauncherApps(
             context,
             newSessions,
@@ -897,10 +943,11 @@ fun AdvancedUsageReportPage(accent: Color) {
         refreshUsage()
     }
 
-    val totalDuration = apps.sumOf { it.totalDuration }
+    // Count the combined time only once, even if app sessions overlap.
+    val totalDuration = calculateCombinedUsage(sessions)
 
     // One minute or more: most used.
-    // Less than one minute, including zero: less/unused.
+    // Less than one minute, including zero: less / unused.
     val mostUsedApps = apps.filter {
         it.totalDuration >= 60_000L
     }
@@ -1048,7 +1095,6 @@ fun AdvancedUsageReportPage(accent: Color) {
 
     } else {
 
-        // The entire overview is inside one scrolling list.
         // Date, period, summary and app cards scroll together.
         LazyColumn(
             modifier = Modifier
