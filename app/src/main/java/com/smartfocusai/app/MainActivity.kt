@@ -14,7 +14,6 @@ import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -496,7 +495,7 @@ fun SmartFocusApp() {
                             selectedPage = "Daily Routine"
                         }
 
-                        NavigationCircle("▣", "Usage", selectedPage, accent) {
+                        NavigationCircle("GRID", "Usage", selectedPage, accent) {
                             selectedPage = "App Usage"
                         }
                     }
@@ -750,37 +749,37 @@ fun WelcomeBranding() {
         Text(
             "WELCOME",
             color = Color(0xFF2196F3),
-            fontSize = 32.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 2.sp
+            letterSpacing = 1.sp
         )
 
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(1.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Text("❤️", fontSize = 13.sp)
-            Spacer(Modifier.width(4.dp))
+            Text("❤️", fontSize = 10.sp)
+            Spacer(Modifier.width(3.dp))
 
             Text(
                 "made with love by",
                 color = Color.White,
-                fontSize = 12.sp
+                fontSize = 10.sp
             )
 
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(3.dp))
 
             Text(
                 "Siddharth",
                 color = Color(0xFF2196F3),
-                fontSize = 12.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
 
-            Spacer(Modifier.width(4.dp))
-            Text("❤️", fontSize = 13.sp)
+            Spacer(Modifier.width(3.dp))
+            Text("❤️", fontSize = 10.sp)
         }
     }
 }
@@ -796,6 +795,7 @@ fun NavigationCircle(
     val isSelected = when (label) {
         "Focus" -> selectedPage == "Focus Timer"
         "Routine" -> selectedPage == "Daily Routine"
+        "Usage" -> selectedPage == "App Usage"
         else -> selectedPage == label
     }
 
@@ -812,11 +812,35 @@ fun NavigationCircle(
                 contentColor = if (isSelected) Color.Black else Color.White
             )
         ) {
-            Text(
-                symbol,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
+            if (symbol == "GRID") {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    repeat(2) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            repeat(2) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(
+                                            if (isSelected) Color.Black else Color.White,
+                                            RoundedCornerShape(1.5.dp)
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    symbol,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -1393,7 +1417,7 @@ fun formatDuration(milliseconds: Long): String {
 }
 
 /*
- * Advanced Usage Report is now in AdvancedUsageReports.kt.
+ * Advanced Usage Report is in AdvancedUsageReports.kt.
  * The old UsageReportPage has been replaced by AdvancedUsageReportPage.
  */
 
