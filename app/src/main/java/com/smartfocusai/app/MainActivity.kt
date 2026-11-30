@@ -1196,6 +1196,11 @@ fun hasUsageAccess(context: Context): Boolean {
     }
 }
 
+/*
+ * Reads Android Usage Events.
+ * The query starts one day before midnight so an app that was already
+ * in the foreground at midnight can still be counted from midnight.
+ */
 fun loadTodayUsage(context: Context): List<UsageSession> {
     if (!hasUsageAccess(context)) return emptyList()
 
@@ -1208,13 +1213,15 @@ fun loadTodayUsage(context: Context): List<UsageSession> {
 
     val startOfDay = calendar.timeInMillis
     val now = System.currentTimeMillis()
+    val queryStart = (startOfDay - 24L * 60L * 60L * 1000L)
+        .coerceAtLeast(0L)
 
     val manager = context.getSystemService(
         Context.USAGE_STATS_SERVICE
     ) as UsageStatsManager
 
     val events = try {
-        manager.queryEvents(startOfDay, now)
+        manager.queryEvents(queryStart, now)
     } catch (_: Exception) {
         return emptyList()
     }
@@ -1224,7 +1231,8 @@ fun loadTodayUsage(context: Context): List<UsageSession> {
     var activePackage: String? = null
     var activeStart = 0L
 
-    val event = UsageEvents.Event()
+    // Tracks resumed activities belonging to each package.
+    val activeActivities = mutableMapOf<String, MutableSet<String>>()
 
     fun addSession(
         packageName: String,
@@ -1232,7 +1240,10 @@ fun loadTodayUsage(context: Context): List<UsageSession> {
         end: Long,
         ongoing: Boolean
     ) {
-        if (end <= start) return
+        val clippedStart = maxOf(start, startOfDay)
+        val clippedEnd = minOf(end, now)
+
+        if (clippedEnd <= clippedStart) return
         if (packageName == context.packageName) return
 
         val appName = try {
@@ -1250,18 +1261,42 @@ fun loadTodayUsage(context: Context): List<UsageSession> {
             UsageSession(
                 appName = appName,
                 packageName = packageName,
-                startTime = start,
-                endTime = end,
+                startTime = clippedStart,
+                endTime = clippedEnd,
                 ongoing = ongoing
             )
         )
     }
+
+    fun closeActiveSession(
+        timestamp: Long,
+        ongoing: Boolean = false
+    ) {
+        val packageName = activePackage ?: return
+
+        if (activeStart > 0L) {
+            addSession(
+                packageName,
+                activeStart,
+                timestamp,
+                ongoing
+            )
+        }
+
+        activeActivities[packageName]?.clear()
+        activePackage = null
+        activeStart = 0L
+    }
+
+    val event = UsageEvents.Event()
 
     while (events.hasNextEvent()) {
         events.getNextEvent(event)
 
         val packageName = event.packageName ?: continue
         val timestamp = event.timeStamp
+
+        if (timestamp > now) continue
 
         val isForeground = if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -1283,43 +1318,64 @@ fun loadTodayUsage(context: Context): List<UsageSession> {
 
         if (isForeground) {
             if (activePackage != null && activePackage != packageName) {
-                addSession(
-                    activePackage!!,
-                    activeStart,
-                    timestamp,
-                    false
-                )
+                closeActiveSession(timestamp)
             }
 
             if (activePackage != packageName) {
                 activePackage = packageName
                 activeStart = timestamp
             }
+
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            ) {
+                val activityName = event.className ?: packageName
+
+                activeActivities
+                    .getOrPut(packageName) { mutableSetOf() }
+                    .add(activityName)
+            } else {
+                activeActivities
+                    .getOrPut(packageName) { mutableSetOf() }
+                    .add(packageName)
+            }
         }
 
-        if (isBackground && activePackage == packageName) {
-            addSession(
-                packageName,
-                activeStart,
-                timestamp,
-                false
-            )
+        if (isBackground) {
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
+            ) {
+                val activityName = event.className ?: packageName
 
-            activePackage = null
-            activeStart = 0L
+                activeActivities[packageName]?.remove(activityName)
+
+                if (
+                    activePackage == packageName &&
+                    activeActivities[packageName].isNullOrEmpty()
+                ) {
+                    closeActiveSession(timestamp)
+                }
+            } else {
+                if (activePackage == packageName) {
+                    closeActiveSession(timestamp)
+                }
+
+                activeActivities[packageName]?.clear()
+            }
         }
     }
 
     if (activePackage != null && activeStart > 0L) {
-        addSession(
-            activePackage!!,
-            activeStart,
-            now,
-            true
-        )
+        closeActiveSession(now, ongoing = true)
     }
 
-    return result.sortedByDescending { it.startTime }
+    return result
+        .distinctBy {
+            "${it.packageName}_${it.startTime}_${it.endTime}"
+        }
+        .sortedByDescending { it.startTime }
 }
 
 fun formatUsageTime(time: Long): String {
@@ -1627,10 +1683,11 @@ fun UsageReportPage(accent: Color) {
                                     )
                                 }
 
-                                Icon(
-                                    imageVector = androidx.compose.material.icons.Icons.Default.ChevronRight,
-                                    contentDescription = "View details",
-                                    tint = accent
+                                Text(
+                                    "›",
+                                    color = accent,
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
