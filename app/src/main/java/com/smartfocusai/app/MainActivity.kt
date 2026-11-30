@@ -356,8 +356,8 @@ fun SmartFocusApp() {
                                     slots = slots,
                                     installedApps = installedApps,
                                     accent = accent,
-                                    onSlotClick = {
-                                        selectedSlot = it
+                                    onSlotClick = { index ->
+                                        selectedSlot = index
                                         showAppPicker = true
                                     },
                                     onOpenSlot = { index ->
@@ -365,9 +365,9 @@ fun SmartFocusApp() {
                                             slots[index].firstOrNull()
 
                                         val launchIntent =
-                                            packageName?.let {
+                                            packageName?.let { pkg ->
                                                 context.packageManager
-                                                    .getLaunchIntentForPackage(it)
+                                                    .getLaunchIntentForPackage(pkg)
                                             }
 
                                         if (launchIntent != null) {
@@ -472,7 +472,7 @@ fun SmartFocusApp() {
 
                     Spacer(Modifier.height(6.dp))
 
-                    // Compact bottom navigation bar
+                    // Compact navigation bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -850,6 +850,355 @@ fun NavigationCircle(
             label,
             color = if (isSelected) accent else Color.LightGray,
             fontSize = 9.sp
+        )
+    }
+}
+
+@Composable
+fun FocusTimerPage(
+    slots: List<SnapshotStateList<String>>,
+    installedApps: List<InstalledApp>,
+    accent: Color,
+    onSlotClick: (Int) -> Unit,
+    onOpenSlot: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
+
+    val timerPrefs = remember {
+        context.getSharedPreferences(
+            FocusTimerService.PREFS,
+            Context.MODE_PRIVATE
+        )
+    }
+
+    val savedRunning = timerPrefs.getBoolean(
+        FocusTimerService.RUNNING,
+        false
+    )
+
+    val savedEnd = timerPrefs.getLong(
+        FocusTimerService.END_TIME,
+        0L
+    )
+
+    var remainingSeconds by remember {
+        mutableIntStateOf(
+            if (savedRunning && savedEnd > System.currentTimeMillis()) {
+                ((savedEnd - System.currentTimeMillis()) / 1000L)
+                    .toInt().coerceAtLeast(0)
+            } else {
+                60
+            }
+        )
+    }
+
+    var selectedMinutes by remember { mutableIntStateOf(1) }
+    var isRunning by remember {
+        mutableStateOf(
+            savedRunning && savedEnd > System.currentTimeMillis()
+        )
+    }
+
+    var completed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val running = timerPrefs.getBoolean(
+                FocusTimerService.RUNNING,
+                false
+            )
+
+            val endTime = timerPrefs.getLong(
+                FocusTimerService.END_TIME,
+                0L
+            )
+
+            if (running && endTime > 0L) {
+                remainingSeconds =
+                    ((endTime - System.currentTimeMillis()) / 1000L)
+                        .toInt().coerceAtLeast(0)
+
+                isRunning = remainingSeconds > 0
+                completed = false
+            } else {
+                isRunning = false
+                if (remainingSeconds == 0) {
+                    completed = true
+                }
+            }
+
+            delay(500)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        WelcomeBranding()
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            "FOCUS TIMER",
+            color = Color.White,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Box(
+            modifier = Modifier
+                .size(180.dp)
+                .background(Color(0xFF151922), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    String.format(
+                        "%02d:%02d",
+                        remainingSeconds / 60,
+                        remainingSeconds % 60
+                    ),
+                    color = accent,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "FOCUS TIME",
+                    color = Color.White,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            when {
+                completed -> "Focus session complete!"
+                isRunning -> "Stay focused"
+                else -> "Choose your focus time"
+            },
+            color = Color.LightGray
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        timerOptions.chunked(4).forEach { rowOptions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                rowOptions.forEach { minutes ->
+                    val selected = selectedMinutes == minutes
+
+                    TextButton(
+                        onClick = {
+                            if (!isRunning) {
+                                selectedMinutes = minutes
+                                remainingSeconds = minutes * 60
+                                completed = false
+                            }
+                        },
+                        enabled = !isRunning,
+                        contentPadding = PaddingValues(horizontal = 5.dp)
+                    ) {
+                        Text(
+                            if (selected) "✓ ${minutes}m"
+                            else "${minutes}m",
+                            color = if (selected) accent else Color.LightGray,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(5.dp))
+
+        Button(
+            onClick = {
+                if (!isRunning && remainingSeconds > 0) {
+                    FocusTimerService.start(
+                        context,
+                        remainingSeconds
+                    )
+                    isRunning = true
+                    completed = false
+                }
+            },
+            enabled = !isRunning && remainingSeconds > 0,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = accent,
+                contentColor = Color.Black
+            )
+        ) {
+            Text("START FOCUS", fontWeight = FontWeight.Bold)
+        }
+
+        if (isRunning) {
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = {
+                    FocusTimerService.addTime(context, 600)
+                },
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = accent
+                )
+            ) {
+                Text(
+                    "＋ 10 MINUTES",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(15.dp))
+
+        Text(
+            "YOUR 6 APP SLOTS",
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        for (row in 0..2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (column in 0..1) {
+                    val index = row * 2 + column
+                    val packageName = slots[index].firstOrNull()
+                    val app = installedApps.firstOrNull {
+                        it.packageName == packageName
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (packageName == null) {
+                                onSlotClick(index)
+                            } else {
+                                onOpenSlot(index)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(88.dp),
+                        shape = RoundedCornerShape(17.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (app != null) {
+                                val iconBitmap = remember(app.packageName) {
+                                    try {
+                                        val drawable = context.packageManager
+                                            .getApplicationIcon(app.packageName)
+
+                                        val width =
+                                            drawable.intrinsicWidth.coerceAtLeast(1)
+
+                                        val height =
+                                            drawable.intrinsicHeight.coerceAtLeast(1)
+
+                                        val bitmap = Bitmap.createBitmap(
+                                            width,
+                                            height,
+                                            Bitmap.Config.ARGB_8888
+                                        )
+
+                                        val canvas = Canvas(bitmap)
+                                        drawable.setBounds(0, 0, width, height)
+                                        drawable.draw(canvas)
+                                        bitmap.asImageBitmap()
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+
+                                if (iconBitmap != null) {
+                                    Image(
+                                        bitmap = iconBitmap,
+                                        contentDescription = app.name,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+
+                                Text(
+                                    app.name,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Text(
+                                    "＋",
+                                    color = accent,
+                                    fontSize = 25.sp
+                                )
+
+                                Text(
+                                    "EMPTY SLOT",
+                                    color = Color.LightGray,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (column in 0..1) {
+                    val index = row * 2 + column
+                    val hasApp = slots[index].isNotEmpty()
+
+                    TextButton(
+                        onClick = {
+                            onSlotClick(index)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            if (hasApp) "Remove / Change" else "Add App",
+                            color = accent,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(3.dp))
+        }
+
+        Text(
+            "Ek slot = ek app",
+            color = Color.LightGray,
+            fontSize = 11.sp
         )
     }
 }
