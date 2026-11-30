@@ -5,7 +5,6 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ResolveInfo
 import android.graphics.drawable.Drawable
 import android.provider.Settings
 import android.widget.ImageView
@@ -67,11 +66,10 @@ private fun usageRange(
 
     when (period) {
         UsagePeriod.DAILY -> Unit
-        UsagePeriod.WEEKLY -> calendar.set(
-            Calendar.DAY_OF_WEEK,
-            calendar.firstDayOfWeek
-        )
-        UsagePeriod.MONTHLY -> calendar.set(Calendar.DAY_OF_MONTH, 1)
+        UsagePeriod.WEEKLY ->
+            calendar.set(Calendar.DAY_OF_WEEK, calendar.firstDayOfWeek)
+        UsagePeriod.MONTHLY ->
+            calendar.set(Calendar.DAY_OF_MONTH, 1)
     }
 
     val start = calendar.timeInMillis
@@ -216,14 +214,14 @@ private fun loadUsageForRange(
                 (
                     android.os.Build.VERSION.SDK_INT >= 29 &&
                         event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-                    )
+                )
 
         val background =
             event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND ||
                 (
                     android.os.Build.VERSION.SDK_INT >= 29 &&
                         event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
-                    )
+                )
 
         if (foreground) {
             if (activePackage != null && activePackage != packageName) {
@@ -262,7 +260,6 @@ private fun getInstalledLauncherApps(
     sessions: List<UsageSession>
 ): List<UsageAppItem> {
     val packageManager = context.packageManager
-
     val usageByPackage = sessions.groupBy { it.packageName }
 
     val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -283,6 +280,7 @@ private fun getInstalledLauncherApps(
                 val packageName = resolveInfo.activityInfo.packageName
                 val appName = resolveInfo.loadLabel(packageManager).toString()
                 val icon = resolveInfo.loadIcon(packageManager)
+
                 val appSessions = usageByPackage[packageName].orEmpty()
                     .sortedByDescending { it.startTime }
 
@@ -323,12 +321,10 @@ private fun autoSaveUsageReport(
 
     val now = System.currentTimeMillis()
     val ninetyDays = 90L * 24L * 60L * 60L * 1000L
-
     val updated = JSONArray()
 
     for (i in 0 until oldReports.length()) {
         val old = oldReports.optJSONObject(i) ?: continue
-
         val savedAt = old.optLong("savedAt")
 
         if (now - savedAt > ninetyDays) continue
@@ -395,7 +391,8 @@ private fun UsageAppCard(
     app: UsageAppItem,
     totalDuration: Long,
     index: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val accent = usageAppColors[index % usageAppColors.size]
 
@@ -407,7 +404,7 @@ private fun UsageAppCard(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(105.dp)
             .clip(RoundedCornerShape(18.dp))
@@ -440,9 +437,7 @@ private fun UsageAppCard(
 
             Spacer(Modifier.width(8.dp))
 
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     app.appName,
                     color = Color.White,
@@ -478,8 +473,7 @@ private fun UsageAppCard(
                     .weight(1f)
                     .height(8.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF1B2D54)
-                    )
+                    .background(Color(0xFF1B2D54))
             ) {
                 Box(
                     modifier = Modifier
@@ -493,7 +487,11 @@ private fun UsageAppCard(
             Spacer(Modifier.width(7.dp))
 
             Text(
-                String.format(Locale.getDefault(), "%.1f%%", percentage * 100f),
+                String.format(
+                    Locale.getDefault(),
+                    "%.1f%%",
+                    percentage * 100f
+                ),
                 color = Color.White,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
@@ -609,6 +607,7 @@ fun AdvancedUsageReportPage(accent: Color) {
         loading = false
     }
 
+    // Usage screen opens or date/period changes: update automatically.
     LaunchedEffect(selectedDate, period) {
         refreshUsage()
     }
@@ -621,14 +620,15 @@ fun AdvancedUsageReportPage(accent: Color) {
         it.totalDuration > 0L
     }
 
-    val topApps = apps.take(8)
+    val topApps = apps
+        .filter { it.totalDuration > 0L }
+        .take(8)
 
     val selectedApp = apps.firstOrNull {
         it.packageName == selectedPackage
     }
 
     val displayedApps = if (showAllApps) apps else topApps
-
     val appRows = displayedApps.chunked(2)
 
     Column(
@@ -674,6 +674,7 @@ fun AdvancedUsageReportPage(accent: Color) {
             ) {
                 Text("ENABLE USAGE ACCESS")
             }
+
         } else if (selectedApp != null) {
 
             Spacer(Modifier.height(8.dp))
