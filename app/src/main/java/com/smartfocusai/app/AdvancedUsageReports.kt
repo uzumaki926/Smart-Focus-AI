@@ -1,3 +1,4 @@
+
 package com.smartfocusai.app
 
 import android.app.DatePickerDialog
@@ -121,15 +122,11 @@ private fun usageDuration(milliseconds: Long): String {
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
 
-    return if (hours > 0L) {
-        "${hours}h ${minutes}m"
-    } else {
-        "${minutes}m"
-    }
+    return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
 }
 
 /*
- * App foreground sessions are retained for locally saved reports.
+ * Read foreground sessions from Android usage events.
  */
 private fun loadUsageSessions(
     context: Context,
@@ -169,6 +166,7 @@ private fun loadUsageSessions(
 
         val clippedStart = maxOf(start, rangeStart)
         val clippedEnd = minOf(finish, end)
+
         if (clippedEnd <= clippedStart) return
 
         val appName = try {
@@ -218,9 +216,11 @@ private fun loadUsageSessions(
 
         if (foreground) {
             val oldCount = activeCounts[packageName] ?: 0
+
             if (oldCount == 0) {
                 activeStarts[packageName] = timestamp
             }
+
             activeCounts[packageName] = oldCount + 1
         }
 
@@ -229,9 +229,11 @@ private fun loadUsageSessions(
 
             if (oldCount <= 1) {
                 val start = activeStarts.remove(packageName)
+
                 if (start != null) {
                     addSession(packageName, start, timestamp, false)
                 }
+
                 activeCounts.remove(packageName)
             } else {
                 activeCounts[packageName] = oldCount - 1
@@ -247,14 +249,12 @@ private fun loadUsageSessions(
         .distinctBy {
             "${it.packageName}_${it.startTime}_${it.endTime}"
         }
-        .sortedByDescending { it.startTime }
+        .sortedBy { it.startTime }
 }
 
 /*
- * Accurate app-wise usage calculation from Android UsageStats.
- *
- * Daily buckets are added together for weekly and monthly reports.
- * Screen-on idle time is NOT added to app usage.
+ * Calculate each app's usage using Android's aggregated API.
+ * This replaces manual addition of daily buckets.
  */
 private fun loadUsageTotals(
     context: Context,
@@ -265,6 +265,7 @@ private fun loadUsageTotals(
 
     val now = System.currentTimeMillis()
     val end = minOf(rangeEnd, now)
+
     if (end <= rangeStart) return emptyMap()
 
     val manager = context.getSystemService(
@@ -272,8 +273,7 @@ private fun loadUsageTotals(
     ) as UsageStatsManager
 
     val stats = try {
-        manager.queryUsageStats(
-            UsageStatsManager.INTERVAL_DAILY,
+        manager.queryAndAggregateUsageStats(
             rangeStart,
             end + 1L
         )
@@ -283,18 +283,53 @@ private fun loadUsageTotals(
 
     val result = mutableMapOf<String, Long>()
 
-    stats.forEach { stat ->
-        val packageName = stat.packageName ?: return@forEach
+    stats.forEach { (packageName, stat) ->
         if (packageName == context.packageName) return@forEach
 
         val duration = stat.totalTimeInForeground.coerceAtLeast(0L)
-        if (duration <= 0L) return@forEach
 
-        result[packageName] =
-            (result[packageName] ?: 0L) + duration
+        if (duration > 0L) {
+            result[packageName] = duration
+        }
     }
 
     return result
+}
+
+/*
+ * Total device app usage is calculated as the union of all
+ * foreground session intervals, so overlapping time is counted once.
+ */
+private fun calculateUniqueTotal(
+    sessions: List<UsageSession>
+): Long {
+    if (sessions.isEmpty()) return 0L
+
+    val sorted = sessions
+        .filter { it.endTime > it.startTime }
+        .sortedBy { it.startTime }
+
+    if (sorted.isEmpty()) return 0L
+
+    var currentStart = sorted.first().startTime
+    var currentEnd = sorted.first().endTime
+    var total = 0L
+
+    for (i in 1 until sorted.size) {
+        val session = sorted[i]
+
+        if (session.startTime <= currentEnd) {
+            currentEnd = maxOf(currentEnd, session.endTime)
+        } else {
+            total += currentEnd - currentStart
+            currentStart = session.startTime
+            currentEnd = session.endTime
+        }
+    }
+
+    total += currentEnd - currentStart
+
+    return total.coerceAtLeast(0L)
 }
 
 private fun getInstalledLauncherApps(
@@ -319,13 +354,11 @@ private fun getInstalledLauncherApps(
         .mapNotNull { resolveInfo ->
             try {
                 val packageName = resolveInfo.activityInfo.packageName
-                val appName = resolveInfo.loadLabel(packageManager).toString()
-                val icon = resolveInfo.loadIcon(packageManager)
 
                 UsageAppItem(
                     packageName = packageName,
-                    appName = appName,
-                    icon = icon,
+                    appName = resolveInfo.loadLabel(packageManager).toString(),
+                    icon = resolveInfo.loadIcon(packageManager),
                     totalDuration = usageTotals[packageName] ?: 0L
                 )
             } catch (_: Exception) {
@@ -343,11 +376,10 @@ private fun loadUsageReportData(
     rangeStart: Long,
     rangeEnd: Long
 ): UsageReportData {
-    val totals = loadUsageTotals(context, rangeStart, rangeEnd)
-
-    val apps = getInstalledLauncherApps(
+    val totals = loadUsageTotals(
         context,
-        totals
+        rangeStart,
+        rangeEnd
     )
 
     val sessions = loadUsageSessions(
@@ -356,13 +388,12 @@ private fun loadUsageReportData(
         rangeEnd
     )
 
-    /*
-     * Total Usage is the sum of app foreground usage.
-     * This avoids counting screen-on idle time as app usage.
-     */
-    val total = totals.values.sumOf {
-        it.coerceAtLeast(0L)
-    }
+    val apps = getInstalledLauncherApps(
+        context,
+        totals
+    )
+
+    val total = calculateUniqueTotal(sessions)
 
     return UsageReportData(
         apps = apps,
@@ -476,11 +507,7 @@ private fun UsageAppCard(
             .height(91.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xFF101A32))
-            .border(
-                1.dp,
-                barColor,
-                RoundedCornerShape(18.dp)
-            )
+            .border(1.dp, barColor, RoundedCornerShape(18.dp))
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -570,11 +597,7 @@ private fun UsagePeriodSelector(
             .height(52.dp)
             .clip(RoundedCornerShape(17.dp))
             .background(Color(0xFF101A32))
-            .border(
-                1.dp,
-                Color(0xFF167BEB),
-                RoundedCornerShape(17.dp)
-            )
+            .border(1.dp, Color(0xFF167BEB), RoundedCornerShape(17.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -624,11 +647,7 @@ private fun UsageDateSelector(
             .height(52.dp)
             .clip(RoundedCornerShape(17.dp))
             .background(Color(0xFF101A32))
-            .border(
-                1.dp,
-                Color(0xFF167BEB),
-                RoundedCornerShape(17.dp)
-            )
+            .border(1.dp, Color(0xFF167BEB), RoundedCornerShape(17.dp))
             .clickable {
                 DatePickerDialog(
                     context,
@@ -654,36 +673,22 @@ private fun UsageDateSelector(
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "▦",
-            color = Color(0xFF00BFFF),
-            fontSize = 25.sp
-        )
+        Text("▦", color = Color(0xFF00BFFF), fontSize = 25.sp)
 
         Spacer(Modifier.width(9.dp))
 
         Column(modifier = Modifier.weight(1f)) {
+            Text("Select Date", color = Color.White, fontSize = 10.sp)
             Text(
-                "Select Date",
-                color = Color.White,
-                fontSize = 10.sp
-            )
-            Text(
-                SimpleDateFormat(
-                    "dd MMM yyyy",
-                    Locale.getDefault()
-                ).format(Date(selectedDate)),
+                SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+                    .format(Date(selectedDate)),
                 color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        Text(
-            "⌄",
-            color = Color(0xFF00BFFF),
-            fontSize = 22.sp
-        )
+        Text("⌄", color = Color(0xFF00BFFF), fontSize = 22.sp)
     }
 }
 
@@ -703,11 +708,7 @@ private fun UsageSummaryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(17.dp))
             .background(Color(0xFF0D1930))
-            .border(
-                1.dp,
-                Color(0xFF00AFFF),
-                RoundedCornerShape(17.dp)
-            )
+            .border(1.dp, Color(0xFF00AFFF), RoundedCornerShape(17.dp))
             .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
         Text(
@@ -760,11 +761,7 @@ private fun UsageSummaryCard(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        "Most used",
-                        color = Color.White,
-                        fontSize = 9.sp
-                    )
+                    Text("Most used", color = Color.White, fontSize = 9.sp)
                 }
             }
 
@@ -969,18 +966,14 @@ fun AdvancedUsageReportPage(accent: Color) {
                 UsageDateSelector(
                     context = context,
                     selectedDate = selectedDate,
-                    onDateChange = {
-                        selectedDate = it
-                    }
+                    onDateChange = { selectedDate = it }
                 )
             }
 
             item {
                 UsagePeriodSelector(
                     period = period,
-                    onPeriodChange = {
-                        period = it
-                    }
+                    onPeriodChange = { period = it }
                 )
             }
 
@@ -991,9 +984,7 @@ fun AdvancedUsageReportPage(accent: Color) {
                     lessUsedCount = lessUsedApps.size,
                     selectedGroup = selectedGroup,
                     accent = accent,
-                    onGroupChange = {
-                        selectedGroup = it
-                    }
+                    onGroupChange = { selectedGroup = it }
                 )
             }
 
