@@ -4,33 +4,30 @@ import android.app.DatePickerDialog
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
-import android.os.Build
-import android.provider.Settings
 import android.content.Intent
-import androidx.compose.foundation.Image
+import android.content.pm.ResolveInfo
+import android.graphics.drawable.Drawable
+import android.provider.Settings
+import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -42,28 +39,13 @@ private enum class UsagePeriod {
     DAILY, WEEKLY, MONTHLY
 }
 
-private data class SavedUsageReport(
-    val id: String,
-    val title: String,
-    val savedAt: Long,
+private data class UsageAppItem(
+    val packageName: String,
+    val appName: String,
+    val icon: Drawable,
+    val totalDuration: Long,
     val sessions: List<UsageSession>
 )
-
-private val usageCardColors = listOf(
-    Color(0xFFFF2525),
-    Color(0xFFB000FF),
-    Color(0xFF00E85A),
-    Color(0xFF00D8D8),
-    Color(0xFFFFB21C),
-    Color(0xFF8B00FF),
-    Color(0xFF00BFFF),
-    Color(0xFF20E85A)
-)
-
-private val usageBlue = Color(0xFF087CFF)
-private val usageCyan = Color(0xFF00CFFF)
-private val usageBackground = Color(0xFF030817)
-private val usageCardBackground = Color(0xFF07172F)
 
 private fun usageDayStart(time: Long): Long {
     return Calendar.getInstance().apply {
@@ -85,10 +67,11 @@ private fun usageRange(
 
     when (period) {
         UsagePeriod.DAILY -> Unit
-        UsagePeriod.WEEKLY ->
-            calendar.set(Calendar.DAY_OF_WEEK, calendar.firstDayOfWeek)
-        UsagePeriod.MONTHLY ->
-            calendar.set(Calendar.DAY_OF_MONTH, 1)
+        UsagePeriod.WEEKLY -> calendar.set(
+            Calendar.DAY_OF_WEEK,
+            calendar.firstDayOfWeek
+        )
+        UsagePeriod.MONTHLY -> calendar.set(Calendar.DAY_OF_MONTH, 1)
     }
 
     val start = calendar.timeInMillis
@@ -106,10 +89,11 @@ private fun usageReportTitle(
     selectedDate: Long,
     period: UsagePeriod
 ): String {
+    val date = Date(selectedDate)
+
     return when (period) {
         UsagePeriod.DAILY ->
-            SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-                .format(Date(selectedDate))
+            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(date)
 
         UsagePeriod.WEEKLY -> {
             val range = usageRange(selectedDate, period)
@@ -118,8 +102,7 @@ private fun usageReportTitle(
         }
 
         UsagePeriod.MONTHLY ->
-            SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-                .format(Date(selectedDate))
+            SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(date)
     }
 }
 
@@ -187,10 +170,7 @@ private fun loadUsageForRange(
 
         val appName = try {
             context.packageManager.getApplicationLabel(
-                context.packageManager.getApplicationInfo(
-                    packageName,
-                    0
-                )
+                context.packageManager.getApplicationInfo(packageName, 0)
             ).toString()
         } catch (_: Exception) {
             packageName
@@ -233,17 +213,17 @@ private fun loadUsageForRange(
 
         val foreground =
             event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND ||
-            (
-                Build.VERSION.SDK_INT >= 29 &&
-                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-            )
+                (
+                    android.os.Build.VERSION.SDK_INT >= 29 &&
+                        event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+                    )
 
         val background =
             event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND ||
-            (
-                Build.VERSION.SDK_INT >= 29 &&
-                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
-            )
+                (
+                    android.os.Build.VERSION.SDK_INT >= 29 &&
+                        event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
+                    )
 
         if (foreground) {
             if (activePackage != null && activePackage != packageName) {
@@ -277,7 +257,55 @@ private fun loadUsageForRange(
         .sortedByDescending { it.startTime }
 }
 
-private fun saveUsageReport(
+private fun getInstalledLauncherApps(
+    context: Context,
+    sessions: List<UsageSession>
+): List<UsageAppItem> {
+    val packageManager = context.packageManager
+
+    val usageByPackage = sessions.groupBy { it.packageName }
+
+    val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+        addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+
+    val installedApps = try {
+        packageManager.queryIntentActivities(launcherIntent, 0)
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    return installedApps
+        .distinctBy { it.activityInfo.packageName }
+        .filter { it.activityInfo.packageName != context.packageName }
+        .mapNotNull { resolveInfo ->
+            try {
+                val packageName = resolveInfo.activityInfo.packageName
+                val appName = resolveInfo.loadLabel(packageManager).toString()
+                val icon = resolveInfo.loadIcon(packageManager)
+                val appSessions = usageByPackage[packageName].orEmpty()
+                    .sortedByDescending { it.startTime }
+
+                UsageAppItem(
+                    packageName = packageName,
+                    appName = appName,
+                    icon = icon,
+                    totalDuration = appSessions.sumOf {
+                        (it.endTime - it.startTime).coerceAtLeast(0L)
+                    },
+                    sessions = appSessions
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+        .sortedWith(
+            compareByDescending<UsageAppItem> { it.totalDuration }
+                .thenBy { it.appName.lowercase(Locale.getDefault()) }
+        )
+}
+
+private fun autoSaveUsageReport(
     context: Context,
     title: String,
     sessions: List<UsageSession>
@@ -294,18 +322,19 @@ private fun saveUsageReport(
     }
 
     val now = System.currentTimeMillis()
+    val ninetyDays = 90L * 24L * 60L * 60L * 1000L
+
     val updated = JSONArray()
 
     for (i in 0 until oldReports.length()) {
         val old = oldReports.optJSONObject(i) ?: continue
+
         val savedAt = old.optLong("savedAt")
 
-        val isRecent = now - savedAt <= 90L * 24L * 60L * 60L * 1000L
-        val isSameReport = old.optString("title") == title
+        if (now - savedAt > ninetyDays) continue
+        if (old.optString("title") == title) continue
 
-        if (isRecent && !isSameReport) {
-            updated.put(old)
-        }
+        updated.put(old)
     }
 
     val report = JSONObject()
@@ -315,13 +344,13 @@ private fun saveUsageReport(
 
     val sessionArray = JSONArray()
 
-    sessions.forEach {
+    sessions.forEach { session ->
         val item = JSONObject()
-        item.put("appName", it.appName)
-        item.put("packageName", it.packageName)
-        item.put("startTime", it.startTime)
-        item.put("endTime", it.endTime)
-        item.put("ongoing", it.ongoing)
+        item.put("appName", session.appName)
+        item.put("packageName", session.packageName)
+        item.put("startTime", session.startTime)
+        item.put("endTime", session.endTime)
+        item.put("ongoing", session.ongoing)
         sessionArray.put(item)
     }
 
@@ -333,169 +362,106 @@ private fun saveUsageReport(
         .apply()
 }
 
-private fun readSavedUsageReports(
-    context: Context
-): List<SavedUsageReport> {
-    val prefs = context.getSharedPreferences(
-        "smart_focus_saved_usage_reports",
-        Context.MODE_PRIVATE
+private val usageAppColors = listOf(
+    Color(0xFFFF303A),
+    Color(0xFFB000FF),
+    Color(0xFF20E85A),
+    Color(0xFF00D6D6),
+    Color(0xFFFFB323),
+    Color(0xFF00B7FF),
+    Color(0xFF7C4DFF),
+    Color(0xFF00E676)
+)
+
+@Composable
+private fun UsageAppIcon(
+    icon: Drawable,
+    modifier: Modifier = Modifier
+) {
+    AndroidView(
+        factory = { context ->
+            ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(icon)
+            }
+        },
+        update = { it.setImageDrawable(icon) },
+        modifier = modifier
     )
-
-    val array = try {
-        JSONArray(prefs.getString("reports", "[]"))
-    } catch (_: Exception) {
-        JSONArray()
-    }
-
-    val result = mutableListOf<SavedUsageReport>()
-
-    for (i in 0 until array.length()) {
-        val report = array.optJSONObject(i) ?: continue
-        val sessionArray = report.optJSONArray("sessions") ?: JSONArray()
-        val sessions = mutableListOf<UsageSession>()
-
-        for (j in 0 until sessionArray.length()) {
-            val item = sessionArray.optJSONObject(j) ?: continue
-
-            sessions.add(
-                UsageSession(
-                    appName = item.optString("appName"),
-                    packageName = item.optString("packageName"),
-                    startTime = item.optLong("startTime"),
-                    endTime = item.optLong("endTime"),
-                    ongoing = item.optBoolean("ongoing")
-                )
-            )
-        }
-
-        result.add(
-            SavedUsageReport(
-                id = report.optString("id"),
-                title = report.optString("title"),
-                savedAt = report.optLong("savedAt"),
-                sessions = sessions
-            )
-        )
-    }
-
-    return result.sortedByDescending { it.savedAt }
-}
-
-private fun getUsageAppIcon(
-    context: Context,
-    packageName: String
-): Bitmap? {
-    return try {
-        val drawable: Drawable =
-            context.packageManager.getApplicationIcon(packageName)
-
-        val width = drawable.intrinsicWidth.coerceIn(1, 192)
-        val height = drawable.intrinsicHeight.coerceIn(1, 192)
-
-        val bitmap = Bitmap.createBitmap(
-            width,
-            height,
-            Bitmap.Config.ARGB_8888
-        )
-
-        val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, width, height)
-        drawable.draw(canvas)
-
-        bitmap
-    } catch (_: Exception) {
-        null
-    }
 }
 
 @Composable
 private fun UsageAppCard(
-    context: Context,
-    appName: String,
-    packageName: String,
-    duration: Long,
-    opens: Int,
-    percentage: Float,
-    color: Color,
+    app: UsageAppItem,
+    totalDuration: Long,
+    index: Int,
     onClick: () -> Unit
 ) {
-    val icon = remember(packageName) {
-        getUsageAppIcon(context, packageName)
+    val accent = usageAppColors[index % usageAppColors.size]
+
+    val percentage = if (totalDuration > 0L) {
+        (app.totalDuration.toFloat() / totalDuration.toFloat())
+            .coerceIn(0f, 1f)
+    } else {
+        0f
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .height(105.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF101A32))
             .border(
                 1.dp,
-                Brush.linearGradient(
-                    listOf(
-                        Color(0xFF00CFFF),
-                        Color(0xFF075CFF),
-                        Color(0xFF00AFFF)
-                    )
-                ),
-                RoundedCornerShape(19.dp)
-            )
-            .background(
-                usageCardBackground,
-                RoundedCornerShape(19.dp)
+                Color(0xFF176BC7),
+                RoundedCornerShape(18.dp)
             )
             .clickable { onClick() }
-            .padding(10.dp)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(55.dp)
-                    .background(
-                        Color(0xFF152A4B),
-                        RoundedCornerShape(14.dp)
-                    ),
+                    .size(49.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF202C48)),
                 contentAlignment = Alignment.Center
             ) {
-                if (icon != null) {
-                    Image(
-                        bitmap = icon.asImageBitmap(),
-                        contentDescription = appName,
-                        modifier = Modifier.size(48.dp)
-                    )
-                } else {
-                    Text(
-                        appName.take(1).uppercase(),
-                        color = Color.White,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                UsageAppIcon(
+                    icon = app.icon,
+                    modifier = Modifier.size(39.dp)
+                )
             }
 
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(8.dp))
 
             Column(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    appName,
+                    app.appName,
                     color = Color.White,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
                 Text(
-                    usageDuration(duration),
+                    usageDuration(app.totalDuration),
                     color = Color.White,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
 
                 Text(
-                    "Opened: $opens times",
+                    "Opened: ${app.sessions.size} times",
                     color = Color.LightGray,
                     fontSize = 10.sp,
                     maxLines = 1
@@ -503,38 +469,75 @@ private fun UsageAppCard(
             }
         }
 
-        Spacer(Modifier.height(9.dp))
-
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(9.dp)
-                    .background(
-                        Color(0xFF142D59),
-                        RoundedCornerShape(20.dp)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFF1B2D54)
                     )
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(percentage.coerceIn(0.025f, 1f))
+                        .fillMaxWidth(percentage)
                         .fillMaxHeight()
-                        .background(
-                            color,
-                            RoundedCornerShape(20.dp)
-                        )
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(accent)
                 )
             }
 
             Spacer(Modifier.width(7.dp))
 
             Text(
-                "${String.format(Locale.getDefault(), "%.1f", percentage * 100f)}%",
+                String.format(Locale.getDefault(), "%.1f%%", percentage * 100f),
                 color = Color.White,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun UsageInfoCard(
+    title: String,
+    subtitle: String,
+    color: Color,
+    symbol: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF0D1930))
+            .border(1.dp, color, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            symbol,
+            color = color,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.width(10.dp))
+
+        Column {
+            Text(
+                title,
+                color = color,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                subtitle,
+                color = Color.White,
+                fontSize = 10.sp
             )
         }
     }
@@ -556,12 +559,8 @@ fun AdvancedUsageReportPage(accent: Color) {
         mutableStateOf<List<UsageSession>>(emptyList())
     }
 
-    var savedReports by remember {
-        mutableStateOf(readSavedUsageReports(context))
-    }
-
-    var selectedSavedReport by remember {
-        mutableStateOf<SavedUsageReport?>(null)
+    var apps by remember {
+        mutableStateOf<List<UsageAppItem>>(emptyList())
     }
 
     var selectedPackage by remember {
@@ -569,10 +568,6 @@ fun AdvancedUsageReportPage(accent: Color) {
     }
 
     var showAllApps by remember {
-        mutableStateOf(false)
-    }
-
-    var showSavedReports by remember {
         mutableStateOf(false)
     }
 
@@ -586,303 +581,406 @@ fun AdvancedUsageReportPage(accent: Color) {
 
     val title = usageReportTitle(selectedDate, period)
 
-    fun refresh() {
+    fun refreshUsage() {
         accessGranted = hasUsageAccess(context)
 
         if (!accessGranted) return
 
         loading = true
         selectedPackage = null
-        selectedSavedReport = null
 
         val range = usageRange(selectedDate, period)
 
-        sessions = loadUsageForRange(
+        val newSessions = loadUsageForRange(
             context,
             range.first,
             range.second
         )
 
-        saveUsageReport(
+        sessions = newSessions
+        apps = getInstalledLauncherApps(context, newSessions)
+
+        autoSaveUsageReport(
             context,
             title,
-            sessions
+            newSessions
         )
 
-        savedReports = readSavedUsageReports(context)
         loading = false
     }
 
     LaunchedEffect(selectedDate, period) {
-        refresh()
+        refreshUsage()
     }
 
-    val displayedSessions =
-        selectedSavedReport?.sessions ?: sessions
-
-    val summaries = displayedSessions
-        .groupBy { it.packageName }
-        .map { (packageName, appSessions) ->
-            AppUsageSummary(
-                appName = appSessions.first().appName,
-                packageName = packageName,
-                totalDuration = appSessions.sumOf {
-                    (it.endTime - it.startTime).coerceAtLeast(0L)
-                },
-                sessions = appSessions.sortedByDescending {
-                    it.startTime
-                }
-            )
-        }
-        .sortedByDescending { it.totalDuration }
-
-    val totalDuration = displayedSessions.sumOf {
+    val totalDuration = sessions.sumOf {
         (it.endTime - it.startTime).coerceAtLeast(0L)
     }
 
-    val selectedApp = summaries.firstOrNull {
+    val usedAppsCount = apps.count {
+        it.totalDuration > 0L
+    }
+
+    val topApps = apps.take(8)
+
+    val selectedApp = apps.firstOrNull {
         it.packageName == selectedPackage
     }
 
-    val visibleApps = if (showAllApps) {
-        summaries
-    } else {
-        summaries.take(8)
-    }
+    val displayedApps = if (showAllApps) apps else topApps
+
+    val appRows = displayedApps.chunked(2)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(usageBackground)
+            .background(Color(0xFF050914))
             .padding(horizontal = 12.dp)
-            .padding(bottom = 5.dp)
     ) {
-        // HEADER
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    "SMART FOCUS AI",
-                    color = Color(0xFF168BFF),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-
-                Text(
-                    "Stay focused. Stay productive.",
-                    color = Color.White,
-                    fontSize = 13.sp
-                )
-            }
-        }
-
-        Text(
-            "❤️ made with love by Siddharth ❤️",
-            color = Color.White,
-            fontSize = 12.sp,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(bottom = 12.dp)
-        )
 
         if (!accessGranted) {
-            Column(
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                "APP USAGE",
+                color = accent,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "Usage Access permission is required to show app activity.",
+                color = Color.White,
+                fontSize = 14.sp
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Button(
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                        )
+                    } catch (_: Exception) {
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = Color.Black
+                )
+            ) {
+                Text("ENABLE USAGE ACCESS")
+            }
+        } else if (selectedApp != null) {
+
+            Spacer(Modifier.height(8.dp))
+
+            TextButton(
+                onClick = { selectedPackage = null }
+            ) {
+                Text("← Back to Apps", color = accent)
+            }
+
+            Text(
+                selectedApp.appName,
+                color = accent,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                "Total Usage: ${usageDuration(selectedApp.totalDuration)}",
+                color = Color.White,
+                fontSize = 15.sp
+            )
+
+            Text(
+                "Opened: ${selectedApp.sessions.size} times",
+                color = Color.LightGray,
+                fontSize = 12.sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                items(
+                    selectedApp.sessions,
+                    key = {
+                        "${it.packageName}_${it.startTime}_${it.endTime}"
+                    }
+                ) { session ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF101A32))
+                            .border(
+                                1.dp,
+                                Color(0xFF176BC7),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            "Opened: ${usageTime(session.startTime)}",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+
+                        Text(
+                            if (session.ongoing) {
+                                "Currently active"
+                            } else {
+                                "Foreground ended: ${usageTime(session.endTime)}"
+                            },
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+
+                        Text(
+                            "Duration: ${
+                                usageDuration(session.endTime - session.startTime)
+                            }",
+                            color = accent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+        } else if (showAllApps) {
+
+            Spacer(Modifier.height(5.dp))
+
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        usageCardBackground,
-                        RoundedCornerShape(18.dp)
-                    )
+                    .height(43.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0D1930))
                     .border(
                         1.dp,
-                        usageBlue,
-                        RoundedCornerShape(18.dp)
+                        Color(0xFF168BFF),
+                        RoundedCornerShape(14.dp)
                     )
-                    .padding(18.dp)
+                    .clickable {
+                        showAllApps = false
+                    }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
                 Text(
-                    "APP USAGE PERMISSION",
-                    color = usageCyan,
+                    "←  Back to Usage Overview",
+                    color = Color(0xFF00BFFF),
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
 
-                Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(9.dp))
 
+            Text(
+                "ALL INSTALLED APPS  •  ${apps.size}",
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+
+            Spacer(Modifier.height(7.dp))
+
+            if (apps.isEmpty()) {
                 Text(
-                    "App usage report dekhne ke liye Usage Access permission enable karein.",
-                    color = Color.White,
-                    fontSize = 13.sp
+                    "No launchable apps found.",
+                    color = Color.White
                 )
+            }
 
-                Spacer(Modifier.height(12.dp))
-
-                Button(
-                    onClick = {
-                        try {
-                            context.startActivity(
-                                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(bottom = 8.dp)
+            ) {
+                items(
+                    appRows,
+                    key = { row ->
+                        row.firstOrNull()?.packageName ?: "empty"
+                    }
+                ) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        row.forEach { app ->
+                            UsageAppCard(
+                                app = app,
+                                totalDuration = totalDuration,
+                                index = apps.indexOf(app),
+                                onClick = {
+                                    selectedPackage = app.packageName
+                                },
+                                modifier = Modifier.weight(1f)
                             )
-                        } catch (_: Exception) {
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = usageCyan,
-                        contentColor = Color.Black
-                    )
-                ) {
-                    Text("ENABLE USAGE ACCESS")
+
+                        if (row.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
+
         } else {
 
-            // DATE AND PERIOD SELECTOR
+            Spacer(Modifier.height(5.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        val calendar = Calendar.getInstance().apply {
-                            timeInMillis = selectedDate
-                        }
-
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                val chosen = Calendar.getInstance().apply {
-                                    set(Calendar.YEAR, year)
-                                    set(Calendar.MONTH, month)
-                                    set(Calendar.DAY_OF_MONTH, day)
-                                    set(Calendar.HOUR_OF_DAY, 12)
-                                    set(Calendar.MINUTE, 0)
-                                    set(Calendar.SECOND, 0)
-                                }
-
-                                selectedDate = chosen.timeInMillis
-                                selectedSavedReport = null
-                                selectedPackage = null
-                                showAllApps = false
-                            },
-                            calendar.get(Calendar.YEAR),
-                            calendar.get(Calendar.MONTH),
-                            calendar.get(Calendar.DAY_OF_MONTH)
-                        ).apply {
-                            datePicker.maxDate = System.currentTimeMillis()
-                        }.show()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Column {
-                        Text(
-                            "📅 Select Date",
-                            color = Color.White,
-                            fontSize = 11.sp
-                        )
-
-                        Text(
-                            SimpleDateFormat(
-                                "dd MMM yyyy",
-                                Locale.getDefault()
-                            ).format(Date(selectedDate)),
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(58.dp)
-                        .border(
-                            1.dp,
-                            usageBlue,
-                            RoundedCornerShape(18.dp)
-                        )
-                        .background(
-                            usageCardBackground,
-                            RoundedCornerShape(18.dp)
-                        )
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        UsagePeriod.values().forEach { item ->
-                            val label = when (item) {
-                                UsagePeriod.DAILY -> "Daily"
-                                UsagePeriod.WEEKLY -> "Weekly"
-                                UsagePeriod.MONTHLY -> "Monthly"
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .background(
-                                        if (period == item) usageCyan
-                                        else Color.Transparent,
-                                        RoundedCornerShape(13.dp)
-                                    )
-                                    .clickable {
-                                        period = item
-                                        selectedSavedReport = null
-                                        selectedPackage = null
-                                        showAllApps = false
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (period == item) Color.Black
-                                    else Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // TOTAL USAGE
-
+            // Date and report period
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(62.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Color(0xFF101A32))
+                        .border(
+                            1.dp,
+                            Color(0xFF167BEB),
+                            RoundedCornerShape(17.dp)
+                        )
+                        .clickable {
+                            val calendar = Calendar.getInstance().apply {
+                                timeInMillis = selectedDate
+                            }
+
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    val chosen = Calendar.getInstance().apply {
+                                        set(Calendar.YEAR, year)
+                                        set(Calendar.MONTH, month)
+                                        set(Calendar.DAY_OF_MONTH, day)
+                                        set(Calendar.HOUR_OF_DAY, 12)
+                                        set(Calendar.MINUTE, 0)
+                                        set(Calendar.SECOND, 0)
+                                        set(Calendar.MILLISECOND, 0)
+                                    }
+
+                                    selectedDate = chosen.timeInMillis
+                                },
+                                calendar.get(Calendar.YEAR),
+                                calendar.get(Calendar.MONTH),
+                                calendar.get(Calendar.DAY_OF_MONTH)
+                            ).apply {
+                                datePicker.maxDate = System.currentTimeMillis()
+                            }.show()
+                        }
+                        .padding(horizontal = 9.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        "📅 Select Date",
+                        color = Color.White,
+                        fontSize = 11.sp
+                    )
+
+                    Text(
+                        SimpleDateFormat(
+                            "dd MMM yyyy",
+                            Locale.getDefault()
+                        ).format(Date(selectedDate)),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(Color(0xFF101A32))
+                        .border(
+                            1.dp,
+                            Color(0xFF167BEB),
+                            RoundedCornerShape(17.dp)
+                        )
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UsagePeriod.values().forEach { item ->
+                        val label = when (item) {
+                            UsagePeriod.DAILY -> "Daily"
+                            UsagePeriod.WEEKLY -> "Weekly"
+                            UsagePeriod.MONTHLY -> "Monthly"
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (period == item) {
+                                        Color(0xFF00BDEB)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable {
+                                    period = item
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                color = if (period == item) {
+                                    Color.Black
+                                } else {
+                                    Color.White
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Total usage summary
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(57.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(Color(0xFF0D1930))
                     .border(
                         1.dp,
-                        usageCyan,
-                        RoundedCornerShape(18.dp)
+                        Color(0xFF00AFFF),
+                        RoundedCornerShape(17.dp)
                     )
-                    .background(
-                        usageCardBackground,
-                        RoundedCornerShape(18.dp)
-                    )
-                    .padding(horizontal = 13.dp, vertical = 13.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     "◷",
-                    color = usageCyan,
-                    fontSize = 24.sp,
+                    color = Color(0xFF00BFFF),
+                    fontSize = 25.sp,
                     fontWeight = FontWeight.Bold
                 )
 
@@ -893,433 +991,145 @@ fun AdvancedUsageReportPage(accent: Color) {
                 ) {
                     Text(
                         "Total Usage",
-                        color = Color.White,
-                        fontSize = 11.sp
+                        color = Color.LightGray,
+                        fontSize = 10.sp
                     )
 
                     Text(
                         usageDuration(totalDuration),
                         color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(32.dp)
-                        .background(Color.Gray)
+                        .height(33.dp)
+                        .background(Color.LightGray)
                 )
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
 
                 Text(
                     "▦",
-                    color = usageCyan,
-                    fontSize = 23.sp
+                    color = Color(0xFF00BFFF),
+                    fontSize = 24.sp
                 )
 
-                Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(6.dp))
 
                 Column(
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.width(65.dp)
                 ) {
                     Text(
                         "Apps",
-                        color = Color.White,
-                        fontSize = 11.sp
-                    )
-
-                    Text(
-                        "${summaries.size}",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // REFRESH AND SAVED REPORT BUTTONS
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { refresh() },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
-                        if (loading) "LOADING..." else "↻ REFRESH",
-                        color = usageCyan,
-                        fontSize = 11.sp
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        showSavedReports = !showSavedReports
-                        savedReports = readSavedUsageReports(context)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
-                        "▣ SAVED REPORTS",
-                        color = usageCyan,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            if (showSavedReports) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                        .background(
-                            usageCardBackground,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        "SAVED REPORTS",
-                        color = usageCyan,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-
-                    if (savedReports.isEmpty()) {
-                        Text(
-                            "Abhi koi saved report nahi hai.",
-                            color = Color.White,
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    savedReports.forEach { report ->
-                        TextButton(
-                            onClick = {
-                                selectedSavedReport = report
-                                selectedPackage = null
-                                showAllApps = true
-                                showSavedReports = false
-                            }
-                        ) {
-                            Text(
-                                "📅 ${report.title}  ›",
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (selectedSavedReport != null) {
-                TextButton(
-                    onClick = {
-                        selectedSavedReport = null
-                        selectedPackage = null
-                        showAllApps = false
-                    }
-                ) {
-                    Text(
-                        "← BACK TO LIVE REPORT",
-                        color = usageCyan
-                    )
-                }
-            }
-
-            if (selectedPackage == null || selectedApp == null) {
-
-                // APP GRID
-
-                Text(
-                    if (selectedSavedReport != null) {
-                        selectedSavedReport!!.title.uppercase()
-                    } else {
-                        "TOP USED APPS"
-                    },
-                    color = usageCyan,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
-
-                if (summaries.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "Is period mein koi recorded app activity nahi mili.\nApps use karke Refresh karein.",
-                            color = Color.White,
-                            fontSize = 13.sp
-                        )
-                    }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
-                        contentPadding = PaddingValues(bottom = 7.dp)
-                    ) {
-                        items(
-                            visibleApps,
-                            key = { it.packageName }
-                        ) { app ->
-
-                            val percentage =
-                                if (totalDuration > 0L) {
-                                    app.totalDuration.toFloat() /
-                                        totalDuration.toFloat()
-                                } else {
-                                    0f
-                                }
-
-                            val color = usageCardColors[
-                                summaries.indexOf(app) % usageCardColors.size
-                            ]
-
-                            UsageAppCard(
-                                context = context,
-                                appName = app.appName,
-                                packageName = app.packageName,
-                                duration = app.totalDuration,
-                                opens = app.sessions.size,
-                                percentage = percentage,
-                                color = color,
-                                onClick = {
-                                    selectedPackage = app.packageName
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if (!showAllApps && summaries.size > 8) {
-                    OutlinedButton(
-                        onClick = {
-                            showAllApps = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(
-                            "▦  View All Apps  ▼",
-                            color = usageCyan,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                if (showAllApps) {
-                    OutlinedButton(
-                        onClick = {
-                            showAllApps = false
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(
-                            "←  Back to Usage Overview",
-                            color = usageCyan,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-            } else {
-
-                // APP SESSION DETAILS
-
-                TextButton(
-                    onClick = {
-                        selectedPackage = null
-                    }
-                ) {
-                    Text(
-                        "← BACK TO APPS",
-                        color = usageCyan
-                    )
-                }
-
-                Text(
-                    selectedApp.appName,
-                    color = usageCyan,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    "Total Usage: ${usageDuration(selectedApp.totalDuration)}",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    "Total Opens: ${selectedApp.sessions.size}",
-                    color = Color.White
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(1),
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    items(
-                        selectedApp.sessions,
-                        key = {
-                            "${it.packageName}_${it.startTime}"
-                        }
-                    ) { session ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    usageCardBackground,
-                                    RoundedCornerShape(13.dp)
-                                )
-                                .border(
-                                    1.dp,
-                                    usageBlue,
-                                    RoundedCornerShape(13.dp)
-                                )
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                "Opened: ${usageTime(session.startTime)}",
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-
-                            Text(
-                                if (session.ongoing) {
-                                    "Foreground: Currently active"
-                                } else {
-                                    "Foreground ended: ${usageTime(session.endTime)}"
-                                },
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-
-                            Text(
-                                "Duration: ${
-                                    usageDuration(
-                                        session.endTime - session.startTime
-                                    )
-                                }",
-                                color = usageCyan,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            // AUTO SAVE BANNER
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 5.dp)
-                    .border(
-                        1.dp,
-                        Color(0xFF00DDAA),
-                        RoundedCornerShape(16.dp)
-                    )
-                    .background(
-                        Color(0xFF062A2B),
-                        RoundedCornerShape(16.dp)
-                    )
-                    .clickable {
-                        showSavedReports = !showSavedReports
-                        savedReports = readSavedUsageReports(context)
-                    }
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "✅",
-                    fontSize = 22.sp
-                )
-
-                Spacer(Modifier.width(9.dp))
-
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        "Auto Save: Enabled",
-                        color = Color(0xFF00E879),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-
-                    Text(
-                        "Reports are saved automatically (up to 3 months)",
-                        color = Color.White,
+                        color = Color.LightGray,
                         fontSize = 10.sp
                     )
-                }
 
+                    Text(
+                        "$usedAppsCount",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(9.dp))
+
+            if (loading) {
                 Text(
-                    "▣",
-                    color = usageCyan,
-                    fontSize = 25.sp
+                    "Updating usage...",
+                    color = accent,
+                    fontSize = 11.sp
                 )
             }
 
-            // NOTE
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 7.dp, bottom = 5.dp)
-                    .border(
-                        1.dp,
-                        usageBlue,
-                        RoundedCornerShape(16.dp)
-                    )
-                    .background(
-                        usageCardBackground,
-                        RoundedCornerShape(16.dp)
-                    )
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Only 8 most-used apps on overview
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(bottom = 5.dp)
             ) {
-                Text(
-                    "ⓘ",
-                    color = usageCyan,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                items(
+                    topApps.chunked(2),
+                    key = { row ->
+                        row.firstOrNull()?.packageName ?: "empty"
+                    }
+                ) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        row.forEach { app ->
+                            UsageAppCard(
+                                app = app,
+                                totalDuration = totalDuration,
+                                index = apps.indexOf(app),
+                                onClick = {
+                                    selectedPackage = app.packageName
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
-                Spacer(Modifier.width(9.dp))
+                        if (row.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
 
-                Text(
-                    "Note: Android Usage Events are used for this report.\nData availability depends on Android device records.",
-                    color = Color.White,
-                    fontSize = 10.sp
-                )
+                item {
+                    Spacer(Modifier.height(1.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(43.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0D1930))
+                            .border(
+                                1.dp,
+                                Color(0xFF168BFF),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                showAllApps = true
+                            },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "▦   View All Apps  ▼",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(Modifier.height(7.dp))
+
+                    UsageInfoCard(
+                        title = "Auto Save: Enabled",
+                        subtitle = "Reports are saved on this phone automatically",
+                        color = Color(0xFF00E676),
+                        symbol = "✓"
+                    )
+
+                    Spacer(Modifier.height(7.dp))
+
+                    UsageInfoCard(
+                        title = "Usage Report Note",
+                        subtitle = "Android recorded foreground activity is used. Data availability depends on your device.",
+                        color = Color(0xFF00BFFF),
+                        symbol = "ⓘ"
+                    )
+
+                    Spacer(Modifier.height(5.dp))
+                }
             }
         }
     }
