@@ -1,4 +1,3 @@
-
 package com.smartfocusai.app
 
 import android.Manifest
@@ -67,6 +66,13 @@ data class UsageSession(
     val startTime: Long,
     val endTime: Long,
     val ongoing: Boolean
+)
+
+data class AppUsageSummary(
+    val appName: String,
+    val packageName: String,
+    val totalDuration: Long,
+    val sessions: List<UsageSession>
 )
 
 object FocusSchedulePrefs {
@@ -1352,6 +1358,10 @@ fun UsageReportPage(accent: Color) {
         mutableStateOf(false)
     }
 
+    var selectedPackage by remember {
+        mutableStateOf<String?>(null)
+    }
+
     fun refreshReport() {
         accessGranted = hasUsageAccess(context)
 
@@ -1367,6 +1377,26 @@ fun UsageReportPage(accent: Color) {
         refreshReport()
     }
 
+    val appSummaries = sessions
+        .groupBy { it.packageName }
+        .map { (packageName, appSessions) ->
+            AppUsageSummary(
+                appName = appSessions.first().appName,
+                packageName = packageName,
+                totalDuration = appSessions.sumOf {
+                    (it.endTime - it.startTime).coerceAtLeast(0L)
+                },
+                sessions = appSessions.sortedByDescending {
+                    it.startTime
+                }
+            )
+        }
+        .sortedByDescending { it.totalDuration }
+
+    val selectedApp = appSummaries.firstOrNull {
+        it.packageName == selectedPackage
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1376,18 +1406,54 @@ fun UsageReportPage(accent: Color) {
 
         Spacer(Modifier.height(12.dp))
 
-        Text(
-            "APP USAGE & TRACING",
-            color = Color.White,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
+        if (selectedPackage == null || selectedApp == null) {
 
-        Text(
-            "Today's app activity report",
-            color = Color.LightGray,
-            fontSize = 12.sp
-        )
+            Text(
+                "APP USAGE & TRACING",
+                color = accent,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                "Today's app activity report",
+                color = Color.White,
+                fontSize = 12.sp
+            )
+
+        } else {
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = {
+                        selectedPackage = null
+                    }
+                ) {
+                    Text(
+                        "‹ BACK",
+                        color = accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Text(
+                    selectedApp.appName,
+                    color = accent,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Text(
+                "APP USAGE DETAILS",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
 
         Spacer(Modifier.height(12.dp))
 
@@ -1423,7 +1489,9 @@ fun UsageReportPage(accent: Color) {
                 color = Color.LightGray,
                 fontSize = 12.sp
             )
+
         } else {
+
             Button(
                 onClick = { refreshReport() },
                 modifier = Modifier.fillMaxWidth(),
@@ -1439,79 +1507,260 @@ fun UsageReportPage(accent: Color) {
 
             Spacer(Modifier.height(8.dp))
 
-            Text(
-                "App sessions: ${sessions.size}",
-                color = accent,
-                fontWeight = FontWeight.Bold
-            )
+            if (selectedPackage == null || selectedApp == null) {
 
-            if (sessions.isEmpty()) {
                 Text(
-                    "Aaj ki app activity abhi nahi mili. Kuch apps kholkar Refresh karo.",
-                    color = Color.LightGray,
-                    fontSize = 13.sp
+                    "Apps used: ${appSummaries.size}",
+                    color = accent,
+                    fontWeight = FontWeight.Bold
                 )
-            }
 
-            LazyColumn(
-                modifier = Modifier.weight(1f)
-            ) {
-                items(
-                    sessions,
-                    key = {
-                        "${it.packageName}_${it.startTime}"
-                    }
-                ) { session ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp)
-                            .background(
-                                Color(0xFF151922),
-                                RoundedCornerShape(14.dp)
-                            )
-                            .padding(12.dp)
-                    ) {
-                        Text(
-                            session.appName,
-                            color = accent,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                if (appSummaries.isEmpty()) {
+                    Text(
+                        "No app activity found today. Open some apps and refresh the report.",
+                        color = Color.White,
+                        fontSize = 13.sp
+                    )
+                }
 
-                        Text(
-                            "Start: ${formatUsageTime(session.startTime)}",
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp)
+                ) {
+                    items(
+                        appSummaries,
+                        key = { it.packageName }
+                    ) { app ->
 
-                        Text(
-                            if (session.ongoing) {
-                                "End: Currently running"
-                            } else {
-                                "End: ${formatUsageTime(session.endTime)}"
-                            },
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
+                        val iconBitmap = remember(app.packageName) {
+                            try {
+                                val drawable = context.packageManager
+                                    .getApplicationIcon(app.packageName)
 
-                        Text(
-                            "Duration: ${
-                                formatDuration(
-                                    session.endTime - session.startTime
+                                val width =
+                                    drawable.intrinsicWidth.coerceAtLeast(1)
+
+                                val height =
+                                    drawable.intrinsicHeight.coerceAtLeast(1)
+
+                                val bitmap = Bitmap.createBitmap(
+                                    width,
+                                    height,
+                                    Bitmap.Config.ARGB_8888
                                 )
-                            }",
-                            color = Color.LightGray,
-                            fontSize = 12.sp
-                        )
 
-                        if (session.ongoing) {
+                                val canvas = Canvas(bitmap)
+                                drawable.setBounds(0, 0, width, height)
+                                drawable.draw(canvas)
+                                bitmap.asImageBitmap()
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                selectedPackage = app.packageName
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF151922),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                Color(0xFF29303D)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+
+                                if (iconBitmap != null) {
+                                    Image(
+                                        bitmap = iconBitmap,
+                                        contentDescription = app.appName,
+                                        modifier = Modifier.size(46.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .background(
+                                                Color(0xFF29303D),
+                                                RoundedCornerShape(12.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            app.appName.take(1),
+                                            color = Color.White,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.width(13.dp))
+
+                                Column(
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        app.appName,
+                                        color = accent,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    Spacer(Modifier.height(4.dp))
+
+                                    Text(
+                                        "Today's Usage: ${
+                                            formatDuration(app.totalDuration)
+                                        }",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Default.ChevronRight,
+                                    contentDescription = "View details",
+                                    tint = accent
+                                )
+                            }
+                        }
+                    }
+                }
+
+            } else {
+
+                val app = selectedApp
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Color(0xFF151922),
+                            RoundedCornerShape(17.dp)
+                        )
+                        .padding(14.dp)
+                ) {
+                    Text(
+                        "Today's Total Usage",
+                        color = accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(
+                        formatDuration(app.totalDuration),
+                        color = Color.White,
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Text(
+                        "Total App Opens: ${app.sessions.size}",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    "USAGE SESSIONS",
+                    color = accent,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "Each recorded app opening and closing time",
+                    color = Color.White,
+                    fontSize = 11.sp
+                )
+
+                Spacer(Modifier.height(7.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp)
+                ) {
+                    items(
+                        app.sessions,
+                        key = { "${it.packageName}_${it.startTime}" }
+                    ) { session ->
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Color(0xFF151922),
+                                    RoundedCornerShape(15.dp)
+                                )
+                                .padding(13.dp)
+                        ) {
+
                             Text(
-                                "RUNNING NOW",
-                                color = Color(0xFF00D6A0),
-                                fontSize = 11.sp,
+                                "Session ${app.sessions.indexOf(session) + 1}",
+                                color = accent,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
+
+                            Spacer(Modifier.height(7.dp))
+
+                            Text(
+                                "Opened: ${formatUsageTime(session.startTime)}",
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Text(
+                                if (session.ongoing) {
+                                    "Closed: Currently running"
+                                } else {
+                                    "Closed: ${formatUsageTime(session.endTime)}"
+                                },
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+
+                            Text(
+                                "Duration: ${
+                                    formatDuration(
+                                        session.endTime - session.startTime
+                                    )
+                                }",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            if (session.ongoing) {
+                                Spacer(Modifier.height(5.dp))
+
+                                Text(
+                                    "RUNNING NOW",
+                                    color = Color(0xFF00D6A0),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -1521,7 +1770,7 @@ fun UsageReportPage(accent: Color) {
         Spacer(Modifier.height(5.dp))
 
         Text(
-            "Note: Android Usage Events ke hisaab se report banti hai. Kuch system ya manufacturer restrictions ke kaaran events miss ho sakte hain.",
+            "Note: Android Usage Events are used for this report. Some device restrictions may cause missing events. Times represent recorded foreground activity, not guaranteed process shutdown times.",
             color = Color.Gray,
             fontSize = 10.sp
         )
