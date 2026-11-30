@@ -110,7 +110,6 @@ private fun usageReportTitle(
     }
 }
 
-// Hours and minutes only. Seconds are not displayed.
 private fun usageDuration(milliseconds: Long): String {
     val totalMinutes = milliseconds.coerceAtLeast(0L) / 60000L
     val hours = totalMinutes / 60L
@@ -131,12 +130,7 @@ private fun usageTime(time: Long): String {
 }
 
 /*
- * Builds app sessions from Android usage events.
- * Android 10+ uses ACTIVITY_RESUMED / ACTIVITY_PAUSED.
- * Older Android versions use MOVE_TO_FOREGROUND / MOVE_TO_BACKGROUND.
- *
- * A per-package activity counter prevents multiple activities belonging
- * to the same app from being counted as separate overlapping sessions.
+ * App-wise foreground sessions.
  */
 private fun loadUsageSessions(
     context: Context,
@@ -244,12 +238,7 @@ private fun loadUsageSessions(
                 val start = activeStarts.remove(packageName)
 
                 if (start != null) {
-                    addSession(
-                        packageName,
-                        start,
-                        timestamp,
-                        false
-                    )
+                    addSession(packageName, start, timestamp, false)
                 }
 
                 activeCounts.remove(packageName)
@@ -260,12 +249,7 @@ private fun loadUsageSessions(
     }
 
     activeStarts.forEach { (packageName, start) ->
-        addSession(
-            packageName,
-            start,
-            end,
-            end >= now
-        )
+        addSession(packageName, start, end, end >= now)
     }
 
     return sessions
@@ -276,8 +260,8 @@ private fun loadUsageSessions(
 }
 
 /*
- * Calculates total device foreground time by merging overlapping
- * app sessions. The same moment is counted only once.
+ * Fallback calculation for Android versions where screen interactive
+ * events are unavailable.
  */
 private fun calculateCombinedUsage(
     sessions: List<UsageSession>
@@ -311,6 +295,90 @@ private fun calculateCombinedUsage(
     }
 
     total += mergedEnd - mergedStart
+    return total.coerceAtLeast(0L)
+}
+
+/*
+ * Device screen-on / interactive duration.
+ *
+ * Android 9+ provides SCREEN_INTERACTIVE and SCREEN_NON_INTERACTIVE.
+ * These events are used instead of adding individual app sessions.
+ */
+private fun loadDeviceScreenTime(
+    context: Context,
+    rangeStart: Long,
+    rangeEnd: Long,
+    fallbackSessions: List<UsageSession>
+): Long {
+    if (!hasUsageAccess(context)) return 0L
+
+    // Screen interactive events are available from Android 9.
+    if (Build.VERSION.SDK_INT < 28) {
+        return calculateCombinedUsage(fallbackSessions)
+    }
+
+    val now = System.currentTimeMillis()
+    val end = minOf(rangeEnd, now)
+
+    if (end <= rangeStart) return 0L
+
+    // Read earlier events to determine whether the screen was already on
+    // when the selected reporting period began.
+    val queryStart = (rangeStart - 24L * 60L * 60L * 1000L)
+        .coerceAtLeast(0L)
+
+    val manager = context.getSystemService(
+        Context.USAGE_STATS_SERVICE
+    ) as UsageStatsManager
+
+    val events = try {
+        manager.queryEvents(queryStart, end)
+    } catch (_: Exception) {
+        return calculateCombinedUsage(fallbackSessions)
+    }
+
+    var screenInteractive = false
+    var interactiveStart = 0L
+    var total = 0L
+
+    val event = UsageEvents.Event()
+
+    while (events.hasNextEvent()) {
+        events.getNextEvent(event)
+
+        val timestamp = event.timeStamp
+
+        if (event.eventType == UsageEvents.Event.SCREEN_INTERACTIVE) {
+            if (!screenInteractive) {
+                screenInteractive = true
+                interactiveStart = timestamp
+            }
+        } else if (
+            event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE
+        ) {
+            if (screenInteractive) {
+                val clippedStart = maxOf(interactiveStart, rangeStart)
+                val clippedEnd = minOf(timestamp, end)
+
+                if (clippedEnd > clippedStart) {
+                    total += clippedEnd - clippedStart
+                }
+
+                screenInteractive = false
+                interactiveStart = 0L
+            }
+        }
+    }
+
+    // If the screen is still interactive, count until the report end.
+    if (screenInteractive) {
+        val clippedStart = maxOf(interactiveStart, rangeStart)
+
+        if (end > clippedStart) {
+            total += end - clippedStart
+        }
+    }
+
     return total.coerceAtLeast(0L)
 }
 
@@ -394,7 +462,6 @@ private fun getInstalledLauncherApps(
                     appName = appName,
                     icon = icon,
                     totalDuration = total,
-                    // Use recorded sessions instead of unavailable appLaunchCount.
                     openCount = appSessions.size,
                     sessions = appSessions
                 )
@@ -516,7 +583,7 @@ private fun UsageAppCard(
             .background(Color(0xFF101A32))
             .border(
                 1.dp,
-                Color(0xFF176BC7),
+                barColor,
                 RoundedCornerShape(18.dp)
             )
             .clickable { onClick() }
@@ -883,6 +950,10 @@ fun AdvancedUsageReportPage(accent: Color) {
         mutableStateOf<List<UsageAppItem>>(emptyList())
     }
 
+    var deviceScreenTime by remember {
+        mutableLongStateOf(0L)
+    }
+
     var selectedPackage by remember {
         mutableStateOf<String?>(null)
     }
@@ -930,6 +1001,13 @@ fun AdvancedUsageReportPage(accent: Color) {
             totals
         )
 
+        deviceScreenTime = loadDeviceScreenTime(
+            context,
+            range.first,
+            range.second,
+            newSessions
+        )
+
         autoSaveUsageReport(
             context,
             title,
@@ -943,11 +1021,8 @@ fun AdvancedUsageReportPage(accent: Color) {
         refreshUsage()
     }
 
-    // Count the combined time only once, even if app sessions overlap.
-    val totalDuration = calculateCombinedUsage(sessions)
+    val totalDuration = deviceScreenTime
 
-    // One minute or more: most used.
-    // Less than one minute, including zero: less / unused.
     val mostUsedApps = apps.filter {
         it.totalDuration >= 60_000L
     }
@@ -963,6 +1038,12 @@ fun AdvancedUsageReportPage(accent: Color) {
     val visibleApps = when (selectedGroup) {
         UsageGroup.MOST_USED -> mostUsedApps
         UsageGroup.LESS_USED -> lessUsedApps
+    }
+
+    // App percentages are based on the sum of app foreground times.
+    // Device screen time is displayed separately in TOTAL USAGE.
+    val totalAppUsage = apps.sumOf {
+        it.totalDuration.coerceAtLeast(0L)
     }
 
     if (!accessGranted) {
@@ -1095,7 +1176,6 @@ fun AdvancedUsageReportPage(accent: Color) {
 
     } else {
 
-        // Date, period, summary and app cards scroll together.
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -1204,7 +1284,7 @@ fun AdvancedUsageReportPage(accent: Color) {
                     row.forEach { app ->
                         UsageAppCard(
                             app = app,
-                            totalDuration = totalDuration,
+                            totalDuration = totalAppUsage,
                             index = apps.indexOf(app),
                             onClick = {
                                 selectedPackage = app.packageName
