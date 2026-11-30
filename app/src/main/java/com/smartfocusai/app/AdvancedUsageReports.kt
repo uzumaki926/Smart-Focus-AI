@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -47,8 +49,12 @@ private data class UsageAppItem(
     val packageName: String,
     val appName: String,
     val icon: Drawable,
+    val totalDuration: Long
+)
+
+private data class UsageReportData(
+    val apps: List<UsageAppItem>,
     val totalDuration: Long,
-    val openCount: Int,
     val sessions: List<UsageSession>
 )
 
@@ -122,15 +128,8 @@ private fun usageDuration(milliseconds: Long): String {
     }
 }
 
-private fun usageTime(time: Long): String {
-    return SimpleDateFormat(
-        "dd MMM, hh:mm a",
-        Locale.getDefault()
-    ).format(Date(time))
-}
-
 /*
- * App-wise foreground sessions.
+ * App foreground sessions are retained for locally saved reports.
  */
 private fun loadUsageSessions(
     context: Context,
@@ -141,7 +140,6 @@ private fun loadUsageSessions(
 
     val now = System.currentTimeMillis()
     val end = minOf(rangeEnd, now)
-
     if (end <= rangeStart) return emptyList()
 
     val queryStart = (rangeStart - 24L * 60L * 60L * 1000L)
@@ -171,7 +169,6 @@ private fun loadUsageSessions(
 
         val clippedStart = maxOf(start, rangeStart)
         val clippedEnd = minOf(finish, end)
-
         if (clippedEnd <= clippedStart) return
 
         val appName = try {
@@ -210,24 +207,20 @@ private fun loadUsageSessions(
         if (Build.VERSION.SDK_INT >= 29) {
             foreground =
                 event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-
             background =
                 event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
         } else {
             foreground =
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-
             background =
                 event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
         }
 
         if (foreground) {
             val oldCount = activeCounts[packageName] ?: 0
-
             if (oldCount == 0) {
                 activeStarts[packageName] = timestamp
             }
-
             activeCounts[packageName] = oldCount + 1
         }
 
@@ -236,11 +229,9 @@ private fun loadUsageSessions(
 
             if (oldCount <= 1) {
                 val start = activeStarts.remove(packageName)
-
                 if (start != null) {
                     addSession(packageName, start, timestamp, false)
                 }
-
                 activeCounts.remove(packageName)
             } else {
                 activeCounts[packageName] = oldCount - 1
@@ -260,129 +251,11 @@ private fun loadUsageSessions(
 }
 
 /*
- * Fallback calculation for Android versions where screen interactive
- * events are unavailable.
- */
-private fun calculateCombinedUsage(
-    sessions: List<UsageSession>
-): Long {
-    if (sessions.isEmpty()) return 0L
-
-    val intervals = sessions
-        .mapNotNull {
-            val start = it.startTime
-            val end = it.endTime
-            if (end > start) start to end else null
-        }
-        .sortedBy { it.first }
-
-    if (intervals.isEmpty()) return 0L
-
-    var mergedStart = intervals.first().first
-    var mergedEnd = intervals.first().second
-    var total = 0L
-
-    for (index in 1 until intervals.size) {
-        val current = intervals[index]
-
-        if (current.first <= mergedEnd) {
-            mergedEnd = maxOf(mergedEnd, current.second)
-        } else {
-            total += mergedEnd - mergedStart
-            mergedStart = current.first
-            mergedEnd = current.second
-        }
-    }
-
-    total += mergedEnd - mergedStart
-    return total.coerceAtLeast(0L)
-}
-
-/*
- * Device screen-on / interactive duration.
+ * Accurate app-wise usage calculation from Android UsageStats.
  *
- * Android 9+ provides SCREEN_INTERACTIVE and SCREEN_NON_INTERACTIVE.
- * These events are used instead of adding individual app sessions.
+ * Daily buckets are added together for weekly and monthly reports.
+ * Screen-on idle time is NOT added to app usage.
  */
-private fun loadDeviceScreenTime(
-    context: Context,
-    rangeStart: Long,
-    rangeEnd: Long,
-    fallbackSessions: List<UsageSession>
-): Long {
-    if (!hasUsageAccess(context)) return 0L
-
-    // Screen interactive events are available from Android 9.
-    if (Build.VERSION.SDK_INT < 28) {
-        return calculateCombinedUsage(fallbackSessions)
-    }
-
-    val now = System.currentTimeMillis()
-    val end = minOf(rangeEnd, now)
-
-    if (end <= rangeStart) return 0L
-
-    // Read earlier events to determine whether the screen was already on
-    // when the selected reporting period began.
-    val queryStart = (rangeStart - 24L * 60L * 60L * 1000L)
-        .coerceAtLeast(0L)
-
-    val manager = context.getSystemService(
-        Context.USAGE_STATS_SERVICE
-    ) as UsageStatsManager
-
-    val events = try {
-        manager.queryEvents(queryStart, end)
-    } catch (_: Exception) {
-        return calculateCombinedUsage(fallbackSessions)
-    }
-
-    var screenInteractive = false
-    var interactiveStart = 0L
-    var total = 0L
-
-    val event = UsageEvents.Event()
-
-    while (events.hasNextEvent()) {
-        events.getNextEvent(event)
-
-        val timestamp = event.timeStamp
-
-        if (event.eventType == UsageEvents.Event.SCREEN_INTERACTIVE) {
-            if (!screenInteractive) {
-                screenInteractive = true
-                interactiveStart = timestamp
-            }
-        } else if (
-            event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE
-        ) {
-            if (screenInteractive) {
-                val clippedStart = maxOf(interactiveStart, rangeStart)
-                val clippedEnd = minOf(timestamp, end)
-
-                if (clippedEnd > clippedStart) {
-                    total += clippedEnd - clippedStart
-                }
-
-                screenInteractive = false
-                interactiveStart = 0L
-            }
-        }
-    }
-
-    // If the screen is still interactive, count until the report end.
-    if (screenInteractive) {
-        val clippedStart = maxOf(interactiveStart, rangeStart)
-
-        if (end > clippedStart) {
-            total += end - clippedStart
-        }
-    }
-
-    return total.coerceAtLeast(0L)
-}
-
-// Per-app foreground totals from Android UsageStats.
 private fun loadUsageTotals(
     context: Context,
     rangeStart: Long,
@@ -392,7 +265,6 @@ private fun loadUsageTotals(
 
     val now = System.currentTimeMillis()
     val end = minOf(rangeEnd, now)
-
     if (end <= rangeStart) return emptyMap()
 
     val manager = context.getSystemService(
@@ -415,10 +287,11 @@ private fun loadUsageTotals(
         val packageName = stat.packageName ?: return@forEach
         if (packageName == context.packageName) return@forEach
 
-        val old = result[packageName] ?: 0L
+        val duration = stat.totalTimeInForeground.coerceAtLeast(0L)
+        if (duration <= 0L) return@forEach
 
         result[packageName] =
-            old + stat.totalTimeInForeground.coerceAtLeast(0L)
+            (result[packageName] ?: 0L) + duration
     }
 
     return result
@@ -426,11 +299,9 @@ private fun loadUsageTotals(
 
 private fun getInstalledLauncherApps(
     context: Context,
-    sessions: List<UsageSession>,
     usageTotals: Map<String, Long>
 ): List<UsageAppItem> {
     val packageManager = context.packageManager
-    val sessionsByPackage = sessions.groupBy { it.packageName }
 
     val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
         addCategory(Intent.CATEGORY_LAUNCHER)
@@ -451,19 +322,11 @@ private fun getInstalledLauncherApps(
                 val appName = resolveInfo.loadLabel(packageManager).toString()
                 val icon = resolveInfo.loadIcon(packageManager)
 
-                val appSessions = sessionsByPackage[packageName]
-                    .orEmpty()
-                    .sortedByDescending { it.startTime }
-
-                val total = usageTotals[packageName] ?: 0L
-
                 UsageAppItem(
                     packageName = packageName,
                     appName = appName,
                     icon = icon,
-                    totalDuration = total,
-                    openCount = appSessions.size,
-                    sessions = appSessions
+                    totalDuration = usageTotals[packageName] ?: 0L
                 )
             } catch (_: Exception) {
                 null
@@ -473,6 +336,39 @@ private fun getInstalledLauncherApps(
             compareByDescending<UsageAppItem> { it.totalDuration }
                 .thenBy { it.appName.lowercase(Locale.getDefault()) }
         )
+}
+
+private fun loadUsageReportData(
+    context: Context,
+    rangeStart: Long,
+    rangeEnd: Long
+): UsageReportData {
+    val totals = loadUsageTotals(context, rangeStart, rangeEnd)
+
+    val apps = getInstalledLauncherApps(
+        context,
+        totals
+    )
+
+    val sessions = loadUsageSessions(
+        context,
+        rangeStart,
+        rangeEnd
+    )
+
+    /*
+     * Total Usage is the sum of app foreground usage.
+     * This avoids counting screen-on idle time as app usage.
+     */
+    val total = totals.values.sumOf {
+        it.coerceAtLeast(0L)
+    }
+
+    return UsageReportData(
+        apps = apps,
+        totalDuration = total,
+        sessions = sessions
+    )
 }
 
 private fun autoSaveUsageReport(
@@ -563,7 +459,6 @@ private fun UsageAppCard(
     app: UsageAppItem,
     totalDuration: Long,
     index: Int,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val barColor = usageAppColors[index % usageAppColors.size]
@@ -578,7 +473,7 @@ private fun UsageAppCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(105.dp)
+            .height(91.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xFF101A32))
             .border(
@@ -586,7 +481,6 @@ private fun UsageAppCard(
                 barColor,
                 RoundedCornerShape(18.dp)
             )
-            .clickable { onClick() }
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -596,14 +490,14 @@ private fun UsageAppCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(49.dp)
+                    .size(43.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF202C48)),
                 contentAlignment = Alignment.Center
             ) {
                 UsageAppIcon(
                     icon = app.icon,
-                    modifier = Modifier.size(39.dp)
+                    modifier = Modifier.size(35.dp)
                 )
             }
 
@@ -622,15 +516,8 @@ private fun UsageAppCard(
                 Text(
                     usageDuration(app.totalDuration),
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-
-                Text(
-                    "Opened: ${app.openCount} times",
-                    color = Color.LightGray,
-                    fontSize = 10.sp,
                     maxLines = 1
                 )
             }
@@ -643,7 +530,7 @@ private fun UsageAppCard(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(8.dp)
+                    .height(7.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color(0xFF1B2D54))
             ) {
@@ -824,7 +711,7 @@ private fun UsageSummaryCard(
             .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
         Text(
-            "TOTAL USAGE",
+            "TOTAL APP USAGE",
             color = Color.LightGray,
             fontSize = 10.sp
         )
@@ -942,20 +829,12 @@ fun AdvancedUsageReportPage(accent: Color) {
         mutableStateOf(UsagePeriod.DAILY)
     }
 
-    var sessions by remember {
-        mutableStateOf<List<UsageSession>>(emptyList())
-    }
-
     var apps by remember {
         mutableStateOf<List<UsageAppItem>>(emptyList())
     }
 
-    var deviceScreenTime by remember {
+    var totalDuration by remember {
         mutableLongStateOf(0L)
-    }
-
-    var selectedPackage by remember {
-        mutableStateOf<String?>(null)
     }
 
     var selectedGroup by remember {
@@ -970,58 +849,54 @@ fun AdvancedUsageReportPage(accent: Color) {
         mutableStateOf(false)
     }
 
+    var loadError by remember {
+        mutableStateOf(false)
+    }
+
     val title = usageReportTitle(selectedDate, period)
 
-    fun refreshUsage() {
-        accessGranted = hasUsageAccess(context)
-        if (!accessGranted) return
-
+    LaunchedEffect(selectedDate, period) {
         loading = true
-        selectedPackage = null
+        loadError = false
 
-        val range = usageRange(selectedDate, period)
+        val permission = withContext(Dispatchers.IO) {
+            hasUsageAccess(context)
+        }
 
-        val newSessions = loadUsageSessions(
-            context,
-            range.first,
-            range.second
-        )
+        accessGranted = permission
 
-        val totals = loadUsageTotals(
-            context,
-            range.first,
-            range.second
-        )
+        if (permission) {
+            try {
+                val range = usageRange(selectedDate, period)
 
-        sessions = newSessions
+                val report = withContext(Dispatchers.IO) {
+                    loadUsageReportData(
+                        context,
+                        range.first,
+                        range.second
+                    )
+                }
 
-        apps = getInstalledLauncherApps(
-            context,
-            newSessions,
-            totals
-        )
+                apps = report.apps
+                totalDuration = report.totalDuration
 
-        deviceScreenTime = loadDeviceScreenTime(
-            context,
-            range.first,
-            range.second,
-            newSessions
-        )
-
-        autoSaveUsageReport(
-            context,
-            title,
-            newSessions
-        )
+                withContext(Dispatchers.IO) {
+                    autoSaveUsageReport(
+                        context,
+                        title,
+                        report.sessions
+                    )
+                }
+            } catch (_: Exception) {
+                loadError = true
+            }
+        } else {
+            apps = emptyList()
+            totalDuration = 0L
+        }
 
         loading = false
     }
-
-    LaunchedEffect(selectedDate, period) {
-        refreshUsage()
-    }
-
-    val totalDuration = deviceScreenTime
 
     val mostUsedApps = apps.filter {
         it.totalDuration >= 60_000L
@@ -1031,19 +906,9 @@ fun AdvancedUsageReportPage(accent: Color) {
         it.totalDuration < 60_000L
     }
 
-    val selectedApp = apps.firstOrNull {
-        it.packageName == selectedPackage
-    }
-
     val visibleApps = when (selectedGroup) {
         UsageGroup.MOST_USED -> mostUsedApps
         UsageGroup.LESS_USED -> lessUsedApps
-    }
-
-    // App percentages are based on the sum of app foreground times.
-    // Device screen time is displayed separately in TOTAL USAGE.
-    val totalAppUsage = apps.sumOf {
-        it.totalDuration.coerceAtLeast(0L)
     }
 
     if (!accessGranted) {
@@ -1087,95 +952,7 @@ fun AdvancedUsageReportPage(accent: Color) {
                 Text("ENABLE USAGE ACCESS")
             }
         }
-
-    } else if (selectedApp != null) {
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF050914))
-                .padding(horizontal = 12.dp)
-        ) {
-            TextButton(
-                onClick = { selectedPackage = null }
-            ) {
-                Text("← Back to Apps", color = accent)
-            }
-
-            Text(
-                selectedApp.appName,
-                color = accent,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                "Total Usage: ${usageDuration(selectedApp.totalDuration)}",
-                color = Color.White,
-                fontSize = 15.sp
-            )
-
-            Text(
-                "Opened: ${selectedApp.openCount} times",
-                color = Color.LightGray,
-                fontSize = 12.sp
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                items(
-                    selectedApp.sessions,
-                    key = {
-                        "${it.packageName}_${it.startTime}_${it.endTime}"
-                    }
-                ) { session ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF101A32))
-                            .border(
-                                1.dp,
-                                Color(0xFF176BC7),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .padding(12.dp)
-                    ) {
-                        Text(
-                            "Opened: ${usageTime(session.startTime)}",
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
-
-                        Text(
-                            if (session.ongoing) {
-                                "Currently active"
-                            } else {
-                                "Foreground ended: ${usageTime(session.endTime)}"
-                            },
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
-
-                        Text(
-                            "Duration: ${
-                                usageDuration(session.endTime - session.startTime)
-                            }",
-                            color = accent,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-        }
-
     } else {
-
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -1258,7 +1035,17 @@ fun AdvancedUsageReportPage(accent: Color) {
                 }
             }
 
-            if (visibleApps.isEmpty()) {
+            if (loadError) {
+                item {
+                    Text(
+                        "Usage data could not be loaded. Please try again.",
+                        color = Color(0xFFFFB323),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            if (!loading && visibleApps.isEmpty()) {
                 item {
                     Text(
                         if (selectedGroup == UsageGroup.MOST_USED)
@@ -1284,11 +1071,8 @@ fun AdvancedUsageReportPage(accent: Color) {
                     row.forEach { app ->
                         UsageAppCard(
                             app = app,
-                            totalDuration = totalAppUsage,
+                            totalDuration = totalDuration,
                             index = apps.indexOf(app),
-                            onClick = {
-                                selectedPackage = app.packageName
-                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
