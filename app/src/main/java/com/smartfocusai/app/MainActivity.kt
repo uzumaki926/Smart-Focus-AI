@@ -1,9 +1,10 @@
-
 package com.smartfocusai.app
 
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,10 +12,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -28,8 +34,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -83,6 +89,14 @@ private val restrictedPackages = setOf(
     "com.facebook.lite",
     "com.google.android.youtube"
 )
+
+private fun pageIndex(page: String): Int = when (page) {
+    "AI Tutor" -> 0
+    "Focus Timer" -> 1
+    "Daily Routine" -> 2
+    "Slots" -> 3
+    else -> 1
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -344,8 +358,31 @@ fun SmartFocusApp() {
                         AnimatedContent(
                             targetState = selectedPage,
                             transitionSpec = {
-                                slideInHorizontally { it / 2 } togetherWith
-                                    slideOutHorizontally { -it / 2 }
+                                val movingForward = pageIndex(targetState) > pageIndex(initialState)
+                                val slideSpec = tween<IntOffset>(
+                                    durationMillis = 280,
+                                    easing = FastOutSlowInEasing
+                                )
+                                val fadeInSpec = tween<Float>(
+                                    durationMillis = 200,
+                                    easing = FastOutSlowInEasing
+                                )
+                                val fadeOutSpec = tween<Float>(
+                                    durationMillis = 160,
+                                    easing = FastOutSlowInEasing
+                                )
+
+                                if (movingForward) {
+                                    (slideInHorizontally(slideSpec) { fullWidth -> fullWidth } +
+                                        fadeIn(fadeInSpec)) togetherWith
+                                        (slideOutHorizontally(slideSpec) { fullWidth -> -fullWidth / 3 } +
+                                            fadeOut(fadeOutSpec))
+                                } else {
+                                    (slideInHorizontally(slideSpec) { fullWidth -> -fullWidth } +
+                                        fadeIn(fadeInSpec)) togetherWith
+                                        (slideOutHorizontally(slideSpec) { fullWidth -> fullWidth / 3 } +
+                                            fadeOut(fadeOutSpec))
+                                }
                             },
                             label = "page_slide"
                         ) { page ->
@@ -873,6 +910,21 @@ fun FocusTimerPage(
             ) {
                 Text("+ 10 MINUTES")
             }
+
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = {
+                    FocusTimerService.exitSession(context)
+                    isRunning = false
+                    remainingSeconds = selectedMinutes * 60
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = Color(0xFFFF7777)
+                )
+            ) {
+                Text("EXIT SESSION")
+            }
         }
     }
 }
@@ -898,18 +950,45 @@ fun SlotsPage(
 
     var completedSessions by remember {
         mutableIntStateOf(
-            timerPrefs.getInt("completed_focus_sessions", 0)
+            timerPrefs.getInt(FocusTimerService.COMPLETED_SESSIONS, 0)
+        )
+    }
+
+    var sessionHistoryJson by remember {
+        mutableStateOf(
+            timerPrefs.getString(FocusTimerService.SESSION_HISTORY, "[]") ?: "[]"
         )
     }
 
     LaunchedEffect(Unit) {
         while (true) {
             completedSessions = timerPrefs.getInt(
-                "completed_focus_sessions",
+                FocusTimerService.COMPLETED_SESSIONS,
                 0
             )
+            sessionHistoryJson = timerPrefs.getString(
+                FocusTimerService.SESSION_HISTORY,
+                "[]"
+            ) ?: "[]"
             delay(1000)
         }
+    }
+
+    val historyEntries = remember(sessionHistoryJson) {
+        val list = mutableListOf<Pair<Int, String>>()
+        try {
+            val arr = JSONArray(sessionHistoryJson)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val mins = obj.optInt("minutes", 1)
+                val status = if (obj.optString("status", "Completed")
+                        .equals("Exited", ignoreCase = true)
+                ) "Exited" else "Completed"
+                list.add(mins to status)
+            }
+        } catch (_: Exception) {
+        }
+        list
     }
 
     Column(
@@ -950,7 +1029,7 @@ fun SlotsPage(
         ) {
             Column {
                 Text(
-                    "COMPLETED FOCUS SESSIONS",
+                    "TOTAL FOCUS SESSIONS",
                     color = mutedColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
@@ -1043,6 +1122,83 @@ fun SlotsPage(
             fontSize = 11.sp,
             textAlign = TextAlign.Center
         )
+
+        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surface, RoundedCornerShape(16.dp))
+                .border(
+                    1.dp,
+                    accent.copy(alpha = 0.2f),
+                    RoundedCornerShape(16.dp)
+                )
+                .padding(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "SESSION LOGS",
+                    color = mutedColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                TextButton(
+                    onClick = {
+                        val textToCopy = FocusTimerService.formatSessionLogsForCopy(context)
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        clipboard.setPrimaryClip(
+                            ClipData.newPlainText("Focus Session Logs", textToCopy)
+                        )
+                        Toast.makeText(
+                            context,
+                            "Session logs copied",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text("Copy", color = accent, fontSize = 11.sp)
+                }
+            }
+
+            if (historyEntries.isEmpty()) {
+                Text(
+                    "No session records yet.",
+                    color = mutedColor,
+                    fontSize = 12.sp
+                )
+            } else {
+                historyEntries.reversed().forEach { (mins, status) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "$mins min",
+                            color = textColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            status,
+                            color = if (status == "Completed") accent else Color(0xFFFF7777),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
