@@ -1,4 +1,3 @@
-
 package com.smartfocusai.app
 
 import android.app.DatePickerDialog
@@ -38,10 +37,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class UsagePeriod {
-    DAILY, WEEKLY, MONTHLY
-}
-
 private enum class UsageGroup {
     MOST_USED, LESS_USED
 }
@@ -69,52 +64,28 @@ private fun usageDayStart(time: Long): Long {
     }.timeInMillis
 }
 
-private fun usageRange(
-    selectedDate: Long,
-    period: UsagePeriod
-): Pair<Long, Long> {
+private fun usageDayRange(selectedDate: Long): Pair<Long, Long> {
     val calendar = Calendar.getInstance().apply {
         timeInMillis = usageDayStart(selectedDate)
+        add(Calendar.DAY_OF_YEAR, 1)
     }
 
-    when (period) {
-        UsagePeriod.DAILY -> Unit
-        UsagePeriod.WEEKLY ->
-            calendar.set(Calendar.DAY_OF_WEEK, calendar.firstDayOfWeek)
-        UsagePeriod.MONTHLY ->
-            calendar.set(Calendar.DAY_OF_MONTH, 1)
-    }
-
-    val start = calendar.timeInMillis
-
-    when (period) {
-        UsagePeriod.DAILY -> calendar.add(Calendar.DAY_OF_YEAR, 1)
-        UsagePeriod.WEEKLY -> calendar.add(Calendar.DAY_OF_YEAR, 7)
-        UsagePeriod.MONTHLY -> calendar.add(Calendar.MONTH, 1)
-    }
-
-    return start to (calendar.timeInMillis - 1L)
+    return usageDayStart(selectedDate) to calendar.timeInMillis
 }
 
-private fun usageReportTitle(
-    selectedDate: Long,
-    period: UsagePeriod
-): String {
-    val date = Date(selectedDate)
+private fun usageDateKey(time: Long): String {
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        .format(Date(usageDayStart(time)))
+}
 
-    return when (period) {
-        UsagePeriod.DAILY ->
-            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(date)
-
-        UsagePeriod.WEEKLY -> {
-            val range = usageRange(selectedDate, period)
-            val formatter = SimpleDateFormat("dd MMM", Locale.getDefault())
-            "Week ${formatter.format(Date(range.first))} - ${formatter.format(Date(range.second))}"
-        }
-
-        UsagePeriod.MONTHLY ->
-            SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(date)
-    }
+private fun minimumUsageDate(): Long {
+    return Calendar.getInstance().apply {
+        add(Calendar.MONTH, -3)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
 }
 
 private fun usageDuration(milliseconds: Long): String {
@@ -122,22 +93,29 @@ private fun usageDuration(milliseconds: Long): String {
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
 
-    return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
+    return if (hours > 0L) {
+        "${hours}h ${minutes}m"
+    } else {
+        "${minutes}m"
+    }
 }
 
 /*
- * Read foreground sessions from Android usage events.
- * Settings app is excluded from usage calculations.
+ * Read usage events for one exact calendar day.
+ * The query starts 24 hours earlier so an app already
+ * running before midnight can be counted correctly.
  */
 private fun loadUsageSessions(
     context: Context,
     rangeStart: Long,
-    rangeEnd: Long
+    rangeEndExclusive: Long
 ): List<UsageSession> {
+
     if (!hasUsageAccess(context)) return emptyList()
 
     val now = System.currentTimeMillis()
-    val end = minOf(rangeEnd, now)
+    val end = minOf(rangeEndExclusive, now)
+
     if (end <= rangeStart) return emptyList()
 
     val queryStart = (rangeStart - 24L * 60L * 60L * 1000L)
@@ -205,7 +183,7 @@ private fun loadUsageSessions(
         ) continue
 
         val timestamp = event.timeStamp
-        if (timestamp > end) continue
+        if (timestamp >= end) continue
 
         val foreground: Boolean
         val background: Boolean
@@ -261,14 +239,16 @@ private fun loadUsageSessions(
 }
 
 /*
- * Calculate each app's usage directly from clamped foreground sessions.
+ * Merge overlapping intervals for each app.
  */
 private fun loadUsageTotalsFromSessions(
     sessions: List<UsageSession>
 ): Map<String, Long> {
+
     if (sessions.isEmpty()) return emptyMap()
 
-    val perAppIntervals = mutableMapOf<String, MutableList<Pair<Long, Long>>>()
+    val perAppIntervals =
+        mutableMapOf<String, MutableList<Pair<Long, Long>>>()
 
     sessions.forEach { session ->
         if (session.endTime > session.startTime) {
@@ -290,6 +270,7 @@ private fun loadUsageTotalsFromSessions(
 
         for (i in 1 until sorted.size) {
             val next = sorted[i]
+
             if (next.first <= currentEnd) {
                 currentEnd = maxOf(currentEnd, next.second)
             } else {
@@ -310,11 +291,13 @@ private fun loadUsageTotalsFromSessions(
 }
 
 /*
- * Total usage is the union of all foreground session intervals.
+ * Total screen time is the union of all app intervals.
+ * Overlapping apps are counted only once in total.
  */
 private fun calculateUniqueTotal(
     sessions: List<UsageSession>
 ): Long {
+
     if (sessions.isEmpty()) return 0L
 
     val sorted = sessions
@@ -348,6 +331,7 @@ private fun getInstalledLauncherApps(
     context: Context,
     usageTotals: Map<String, Long>
 ): List<UsageAppItem> {
+
     val packageManager = context.packageManager
 
     val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -382,42 +366,24 @@ private fun getInstalledLauncherApps(
         }
         .sortedWith(
             compareByDescending<UsageAppItem> { it.totalDuration }
-                .thenBy { it.appName.lowercase(Locale.getDefault()) }
+                .thenBy {
+                    it.appName.lowercase(Locale.getDefault())
+                }
         )
 }
 
-private fun loadUsageReportData(
-    context: Context,
-    rangeStart: Long,
-    rangeEnd: Long
-): UsageReportData {
-    val sessions = loadUsageSessions(
-        context,
-        rangeStart,
-        rangeEnd
-    )
-
-    val totals = loadUsageTotalsFromSessions(sessions)
-
-    val apps = getInstalledLauncherApps(
-        context,
-        totals
-    )
-
-    val total = calculateUniqueTotal(sessions)
-
-    return UsageReportData(
-        apps = apps,
-        totalDuration = total,
-        sessions = sessions
-    )
-}
-
+/*
+ * Save each date separately.
+ * Reports older than three calendar months are removed.
+ */
 private fun autoSaveUsageReport(
     context: Context,
-    title: String,
+    selectedDate: Long,
     sessions: List<UsageSession>
 ) {
+
+    if (sessions.isEmpty()) return
+
     val prefs = context.getSharedPreferences(
         "smart_focus_saved_usage_reports",
         Context.MODE_PRIVATE
@@ -430,22 +396,31 @@ private fun autoSaveUsageReport(
     }
 
     val now = System.currentTimeMillis()
-    val ninetyDays = 90L * 24L * 60L * 60L * 1000L
+    val cutoff = minimumUsageDate()
+    val dateStart = usageDayStart(selectedDate)
+    val dateKey = usageDateKey(selectedDate)
+
     val updated = JSONArray()
 
     for (i in 0 until oldReports.length()) {
         val old = oldReports.optJSONObject(i) ?: continue
-        val savedAt = old.optLong("savedAt")
 
-        if (now - savedAt > ninetyDays) continue
-        if (old.optString("title") == title) continue
+        val oldDate = old.optLong(
+            "reportDate",
+            old.optLong("savedAt", 0L)
+        )
+
+        if (oldDate < cutoff) continue
+        if (old.optString("dateKey") == dateKey) continue
 
         updated.put(old)
     }
 
     val report = JSONObject()
-    report.put("id", now.toString())
-    report.put("title", title)
+    report.put("id", dateKey)
+    report.put("title", dateKey)
+    report.put("dateKey", dateKey)
+    report.put("reportDate", dateStart)
     report.put("savedAt", now)
 
     val sessionArray = JSONArray()
@@ -466,6 +441,155 @@ private fun autoSaveUsageReport(
     prefs.edit()
         .putString("reports", updated.toString())
         .apply()
+}
+
+/*
+ * Read a previously saved report for the selected date.
+ * Null means that no saved report exists for that date.
+ */
+private fun readSavedUsageReport(
+    context: Context,
+    selectedDate: Long
+): List<UsageSession>? {
+
+    val prefs = context.getSharedPreferences(
+        "smart_focus_saved_usage_reports",
+        Context.MODE_PRIVATE
+    )
+
+    val reports = try {
+        JSONArray(prefs.getString("reports", "[]"))
+    } catch (_: Exception) {
+        JSONArray()
+    }
+
+    val wantedKey = usageDateKey(selectedDate)
+    val cutoff = minimumUsageDate()
+
+    val sessions = mutableListOf<UsageSession>()
+    var found = false
+
+    for (i in 0 until reports.length()) {
+        val report = reports.optJSONObject(i) ?: continue
+
+        val reportDate = report.optLong(
+            "reportDate",
+            report.optLong("savedAt", 0L)
+        )
+
+        if (reportDate < cutoff) continue
+        if (report.optString("dateKey") != wantedKey) continue
+
+        found = true
+
+        val array = report.optJSONArray("sessions") ?: continue
+
+        for (j in 0 until array.length()) {
+            val item = array.optJSONObject(j) ?: continue
+
+            val packageName = item.optString("packageName")
+            if (
+                packageName.isBlank() ||
+                packageName == context.packageName ||
+                packageName == "com.android.settings"
+            ) continue
+
+            sessions.add(
+                UsageSession(
+                    appName = item.optString("appName", packageName),
+                    packageName = packageName,
+                    startTime = item.optLong("startTime"),
+                    endTime = item.optLong("endTime"),
+                    ongoing = item.optBoolean("ongoing", false)
+                )
+            )
+        }
+    }
+
+    return if (found) sessions else null
+}
+
+private fun cleanOldUsageReports(context: Context) {
+    val prefs = context.getSharedPreferences(
+        "smart_focus_saved_usage_reports",
+        Context.MODE_PRIVATE
+    )
+
+    val oldReports = try {
+        JSONArray(prefs.getString("reports", "[]"))
+    } catch (_: Exception) {
+        JSONArray()
+    }
+
+    val cutoff = minimumUsageDate()
+    val updated = JSONArray()
+
+    for (i in 0 until oldReports.length()) {
+        val report = oldReports.optJSONObject(i) ?: continue
+
+        val reportDate = report.optLong(
+            "reportDate",
+            report.optLong("savedAt", 0L)
+        )
+
+        if (reportDate >= cutoff) {
+            updated.put(report)
+        }
+    }
+
+    prefs.edit()
+        .putString("reports", updated.toString())
+        .apply()
+}
+
+private fun loadUsageReportData(
+    context: Context,
+    rangeStart: Long,
+    rangeEndExclusive: Long,
+    selectedDate: Long
+): UsageReportData {
+
+    val liveSessions = loadUsageSessions(
+        context,
+        rangeStart,
+        rangeEndExclusive
+    )
+
+    val savedSessions = readSavedUsageReport(
+        context,
+        selectedDate
+    )
+
+    /*
+     * Prefer fresh Android data when available.
+     * If Android no longer has old events, use the saved report.
+     */
+    val sessions = if (liveSessions.isNotEmpty()) {
+        liveSessions
+    } else {
+        savedSessions ?: emptyList()
+    }
+
+    if (liveSessions.isNotEmpty()) {
+        autoSaveUsageReport(
+            context,
+            selectedDate,
+            liveSessions
+        )
+    }
+
+    val totals = loadUsageTotalsFromSessions(sessions)
+
+    val apps = getInstalledLauncherApps(
+        context,
+        totals
+    )
+
+    return UsageReportData(
+        apps = apps,
+        totalDuration = calculateUniqueTotal(sessions),
+        sessions = sessions
+    )
 }
 
 private val usageAppColors = listOf(
@@ -503,6 +627,7 @@ private fun UsageAppCard(
     index: Int,
     modifier: Modifier = Modifier
 ) {
+
     val barColor = usageAppColors[index % usageAppColors.size]
 
     val percentage = if (totalDuration > 0L) {
@@ -522,10 +647,12 @@ private fun UsageAppCard(
             .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+
             Box(
                 modifier = Modifier
                     .size(43.dp)
@@ -542,6 +669,7 @@ private fun UsageAppCard(
             Spacer(Modifier.width(8.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+
                 Text(
                     app.appName,
                     color = Color.White,
@@ -565,6 +693,7 @@ private fun UsageAppCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -598,58 +727,18 @@ private fun UsageAppCard(
 }
 
 @Composable
-private fun UsagePeriodSelector(
-    period: UsagePeriod,
-    onPeriodChange: (UsagePeriod) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(17.dp))
-            .background(Color(0xFF101A32))
-            .border(1.dp, Color(0xFF167BEB), RoundedCornerShape(17.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        UsagePeriod.values().forEach { item ->
-            val label = when (item) {
-                UsagePeriod.DAILY -> "Daily"
-                UsagePeriod.WEEKLY -> "Weekly"
-                UsagePeriod.MONTHLY -> "Monthly"
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (period == item) Color(0xFF00BDEB)
-                        else Color.Transparent
-                    )
-                    .clickable { onPeriodChange(item) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label,
-                    color = if (period == item) Color.Black else Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun UsageDateSelector(
     context: Context,
     selectedDate: Long,
     onDateChange: (Long) -> Unit
 ) {
+
     val calendar = Calendar.getInstance().apply {
         timeInMillis = selectedDate
+    }
+
+    val minimumDate = remember {
+        minimumUsageDate()
     }
 
     Row(
@@ -660,9 +749,11 @@ private fun UsageDateSelector(
             .background(Color(0xFF101A32))
             .border(1.dp, Color(0xFF167BEB), RoundedCornerShape(17.dp))
             .clickable {
+
                 DatePickerDialog(
                     context,
                     { _, year, month, day ->
+
                         val chosen = Calendar.getInstance().apply {
                             set(Calendar.YEAR, year)
                             set(Calendar.MONTH, month)
@@ -672,34 +763,53 @@ private fun UsageDateSelector(
                             set(Calendar.SECOND, 0)
                             set(Calendar.MILLISECOND, 0)
                         }
+
                         onDateChange(chosen.timeInMillis)
                     },
                     calendar.get(Calendar.YEAR),
                     calendar.get(Calendar.MONTH),
                     calendar.get(Calendar.DAY_OF_MONTH)
                 ).apply {
+                    datePicker.minDate = minimumDate
                     datePicker.maxDate = System.currentTimeMillis()
                 }.show()
             }
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("▦", color = Color(0xFF00BFFF), fontSize = 25.sp)
+
+        Text(
+            "▦",
+            color = Color(0xFF00BFFF),
+            fontSize = 25.sp
+        )
 
         Spacer(Modifier.width(9.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text("Select Date", color = Color.White, fontSize = 10.sp)
+
             Text(
-                SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-                    .format(Date(selectedDate)),
+                "SELECT DATE",
+                color = Color.LightGray,
+                fontSize = 10.sp
+            )
+
+            Text(
+                SimpleDateFormat(
+                    "dd MMMM yyyy",
+                    Locale.getDefault()
+                ).format(Date(selectedDate)),
                 color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        Text("⌄", color = Color(0xFF00BFFF), fontSize = 22.sp)
+        Text(
+            "⌄",
+            color = Color(0xFF00BFFF),
+            fontSize = 22.sp
+        )
     }
 }
 
@@ -712,6 +822,7 @@ private fun UsageSummaryCard(
     accent: Color,
     onGroupChange: (UsageGroup) -> Unit
 ) {
+
     val lessColor = Color(0xFFFFB323)
 
     Column(
@@ -722,6 +833,7 @@ private fun UsageSummaryCard(
             .border(1.dp, Color(0xFF00AFFF), RoundedCornerShape(17.dp))
             .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
+
         Text(
             "TOTAL APP USAGE",
             color = Color.LightGray,
@@ -741,6 +853,7 @@ private fun UsageSummaryCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -756,6 +869,7 @@ private fun UsageSummaryCard(
                     .padding(horizontal = 5.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+
                 Text(
                     "↑",
                     color = accent,
@@ -772,7 +886,12 @@ private fun UsageSummaryCard(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Text("Most used", color = Color.White, fontSize = 9.sp)
+
+                    Text(
+                        "Most used",
+                        color = Color.White,
+                        fontSize = 9.sp
+                    )
                 }
             }
 
@@ -798,6 +917,7 @@ private fun UsageSummaryCard(
                     .padding(horizontal = 5.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+
                 Text(
                     "↓",
                     color = lessColor,
@@ -814,6 +934,7 @@ private fun UsageSummaryCard(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
+
                     Text(
                         "Less / Unused",
                         color = Color.White,
@@ -827,14 +948,11 @@ private fun UsageSummaryCard(
 
 @Composable
 fun AdvancedUsageReportPage(accent: Color) {
+
     val context = LocalContext.current
 
     var selectedDate by remember {
         mutableLongStateOf(System.currentTimeMillis())
-    }
-
-    var period by remember {
-        mutableStateOf(UsagePeriod.DAILY)
     }
 
     var apps by remember {
@@ -861,9 +979,8 @@ fun AdvancedUsageReportPage(accent: Color) {
         mutableStateOf(false)
     }
 
-    val title = usageReportTitle(selectedDate, period)
+    LaunchedEffect(selectedDate) {
 
-    LaunchedEffect(selectedDate, period) {
         loading = true
         loadError = false
 
@@ -875,29 +992,29 @@ fun AdvancedUsageReportPage(accent: Color) {
 
         if (permission) {
             try {
-                val range = usageRange(selectedDate, period)
+
+                withContext(Dispatchers.IO) {
+                    cleanOldUsageReports(context)
+                }
+
+                val range = usageDayRange(selectedDate)
 
                 val report = withContext(Dispatchers.IO) {
                     loadUsageReportData(
-                        context,
-                        range.first,
-                        range.second
+                        context = context,
+                        rangeStart = range.first,
+                        rangeEndExclusive = range.second,
+                        selectedDate = selectedDate
                     )
                 }
 
                 apps = report.apps
                 totalDuration = report.totalDuration
 
-                withContext(Dispatchers.IO) {
-                    autoSaveUsageReport(
-                        context,
-                        title,
-                        report.sessions
-                    )
-                }
             } catch (_: Exception) {
                 loadError = true
             }
+
         } else {
             apps = emptyList()
             totalDuration = 0L
@@ -920,12 +1037,14 @@ fun AdvancedUsageReportPage(accent: Color) {
     }
 
     if (!accessGranted) {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF050914))
                 .padding(16.dp)
         ) {
+
             Text(
                 "APP USAGE",
                 color = accent,
@@ -960,7 +1079,9 @@ fun AdvancedUsageReportPage(accent: Color) {
                 Text("ENABLE USAGE ACCESS")
             }
         }
+
     } else {
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -973,18 +1094,14 @@ fun AdvancedUsageReportPage(accent: Color) {
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+
             item {
                 UsageDateSelector(
                     context = context,
                     selectedDate = selectedDate,
-                    onDateChange = { selectedDate = it }
-                )
-            }
-
-            item {
-                UsagePeriodSelector(
-                    period = period,
-                    onPeriodChange = { period = it }
+                    onDateChange = {
+                        selectedDate = it
+                    }
                 )
             }
 
@@ -995,11 +1112,12 @@ fun AdvancedUsageReportPage(accent: Color) {
                     lessUsedCount = lessUsedApps.size,
                     selectedGroup = selectedGroup,
                     accent = accent,
-                    onGroupChange = { selectedGroup = it }
+                    onGroupChange = {
+                        selectedGroup = it
+                    }
                 )
             }
 
-            // Plain text below Total Usage card; follows selected accent colour.
             item {
                 Text(
                     text = "The usage shown here may be up to 5 minutes higher or lower than Digital Wellbeing.",
@@ -1017,6 +1135,7 @@ fun AdvancedUsageReportPage(accent: Color) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+
                     Text(
                         if (selectedGroup == UsageGroup.MOST_USED)
                             "MOST USED APPS"
@@ -1064,9 +1183,9 @@ fun AdvancedUsageReportPage(accent: Color) {
                 item {
                     Text(
                         if (selectedGroup == UsageGroup.MOST_USED)
-                            "No apps have usage of one minute or more."
+                            "No apps have usage of one minute or more on this date."
                         else
-                            "No less-used or unused apps found.",
+                            "No less-used or unused apps found on this date.",
                         color = Color.LightGray,
                         fontSize = 12.sp
                     )
@@ -1079,11 +1198,14 @@ fun AdvancedUsageReportPage(accent: Color) {
                     row.firstOrNull()?.packageName ?: "empty"
                 }
             ) { row ->
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+
                     row.forEach { app ->
+
                         UsageAppCard(
                             app = app,
                             totalDuration = totalDuration,
