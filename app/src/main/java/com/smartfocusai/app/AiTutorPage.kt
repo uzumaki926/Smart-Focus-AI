@@ -1,6 +1,8 @@
 package com.smartfocusai.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import java.net.HttpURLConnection
@@ -61,6 +63,9 @@ private const val GURU_CHATS_KEY = "saved_chats"
 private const val GURU_NAME_KEY = "user_name"
 private const val GURU_API_KEY = "gemini_api_key"
 
+private const val GEMINI_API_URL =
+    "https://aistudio.google.com/app/apikey"
+
 private val GuruBlack = Color(0xFF080A0F)
 private val GuruSurface = Color(0xFF151922)
 private val GuruCard = Color(0xFF1B2230)
@@ -102,13 +107,20 @@ fun AiTutorPage(accent: Color) {
         mutableStateOf(chats.firstOrNull()?.id ?: "")
     }
 
-    var screen by remember { mutableStateOf("chat") }
+    // पहली बार API Key नहीं है तो सबसे पहले API Setup खुलेगा।
+    var screen by remember {
+        mutableStateOf(
+            if (apiKey.isBlank()) "api_setup" else "chat"
+        )
+    }
+
     var nameInput by remember { mutableStateOf("") }
     var messageInput by remember { mutableStateOf("") }
     var apiInput by remember { mutableStateOf(apiKey) }
     var showApiKey by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var testingApi by remember { mutableStateOf(false) }
+    var apiTestSuccessful by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
 
     val currentChat = chats.firstOrNull {
@@ -149,14 +161,82 @@ fun AiTutorPage(accent: Color) {
         }
     }
 
+    fun saveApiAndContinue() {
+        val key = apiInput.trim()
+
+        if (key.isEmpty()) {
+            statusMessage = "पहले API Key डालें।"
+            return
+        }
+
+        if (!apiTestSuccessful) {
+            statusMessage = "पहले API Connection Test सफल करें।"
+            return
+        }
+
+        apiKey = key
+
+        prefs.edit()
+            .putString(GURU_API_KEY, key)
+            .apply()
+
+        statusMessage = ""
+
+        screen = if (userName.isBlank()) {
+            "name"
+        } else {
+            "chat"
+        }
+    }
+
+    fun testApiConnection() {
+        val key = apiInput.trim()
+
+        if (key.isEmpty()) {
+            statusMessage = "पहले API Key डालें।"
+            return
+        }
+
+        testingApi = true
+        apiTestSuccessful = false
+        statusMessage = "कनेक्शन टेस्ट हो रहा है..."
+
+        thread {
+            val result = requestGemini(
+                apiKey = key,
+                userName = userName.ifBlank { "User" },
+                messages = listOf(
+                    GuruChatMessage(
+                        text = "Reply only with: Connection successful",
+                        isUser = true
+                    )
+                ),
+                useGoogleSearch = false
+            )
+
+            Handler(Looper.getMainLooper()).post {
+                testingApi = false
+
+                if (result.isSuccess) {
+                    apiTestSuccessful = true
+                    statusMessage = "कनेक्शन सफल! अब Save & Continue दबाएँ।"
+                } else {
+                    apiTestSuccessful = false
+                    statusMessage =
+                        "कनेक्शन असफल: ${result.exceptionOrNull()?.message}"
+                }
+            }
+        }
+    }
+
     fun sendMessage() {
         val question = messageInput.trim()
 
         if (question.isEmpty() || loading) return
 
         if (apiKey.isBlank()) {
-            statusMessage = "पहले Settings में Gemini API Key जोड़ें।"
-            screen = "settings"
+            statusMessage = "पहले API Key जोड़ें।"
+            screen = "api_setup"
             return
         }
 
@@ -243,42 +323,6 @@ fun AiTutorPage(accent: Color) {
         }
     }
 
-    fun testApiConnection() {
-        val key = apiInput.trim()
-
-        if (key.isEmpty()) {
-            statusMessage = "पहले API Key डालें।"
-            return
-        }
-
-        testingApi = true
-        statusMessage = "कनेक्शन टेस्ट हो रहा है..."
-
-        thread {
-            val result = requestGemini(
-                apiKey = key,
-                userName = userName.ifBlank { "User" },
-                messages = listOf(
-                    GuruChatMessage(
-                        text = "Reply only with: Connection successful",
-                        isUser = true
-                    )
-                ),
-                useGoogleSearch = false
-            )
-
-            Handler(Looper.getMainLooper()).post {
-                testingApi = false
-
-                statusMessage = if (result.isSuccess) {
-                    "कनेक्शन सफल! API Key काम कर रही है।"
-                } else {
-                    "कनेक्शन असफल: ${result.exceptionOrNull()?.message}"
-                }
-            }
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -292,7 +336,7 @@ fun AiTutorPage(accent: Color) {
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (screen != "chat") {
+            if (screen == "settings" || screen == "history") {
                 IconButton(
                     onClick = {
                         screen = "chat"
@@ -315,6 +359,7 @@ fun AiTutorPage(accent: Color) {
                         "history" -> "पुरानी चैट"
                         "settings" -> "AI Settings"
                         "name" -> "स्वागत है"
+                        "api_setup" -> "Connect Your AI"
                         else -> "AI Guru Ji"
                     },
                     color = GuruText,
@@ -349,6 +394,7 @@ fun AiTutorPage(accent: Color) {
                 IconButton(
                     onClick = {
                         apiInput = apiKey
+                        apiTestSuccessful = false
                         statusMessage = ""
                         screen = "settings"
                     }
@@ -375,6 +421,191 @@ fun AiTutorPage(accent: Color) {
         }
 
         when {
+            // पहली बार API Key जोड़ने वाली स्क्रीन
+            screen == "api_setup" -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Spacer(Modifier.height(20.dp))
+
+                        Icon(
+                            Icons.Default.Key,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(52.dp)
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Text(
+                            "Connect Your AI",
+                            color = GuruText,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            "AI Guru Ji शुरू करने के लिए पहले अपनी Gemini API Key बनाएँ।",
+                            color = GuruMuted,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    try {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(GEMINI_API_URL)
+                                        )
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        statusMessage =
+                                            "वेबसाइट नहीं खुल पाई। Chrome में Google AI Studio खोलें।"
+                                    }
+                                },
+                            color = GuruCard,
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(17.dp)
+                            ) {
+                                Text(
+                                    "Create your API",
+                                    color = accent,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                Spacer(Modifier.height(6.dp))
+
+                                Text(
+                                    "यहाँ टैप करके Google AI Studio खोलें और अपनी API Key बनाएँ।",
+                                    color = GuruMuted,
+                                    fontSize = 13.sp
+                                )
+
+                                Spacer(Modifier.height(8.dp))
+
+                                Text(
+                                    "Google AI Studio  ↗",
+                                    color = accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        OutlinedTextField(
+                            value = apiInput,
+                            onValueChange = {
+                                apiInput = it
+                                apiTestSuccessful = false
+                                statusMessage = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                Text("Gemini API Key")
+                            },
+                            placeholder = {
+                                Text("अपनी API Key यहाँ पेस्ट करें")
+                            },
+                            singleLine = true,
+                            visualTransformation = if (showApiKey) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        showApiKey = !showApiKey
+                                    }
+                                ) {
+                                    Icon(
+                                        if (showApiKey) {
+                                            Icons.Default.VisibilityOff
+                                        } else {
+                                            Icons.Default.Visibility
+                                        },
+                                        contentDescription = "Show API Key",
+                                        tint = GuruMuted
+                                    )
+                                }
+                            },
+                            colors = guruTextFieldColors()
+                        )
+                    }
+
+                    item {
+                        OutlinedButton(
+                            onClick = {
+                                testApiConnection()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !testingApi
+                        ) {
+                            Text(
+                                if (testingApi) {
+                                    "Testing Connection..."
+                                } else {
+                                    "Test API Connection"
+                                }
+                            )
+                        }
+                    }
+
+                    item {
+                        Button(
+                            onClick = {
+                                saveApiAndContinue()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = apiTestSuccessful && apiInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent
+                            )
+                        ) {
+                            Text("Save & Continue")
+                        }
+                    }
+
+                    if (statusMessage.isNotBlank()) {
+                        item {
+                            Text(
+                                statusMessage,
+                                color = if (apiTestSuccessful) {
+                                    Color(0xFF65D69A)
+                                } else {
+                                    Color(0xFFFF9A9A)
+                                },
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    item {
+                        Text(
+                            "Never share your API key anywhere or with anyone.",
+                            color = GuruMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
             userName.isBlank() -> {
                 Column(
                     modifier = Modifier
@@ -460,10 +691,34 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     item {
+                        Text(
+                            "Create your API",
+                            color = accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                try {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(GEMINI_API_URL)
+                                        )
+                                    )
+                                } catch (_: Exception) {
+                                    statusMessage =
+                                        "ब्राउज़र में Google AI Studio खोलें।"
+                                }
+                            }
+                        )
+                    }
+
+                    item {
                         OutlinedTextField(
                             value = apiInput,
                             onValueChange = {
                                 apiInput = it
+                                apiTestSuccessful = false
+                                statusMessage = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
                             label = {
@@ -500,35 +755,6 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     item {
-                        Button(
-                            onClick = {
-                                val key = apiInput.trim()
-
-                                if (key.isNotEmpty()) {
-                                    apiKey = key
-                                    prefs.edit()
-                                        .putString(GURU_API_KEY, key)
-                                        .apply()
-                                    statusMessage = "नई API Key सेव हो गई।"
-                                } else {
-                                    statusMessage = "API Key खाली नहीं हो सकती।"
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent
-                            )
-                        ) {
-                            Icon(
-                                Icons.Default.Key,
-                                contentDescription = null
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("API Key सेव / बदलें")
-                        }
-                    }
-
-                    item {
                         OutlinedButton(
                             onClick = {
                                 testApiConnection()
@@ -547,17 +773,33 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     item {
+                        Button(
+                            onClick = {
+                                saveApiAndContinue()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = apiTestSuccessful && apiInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent
+                            )
+                        ) {
+                            Text("API Key सेव / बदलें")
+                        }
+                    }
+
+                    item {
                         OutlinedButton(
                             onClick = {
                                 apiKey = ""
                                 apiInput = ""
+                                apiTestSuccessful = false
 
                                 prefs.edit()
                                     .remove(GURU_API_KEY)
                                     .apply()
 
-                                statusMessage =
-                                    "API Key हटा दी गई। आपकी चैट सुरक्षित है।"
+                                statusMessage = ""
+                                screen = "api_setup"
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -579,7 +821,6 @@ fun AiTutorPage(accent: Color) {
                                 statusMessage,
                                 color = if (
                                     statusMessage.contains("सफल") ||
-                                    statusMessage.contains("सेव") ||
                                     statusMessage.contains("सुरक्षित")
                                 ) {
                                     Color(0xFF65D69A)
@@ -595,7 +836,7 @@ fun AiTutorPage(accent: Color) {
                         Spacer(Modifier.height(8.dp))
 
                         Text(
-                            "ध्यान दें: API Key इस फोन में सेव होगी। इसे GitHub पर सार्वजनिक रूप से अपलोड न करें। APK में रखी गई API Key को तकनीकी रूप से निकाला जा सकता है। Gemini की उपलब्धता और Google Search की सीमाएँ Google की शर्तों पर निर्भर करती हैं।",
+                            "Never share your API key anywhere or with anyone.",
                             color = GuruMuted,
                             fontSize = 12.sp
                         )
@@ -936,7 +1177,7 @@ private fun requestGemini(
         val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
 
         val url = URL(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$encodedKey"
         )
 
         val connection = url.openConnection() as HttpURLConnection
