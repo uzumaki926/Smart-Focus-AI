@@ -1,141 +1,264 @@
 package com.smartfocusai.app
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.concurrent.thread
+
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 
-data class GuruMessage(
-    val message: String,
+private data class GuruChatMessage(
+    val text: String,
     val isUser: Boolean
 )
 
-private fun getGuruReply(question: String, userName: String): String {
-    val q = question.lowercase().trim()
+private data class GuruChat(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<GuruChatMessage>
+)
 
-    return when {
-        q.contains("namaste") || q == "hello" ||
-                q == "hi" || q == "hey" ->
-            "Namaste $userName! ❤️ Kaise ho? Aaj main tumhari kya madad karun?"
+private const val GURU_PREFS = "smart_focus_ai_tutor"
+private const val GURU_CHATS_KEY = "saved_chats"
+private const val GURU_NAME_KEY = "user_name"
+private const val GURU_API_KEY = "gemini_api_key"
 
-        q.contains("kaise ho") || q.contains("how are you") ->
-            "Main bilkul taiyar hoon tumhari madad karne ke liye! 😊 Tum kaise ho?"
-
-        q.contains("tumhara naam") || q.contains("aapka naam") ||
-                q.contains("who are you") ->
-            "Mera naam AI Guru Ji hai! 🙏 Main tumhara AI learning assistant hoon."
-
-        q.contains("tum kaun ho") || q.contains("aap kaun ho") ->
-            "Main AI Guru Ji hoon, $userName! Main tumhe padhai aur naye topics samajhne mein madad kar sakta hoon."
-
-        q.contains("mera naam") || q.contains("what is my name") ->
-            "Tumhara naam $userName hai! 😊"
-
-        q.contains("thank") || q.contains("dhanyavaad") ||
-                q.contains("shukriya") ->
-            "Arey $userName, ismein thanks ki kya baat! ❤️"
-
-        q.contains("bye") || q.contains("good night") ||
-                q.contains("alvida") ->
-            "Theek hai $userName! Apna khayal rakhna. Phir milenge! ❤️"
-
-        q.contains("padhai") || q.contains("study") ||
-                q.contains("kaise padhu") ->
-            "Padhai ke liye ek chhota plan banao:\n\n1. Ek topic chuno.\n2. Use dhyan se samjho.\n3. Apne shabdon mein notes banao.\n4. Aakhir mein revision karo.\n\nRoz thoda-thoda padhna achhi aadat hai! 📚"
-
-        q.contains("math") || q.contains("ganit") ||
-                q.contains("mathematics") ->
-            "Maths ko samajhne ke liye pehle formula ka matlab samjho, phir ek solved example dekho aur uske baad khud practice karo. Koi question bhejo, main samjhane ki koshish karunga! ✏️"
-
-        q.contains("science") || q.contains("vigyan") ->
-            "Science hamare aas-paas ki duniya ko samajhne ka subject hai! Kisi bhi topic ko examples aur chhote experiments ke concept se samajhna aasaan hota hai. 🔬"
-
-        q.contains("computer") || q.contains("coding") ||
-                q.contains("programming") ->
-            "Coding seekhne ke liye basics se shuru karo. Kotlin, Python aur Java popular programming languages hain. Roz ek chhota program samajhne ki practice karo! 💻"
-
-        q.contains("motivate") || q.contains("motivation") ||
-                q.contains("himmat") ->
-            "$userName, har nayi cheez seekhne mein waqt lagta hai. Galti hona bhi seekhne ka hissa hai. Chhote steps lo aur koshish jaari rakho! ❤️"
-
-        q.contains("joke") || q.contains("chutkula") ->
-            "Teacher: Batao, sabse zyada patience kahan chahiye?\nStudent: Internet ke loading hone par! 😂"
-
-        q.contains("help") || q.contains("madad") ->
-            "Bilkul $userName! ❤️ Batao kis cheez mein madad chahiye? Padhai, maths, science ya coding?"
-
-        q.contains("time") || q.contains("samay") ->
-            "Main abhi tumhare phone ka live time check nahi kar sakta. Phone ki status bar mein time dekh sakte ho. 😊"
-
-        else ->
-            "Achha sawal hai, $userName! 😊 Abhi mujhe iska jawab nahi pata. Filhaal main bina internet ke kuch basic sawalon ke jawab de sakta hoon. Google Search aur real AI connection hum baad mein jodenge."
-    }
-}
+private val GuruBlack = Color(0xFF080A0F)
+private val GuruSurface = Color(0xFF151922)
+private val GuruCard = Color(0xFF1B2230)
+private val GuruText = Color(0xFFF4F5F7)
+private val GuruMuted = Color(0xFF9AA4B2)
 
 @Composable
 fun AiTutorPage(accent: Color) {
-
     val context = LocalContext.current
-
     val prefs = remember {
+        context.getSharedPreferences(GURU_PREFS, Context.MODE_PRIVATE)
+    }
+
+    // पुराने version में सेव नाम को भी पढ़ेगा।
+    val oldName = remember {
         context.getSharedPreferences(
             "ai_guru_preferences",
             Context.MODE_PRIVATE
-        )
+        ).getString("user_name", "").orEmpty()
     }
 
     var userName by remember {
         mutableStateOf(
-            prefs.getString("user_name", null) ?: ""
+            prefs.getString(GURU_NAME_KEY, null) ?: oldName
         )
     }
 
-    var hasConfirmedWellbeing by remember {
-        mutableStateOf(
-            prefs.getBoolean("wellbeing_confirmed", false)
+    var apiKey by remember {
+        mutableStateOf(prefs.getString(GURU_API_KEY, "").orEmpty())
+    }
+
+    var chats by remember {
+        mutableStateOf(loadGuruChats(prefs.getString(GURU_CHATS_KEY, "[]")))
+    }
+
+    var currentChatId by remember {
+        mutableStateOf(chats.firstOrNull()?.id ?: "")
+    }
+
+    var screen by remember { mutableStateOf("chat") }
+    var nameInput by remember { mutableStateOf("") }
+    var messageInput by remember { mutableStateOf("") }
+    var apiInput by remember { mutableStateOf(apiKey) }
+    var showApiKey by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var testingApi by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf("") }
+
+    val currentChat = chats.firstOrNull { it.id == currentChatId }
+
+    fun saveChats(updated: List<GuruChat>) {
+        chats = updated
+        prefs.edit().putString(
+            GURU_CHATS_KEY,
+            saveGuruChats(updated)
+        ).apply()
+    }
+
+    fun createNewChat() {
+        val newChat = GuruChat(
+            id = System.currentTimeMillis().toString(),
+            title = "नई चैट",
+            updatedAt = System.currentTimeMillis(),
+            messages = emptyList()
         )
+
+        saveChats(listOf(newChat) + chats)
+        currentChatId = newChat.id
+        messageInput = ""
+        statusMessage = ""
+        screen = "chat"
     }
 
-    var inputText by remember {
-        mutableStateOf("")
+    fun deleteChat(chatId: String) {
+        val updated = chats.filterNot { it.id == chatId }
+        saveChats(updated)
+
+        if (currentChatId == chatId) {
+            currentChatId = updated.firstOrNull()?.id ?: ""
+        }
     }
 
-    val messages = remember {
-        mutableStateListOf<GuruMessage>().apply {
-            if (userName.isNotBlank()) {
-                add(
-                    GuruMessage(
-                        "Namaste $userName! ❤️\n\nMain AI Guru Ji hoon. Tumhara swagat hai!",
-                        false
+    fun sendMessage() {
+        val question = messageInput.trim()
+
+        if (question.isEmpty() || loading) return
+
+        if (apiKey.isBlank()) {
+            statusMessage = "पहले Settings में Gemini API Key जोड़ें।"
+            screen = "settings"
+            return
+        }
+
+        var chat = chats.firstOrNull { it.id == currentChatId }
+
+        if (chat == null) {
+            chat = GuruChat(
+                id = System.currentTimeMillis().toString(),
+                title = question.take(32),
+                updatedAt = System.currentTimeMillis(),
+                messages = emptyList()
+            )
+            currentChatId = chat.id
+        }
+
+        val updatedMessages = chat.messages + GuruChatMessage(
+            text = question,
+            isUser = true
+        )
+
+        val updatedChat = chat.copy(
+            title = if (chat.messages.isEmpty()) question.take(32) else chat.title,
+            updatedAt = System.currentTimeMillis(),
+            messages = updatedMessages
+        )
+
+        val updatedChats = listOf(updatedChat) +
+            chats.filterNot { it.id == updatedChat.id }
+
+        saveChats(updatedChats)
+
+        val selectedChatId = updatedChat.id
+        val keyForRequest = apiKey
+        val conversation = updatedMessages
+
+        messageInput = ""
+        loading = true
+        statusMessage = ""
+
+        thread {
+            val result = requestGemini(
+                apiKey = keyForRequest,
+                userName = userName,
+                messages = conversation,
+                useGoogleSearch = true
+            )
+
+            Handler(Looper.getMainLooper()).post {
+                val latestChat = chats.firstOrNull {
+                    it.id == selectedChatId
+                }
+
+                if (latestChat != null) {
+                    val answer = result.getOrElse {
+                        "माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\nकारण: ${it.message}"
+                    }
+
+                    val finalChat = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + GuruChatMessage(
+                            text = answer,
+                            isUser = false
+                        )
                     )
-                )
-            } else if (hasConfirmedWellbeing) {
-                add(
-                    GuruMessage(
-                        "का नाम बा तोहार?\nWhat should I call you?",
-                        false
+
+                    saveChats(
+                        listOf(finalChat) +
+                            chats.filterNot { it.id == selectedChatId }
                     )
-                )
-            } else {
-                add(
-                    GuruMessage(
-                        "का हाल बा,करेजा?\nHow are you?",
-                        false
+                }
+
+                loading = false
+            }
+        }
+    }
+
+    fun testApiConnection() {
+        val key = apiInput.trim()
+
+        if (key.isEmpty()) {
+            statusMessage = "पहले API Key डालें।"
+            return
+        }
+
+        testingApi = true
+        statusMessage = "कनेक्शन टेस्ट हो रहा है..."
+
+        thread {
+            val result = requestGemini(
+                apiKey = key,
+                userName = userName.ifBlank { "User" },
+                messages = listOf(
+                    GuruChatMessage(
+                        text = "Reply only with: Connection successful",
+                        isUser = true
                     )
-                )
+                ),
+                useGoogleSearch = false
+            )
+
+            Handler(Looper.getMainLooper()).post {
+                testingApi = false
+
+                if (result.isSuccess) {
+                    statusMessage = "कनेक्शन सफल! API Key काम कर रही है।"
+                } else {
+                    statusMessage = "कनेक्शन असफल: ${result.exceptionOrNull()?.message}"
+                }
             }
         }
     }
@@ -143,262 +266,711 @@ fun AiTutorPage(accent: Color) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF080A0F))
-            .padding(horizontal = 10.dp)
+            .background(GuruBlack)
     ) {
 
-        Column(
+        // Header
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Color(0xFF151922),
-                    RoundedCornerShape(18.dp)
-                )
-                .padding(16.dp)
+                .background(GuruSurface)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            if (screen != "chat") {
+                IconButton(onClick = {
+                    screen = "chat"
+                    statusMessage = ""
+                }) {
+                    Icon(
+                        Icons.Default.ArrowBack,
+                        contentDescription = "Back",
+                        tint = GuruText
+                    )
+                }
+            }
 
-            Text(
-                "AI GURU JI",
-                color = accent,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-
-            Text(
-                "Tumhara personal AI assistant",
-                color = Color.LightGray,
-                fontSize = 12.sp
-            )
-
-            if (userName.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Namaste, $userName! 🙏",
-                    color = Color.White,
-                    fontSize = 14.sp,
+                    text = when (screen) {
+                        "history" -> "पुरानी चैट"
+                        "settings" -> "AI Settings"
+                        "name" -> "स्वागत है"
+                        else -> "AI Guru Ji"
+                    },
+                    color = GuruText,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
+
+                Text(
+                    text = if (userName.isNotBlank()) {
+                        "आपसे बात कर रहे हैं, $userName"
+                    } else {
+                        "आपका AI साथी"
+                    },
+                    color = GuruMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            if (screen == "chat" && userName.isNotBlank()) {
+                IconButton(onClick = { screen = "history" }) {
+                    Icon(
+                        Icons.Default.History,
+                        contentDescription = "Chat History",
+                        tint = GuruText
+                    )
+                }
+
+                IconButton(onClick = {
+                    apiInput = apiKey
+                    statusMessage = ""
+                    screen = "settings"
+                }) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = GuruText
+                    )
+                }
+
+                IconButton(onClick = { createNewChat() }) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "New Chat",
+                        tint = accent
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-
-            items(messages) { item ->
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (item.isUser) {
-                        Arrangement.End
-                    } else {
-                        Arrangement.Start
-                    }
+        when {
+            userName.isBlank() -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
+                    Text(
+                        "नमस्ते! 🙏",
+                        color = GuruText,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = 290.dp)
-                            .background(
-                                if (item.isUser) accent
-                                else Color(0xFF202633),
-                                RoundedCornerShape(17.dp)
-                            )
-                            .padding(13.dp)
+                    Spacer(Modifier.height(10.dp))
+
+                    Text(
+                        "सबसे पहले अपना नाम बताइए।",
+                        color = GuruMuted,
+                        fontSize = 15.sp
+                    )
+
+                    Spacer(Modifier.height(22.dp))
+
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("आपका नाम") },
+                        colors = guruTextFieldColors()
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Button(
+                        onClick = {
+                            val name = nameInput.trim()
+                            if (name.isNotEmpty()) {
+                                userName = name
+                                prefs.edit()
+                                    .putString(GURU_NAME_KEY, name)
+                                    .apply()
+                                screen = "chat"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent
+                        )
                     ) {
+                        Text("बात शुरू करें")
+                    }
+                }
+            }
 
+            screen == "settings" -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item {
                         Text(
-                            if (item.isUser) {
-                                userName.ifBlank { "You" }
-                            } else {
-                                "AI Guru Ji 🙏"
-                            },
-                            color = if (item.isUser) {
-                                Color.Black
-                            } else {
-                                accent
-                            },
-                            fontSize = 11.sp,
+                            "Gemini API",
+                            color = GuruText,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
 
-                        Spacer(Modifier.height(5.dp))
-
                         Text(
-                            item.message,
-                            color = if (item.isUser) {
-                                Color.Black
+                            "अपनी API Key यहाँ जोड़ें या बदलें।",
+                            color = GuruMuted,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    item {
+                        OutlinedTextField(
+                            value = apiInput,
+                            onValueChange = { apiInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Gemini API Key") },
+                            placeholder = { Text("अपनी API Key डालें") },
+                            singleLine = true,
+                            visualTransformation = if (showApiKey) {
+                                VisualTransformation.None
                             } else {
-                                Color.White
+                                PasswordVisualTransformation()
                             },
-                            fontSize = 14.sp
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        showApiKey = !showApiKey
+                                    }
+                                ) {
+                                    Icon(
+                                        if (showApiKey) {
+                                            Icons.Default.VisibilityOff
+                                        } else {
+                                            Icons.Default.Visibility
+                                        },
+                                        contentDescription = "Show API Key",
+                                        tint = GuruMuted
+                                    )
+                                }
+                            },
+                            colors = guruTextFieldColors()
+                        )
+                    }
+
+                    item {
+                        Button(
+                            onClick = {
+                                val key = apiInput.trim()
+                                if (key.isNotEmpty()) {
+                                    apiKey = key
+                                    prefs.edit()
+                                        .putString(GURU_API_KEY, key)
+                                        .apply()
+                                    statusMessage = "नई API Key सेव हो गई।"
+                                } else {
+                                    statusMessage = "API Key खाली नहीं हो सकती।"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent
+                            )
+                        ) {
+                            Icon(Icons.Default.Key, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("API Key सेव / बदलें")
+                        }
+                    }
+
+                    item {
+                        OutlinedButton(
+                            onClick = { testApiConnection() },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !testingApi
+                        ) {
+                            Text(
+                                if (testingApi) {
+                                    "टेस्ट हो रहा है..."
+                                } else {
+                                    "Test API Connection"
+                                }
+                            )
+                        }
+                    }
+
+                    item {
+                        OutlinedButton(
+                            onClick = {
+                                apiKey = ""
+                                apiInput = ""
+                                prefs.edit()
+                                    .remove(GURU_API_KEY)
+                                    .apply()
+                                statusMessage = "API Key हटा दी गई। आपकी चैट सुरक्षित है।"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color(0xFFFF7777)
+                            )
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("API Key हटाएँ")
+                        }
+                    }
+
+                    if (statusMessage.isNotBlank()) {
+                        item {
+                            Text(
+                                statusMessage,
+                                color = if (
+                                    statusMessage.contains("सफल") ||
+                                    statusMessage.contains("सेव") ||
+                                    statusMessage.contains("सुरक्षित")
+                                ) Color(0xFF65D69A) else Color(0xFFFF9A9A),
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "ध्यान दें: API Key इस फोन में सेव होगी। इसे GitHub पर सार्वजनिक रूप से अपलोड न करें। APK में रखी गई API Key को तकनीकी रूप से निकाला जा सकता है। Gemini की उपलब्धता और Google Search की सीमाएँ Google की शर्तों पर निर्भर करती हैं।",
+                            color = GuruMuted,
+                            fontSize = 12.sp
                         )
                     }
                 }
             }
-        }
 
-        if (userName.isBlank() && !hasConfirmedWellbeing) {
+            screen == "history" -> {
+                if (chats.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "अभी कोई पुरानी चैट नहीं है।",
+                            color = GuruMuted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        items(chats, key = { it.id }) { chat ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        GuruSurface,
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        currentChatId = chat.id
+                                        screen = "chat"
+                                        statusMessage = ""
+                                    }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        chat.title,
+                                        color = GuruText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Color(0xFF151922),
-                        RoundedCornerShape(12.dp)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                                    Text(
+                                        "${chat.messages.size} संदेश",
+                                        color = GuruMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
 
-                Checkbox(
-                    checked = false,
-                    onCheckedChange = { checked ->
-
-                        if (checked && !hasConfirmedWellbeing) {
-
-                            hasConfirmedWellbeing = true
-
-                            prefs.edit()
-                                .putBoolean("wellbeing_confirmed", true)
-                                .apply()
-
-                            messages.add(
-                                GuruMessage(
-                                    "का नाम बा तोहार?\nWhat should I call you?",
-                                    false
-                                )
-                            )
+                                IconButton(
+                                    onClick = { deleteChat(chat.id) }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Delete Chat",
+                                        tint = Color(0xFFFF7777)
+                                    )
+                                }
+                            }
                         }
-                    },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = accent,
-                        uncheckedColor = Color.LightGray,
-                        checkmarkColor = Color.Black
-                    )
-                )
-
-                Text(
-                    "मैं बढ़िया हूँ",
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                    }
+                }
             }
 
-        } else {
+            else -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (currentChat == null || currentChat.messages.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                "🙏",
+                                fontSize = 42.sp
+                            )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                            Spacer(Modifier.height(12.dp))
 
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = {
-                        Text(
-                            if (userName.isBlank()) {
-                                "Apna naam likho..."
-                            } else {
-                                "AI Guru Ji se kuch poochho..."
-                            }
-                        )
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = ImeAction.Send
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = accent,
-                        unfocusedBorderColor = Color.Gray,
-                        cursorColor = accent
-                    )
-                )
+                            Text(
+                                "नमस्ते $userName!",
+                                color = GuruText,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold
+                            )
 
-                Spacer(Modifier.width(7.dp))
-
-                Button(
-                    onClick = {
-
-                        val text = inputText.trim()
-
-                        if (text.isNotBlank()) {
-
-                            if (userName.isBlank()) {
-
-                                userName = text
-
-                                prefs.edit()
-                                    .putString("user_name", text)
-                                    .apply()
-
-                                messages.add(
-                                    GuruMessage(text, true)
-                                )
-
-                                messages.add(
-                                    GuruMessage(
-                                        "स्वागत बा, $text! ❤️\n\nअब बताव, आज का सीखल चाहत बाड़ऽ?",
-                                        false
-                                    )
-                                )
-
-                            } else {
-
-                                messages.add(
-                                    GuruMessage(text, true)
-                                )
-
-                                val reply = getGuruReply(
-                                    text,
-                                    userName
-                                )
-
-                                messages.add(
-                                    GuruMessage(reply, false)
-                                )
-                            }
-
-                            inputText = ""
+                            Text(
+                                "मैं AI Guru Ji हूँ। आज मैं आपकी क्या मदद कर सकता हूँ?",
+                                color = GuruMuted,
+                                fontSize = 14.sp
+                            )
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color.Black
-                    )
-                ) {
-                    Text("SEND")
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(vertical = 16.dp)
+                        ) {
+                            items(currentChat.messages) { message ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (message.isUser) {
+                                        Arrangement.End
+                                    } else {
+                                        Arrangement.Start
+                                    },
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    if (!message.isUser) {
+                                        // AI Guru Ji का avatar
+                                        Surface(
+                                            modifier = Modifier.size(34.dp),
+                                            shape = CircleShape,
+                                            color = GuruCard
+                                        ) {
+                                            Image(
+                                                painter = painterResource(
+                                                    id = R.drawable.guru_ji
+                                                ),
+                                                contentDescription = "AI Guru Ji",
+                                                modifier = Modifier.padding(3.dp)
+                                            )
+                                        }
+
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+
+                                    Surface(
+                                        color = if (message.isUser) {
+                                            accent.copy(alpha = 0.22f)
+                                        } else {
+                                            GuruSurface
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.widthIn(max = 290.dp)
+                                    ) {
+                                        Text(
+                                            text = message.text,
+                                            color = GuruText,
+                                            fontSize = 14.sp,
+                                            modifier = Modifier.padding(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (loading) {
+                                item {
+                                    Text(
+                                        "AI Guru Ji जवाब तैयार कर रहे हैं...",
+                                        color = GuruMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (statusMessage.isNotBlank()) {
+                        Text(
+                            statusMessage,
+                            color = Color(0xFFFF9999),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(
+                                horizontal = 14.dp,
+                                vertical = 4.dp
+                            )
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(GuruSurface)
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = messageInput,
+                            onValueChange = { messageInput = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text("अपना सवाल लिखें...")
+                            },
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Send
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSend = { sendMessage() }
+                            ),
+                            colors = guruTextFieldColors()
+                        )
+
+                        Spacer(Modifier.width(8.dp))
+
+                        IconButton(
+                            onClick = { sendMessage() },
+                            enabled = !loading && messageInput.isNotBlank(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(
+                                    accent,
+                                    CircleShape
+                                )
+                        ) {
+                            Icon(
+                                Icons.Default.Send,
+                                contentDescription = "Send",
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(8.dp))
+@Composable
+private fun guruTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = GuruText,
+    unfocusedTextColor = GuruText,
+    focusedBorderColor = Color(0xFF66758C),
+    unfocusedBorderColor = Color(0xFF3A4352),
+    focusedLabelColor = Color(0xFFB9C6D8),
+    unfocusedLabelColor = GuruMuted,
+    cursorColor = Color.White,
+    focusedPlaceholderColor = GuruMuted,
+    unfocusedPlaceholderColor = GuruMuted
+)
 
-        Text(
-            "❤️ made with love by Siddharth ❤️",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 2.dp),
-            color = Color.Gray,
-            fontSize = 10.sp
+private fun loadGuruChats(json: String?): List<GuruChat> {
+    return try {
+        val array = JSONArray(json ?: "[]")
+        val result = mutableListOf<GuruChat>()
+
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            val messageArray = obj.optJSONArray("messages") ?: JSONArray()
+            val messages = mutableListOf<GuruChatMessage>()
+
+            for (j in 0 until messageArray.length()) {
+                val msg = messageArray.getJSONObject(j)
+                messages.add(
+                    GuruChatMessage(
+                        text = msg.optString("text"),
+                        isUser = msg.optBoolean("isUser")
+                    )
+                )
+            }
+
+            result.add(
+                GuruChat(
+                    id = obj.optString("id"),
+                    title = obj.optString("title", "नई चैट"),
+                    updatedAt = obj.optLong("updatedAt"),
+                    messages = messages
+                )
+            )
+        }
+
+        result.sortedByDescending { it.updatedAt }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveGuruChats(chats: List<GuruChat>): String {
+    val array = JSONArray()
+
+    chats.forEach { chat ->
+        val messageArray = JSONArray()
+
+        chat.messages.forEach { message ->
+            messageArray.put(
+                JSONObject()
+                    .put("text", message.text)
+                    .put("isUser", message.isUser)
+            )
+        }
+
+        array.put(
+            JSONObject()
+                .put("id", chat.id)
+                .put("title", chat.title)
+                .put("updatedAt", chat.updatedAt)
+                .put("messages", messageArray)
+        )
+    }
+
+    return array.toString()
+}
+
+private fun requestGemini(
+    apiKey: String,
+    userName: String,
+    messages: List<GuruChatMessage>,
+    useGoogleSearch: Boolean
+): Result<String> {
+    return try {
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val url = URL(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey"
         )
 
-        Text(
-            "एहिजा बेईमानी ना चली बाबु!",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 5.dp),
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold
+        val connection = url.openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 20000
+        connection.readTimeout = 60000
+        connection.doOutput = true
+        connection.setRequestProperty(
+            "Content-Type",
+            "application/json; charset=UTF-8"
         )
+
+        val contents = JSONArray()
+
+        messages.takeLast(24).forEach { message ->
+            val parts = JSONArray().put(
+                JSONObject().put("text", message.text)
+            )
+
+            contents.put(
+                JSONObject()
+                    .put(
+                        "role",
+                        if (message.isUser) "user" else "model"
+                    )
+                    .put("parts", parts)
+            )
+        }
+
+        val request = JSONObject()
+            .put("contents", contents)
+            .put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "text",
+                            "तुम AI Guru Ji हो। उपयोगकर्ता का नाम $userName है। " +
+                                "उसे सरल, स्पष्ट और उपयोगी हिंदी या उसकी भाषा में जवाब दो। " +
+                                "बातचीत के पिछले संदेशों का ध्यान रखो। " +
+                                "जहाँ ज़रूरी हो, सही और ताज़ा जानकारी देने की कोशिश करो।"
+                        )
+                    )
+                )
+            )
+
+        if (useGoogleSearch) {
+            request.put(
+                "tools",
+                JSONArray().put(
+                    JSONObject().put(
+                        "google_search",
+                        JSONObject()
+                    )
+                )
+            )
+        }
+
+        connection.outputStream.use {
+            it.write(request.toString().toByteArray(Charsets.UTF_8))
+        }
+
+        val responseCode = connection.responseCode
+        val responseText = if (responseCode in 200..299) {
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } else {
+            connection.errorStream?.bufferedReader()?.use { it.readText() }
+                ?: "HTTP Error $responseCode"
+        }
+
+        connection.disconnect()
+
+        if (responseCode !in 200..299) {
+            val errorMessage = try {
+                JSONObject(responseText)
+                    .optJSONObject("error")
+                    ?.optString("message")
+                    ?: responseText
+            } catch (_: Exception) {
+                responseText
+            }
+
+            throw Exception("HTTP $responseCode: $errorMessage")
+        }
+
+        val response = JSONObject(responseText)
+        val candidates = response.optJSONArray("candidates")
+            ?: throw Exception("AI से कोई जवाब नहीं मिला।")
+
+        if (candidates.length() == 0) {
+            throw Exception("AI ने खाली जवाब दिया।")
+        }
+
+        val parts = candidates
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+
+        val answer = buildString {
+            for (i in 0 until parts.length()) {
+                append(
+                    parts.getJSONObject(i).optString("text", "")
+                )
+            }
+        }.trim()
+
+        if (answer.isBlank()) {
+            throw Exception("AI का जवाब खाली है।")
+        }
+
+        Result.success(answer)
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 }
