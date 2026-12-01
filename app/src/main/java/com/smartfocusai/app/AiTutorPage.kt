@@ -1,7 +1,6 @@
 package com.smartfocusai.app
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import java.net.HttpURLConnection
@@ -11,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -35,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -42,7 +43,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 
 private data class GuruChatMessage(
     val text: String,
@@ -70,11 +70,11 @@ private val GuruMuted = Color(0xFF9AA4B2)
 @Composable
 fun AiTutorPage(accent: Color) {
     val context = LocalContext.current
+
     val prefs = remember {
         context.getSharedPreferences(GURU_PREFS, Context.MODE_PRIVATE)
     }
 
-    // पुराने version में सेव नाम को भी पढ़ेगा।
     val oldName = remember {
         context.getSharedPreferences(
             "ai_guru_preferences",
@@ -93,7 +93,9 @@ fun AiTutorPage(accent: Color) {
     }
 
     var chats by remember {
-        mutableStateOf(loadGuruChats(prefs.getString(GURU_CHATS_KEY, "[]")))
+        mutableStateOf(
+            loadGuruChats(prefs.getString(GURU_CHATS_KEY, "[]"))
+        )
     }
 
     var currentChatId by remember {
@@ -109,14 +111,15 @@ fun AiTutorPage(accent: Color) {
     var testingApi by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
 
-    val currentChat = chats.firstOrNull { it.id == currentChatId }
+    val currentChat = chats.firstOrNull {
+        it.id == currentChatId
+    }
 
     fun saveChats(updated: List<GuruChat>) {
         chats = updated
-        prefs.edit().putString(
-            GURU_CHATS_KEY,
-            saveGuruChats(updated)
-        ).apply()
+        prefs.edit()
+            .putString(GURU_CHATS_KEY, saveGuruChats(updated))
+            .apply()
     }
 
     fun createNewChat() {
@@ -135,7 +138,10 @@ fun AiTutorPage(accent: Color) {
     }
 
     fun deleteChat(chatId: String) {
-        val updated = chats.filterNot { it.id == chatId }
+        val updated = chats.filterNot {
+            it.id == chatId
+        }
+
         saveChats(updated)
 
         if (currentChatId == chatId) {
@@ -154,7 +160,9 @@ fun AiTutorPage(accent: Color) {
             return
         }
 
-        var chat = chats.firstOrNull { it.id == currentChatId }
+        var chat = chats.firstOrNull {
+            it.id == currentChatId
+        }
 
         if (chat == null) {
             chat = GuruChat(
@@ -172,13 +180,19 @@ fun AiTutorPage(accent: Color) {
         )
 
         val updatedChat = chat.copy(
-            title = if (chat.messages.isEmpty()) question.take(32) else chat.title,
+            title = if (chat.messages.isEmpty()) {
+                question.take(32)
+            } else {
+                chat.title
+            },
             updatedAt = System.currentTimeMillis(),
             messages = updatedMessages
         )
 
         val updatedChats = listOf(updatedChat) +
-            chats.filterNot { it.id == updatedChat.id }
+            chats.filterNot {
+                it.id == updatedChat.id
+            }
 
         saveChats(updatedChats)
 
@@ -218,7 +232,9 @@ fun AiTutorPage(accent: Color) {
 
                     saveChats(
                         listOf(finalChat) +
-                            chats.filterNot { it.id == selectedChatId }
+                            chats.filterNot {
+                                it.id == selectedChatId
+                            }
                     )
                 }
 
@@ -254,10 +270,10 @@ fun AiTutorPage(accent: Color) {
             Handler(Looper.getMainLooper()).post {
                 testingApi = false
 
-                if (result.isSuccess) {
-                    statusMessage = "कनेक्शन सफल! API Key काम कर रही है।"
+                statusMessage = if (result.isSuccess) {
+                    "कनेक्शन सफल! API Key काम कर रही है।"
                 } else {
-                    statusMessage = "कनेक्शन असफल: ${result.exceptionOrNull()?.message}"
+                    "कनेक्शन असफल: ${result.exceptionOrNull()?.message}"
                 }
             }
         }
@@ -269,7 +285,6 @@ fun AiTutorPage(accent: Color) {
             .background(GuruBlack)
     ) {
 
-        // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -278,10 +293,12 @@ fun AiTutorPage(accent: Color) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (screen != "chat") {
-                IconButton(onClick = {
-                    screen = "chat"
-                    statusMessage = ""
-                }) {
+                IconButton(
+                    onClick = {
+                        screen = "chat"
+                        statusMessage = ""
+                    }
+                ) {
                     Icon(
                         Icons.Default.ArrowBack,
                         contentDescription = "Back",
@@ -290,7 +307,9 @@ fun AiTutorPage(accent: Color) {
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
                 Text(
                     text = when (screen) {
                         "history" -> "पुरानी चैट"
@@ -315,7 +334,11 @@ fun AiTutorPage(accent: Color) {
             }
 
             if (screen == "chat" && userName.isNotBlank()) {
-                IconButton(onClick = { screen = "history" }) {
+                IconButton(
+                    onClick = {
+                        screen = "history"
+                    }
+                ) {
                     Icon(
                         Icons.Default.History,
                         contentDescription = "Chat History",
@@ -323,11 +346,13 @@ fun AiTutorPage(accent: Color) {
                     )
                 }
 
-                IconButton(onClick = {
-                    apiInput = apiKey
-                    statusMessage = ""
-                    screen = "settings"
-                }) {
+                IconButton(
+                    onClick = {
+                        apiInput = apiKey
+                        statusMessage = ""
+                        screen = "settings"
+                    }
+                ) {
                     Icon(
                         Icons.Default.Settings,
                         contentDescription = "Settings",
@@ -335,7 +360,11 @@ fun AiTutorPage(accent: Color) {
                     )
                 }
 
-                IconButton(onClick = { createNewChat() }) {
+                IconButton(
+                    onClick = {
+                        createNewChat()
+                    }
+                ) {
                     Icon(
                         Icons.Default.Add,
                         contentDescription = "New Chat",
@@ -373,10 +402,14 @@ fun AiTutorPage(accent: Color) {
 
                     OutlinedTextField(
                         value = nameInput,
-                        onValueChange = { nameInput = it },
+                        onValueChange = {
+                            nameInput = it
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        placeholder = { Text("आपका नाम") },
+                        placeholder = {
+                            Text("आपका नाम")
+                        },
                         colors = guruTextFieldColors()
                     )
 
@@ -385,6 +418,7 @@ fun AiTutorPage(accent: Color) {
                     Button(
                         onClick = {
                             val name = nameInput.trim()
+
                             if (name.isNotEmpty()) {
                                 userName = name
                                 prefs.edit()
@@ -428,10 +462,16 @@ fun AiTutorPage(accent: Color) {
                     item {
                         OutlinedTextField(
                             value = apiInput,
-                            onValueChange = { apiInput = it },
+                            onValueChange = {
+                                apiInput = it
+                            },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Gemini API Key") },
-                            placeholder = { Text("अपनी API Key डालें") },
+                            label = {
+                                Text("Gemini API Key")
+                            },
+                            placeholder = {
+                                Text("अपनी API Key डालें")
+                            },
                             singleLine = true,
                             visualTransformation = if (showApiKey) {
                                 VisualTransformation.None
@@ -463,6 +503,7 @@ fun AiTutorPage(accent: Color) {
                         Button(
                             onClick = {
                                 val key = apiInput.trim()
+
                                 if (key.isNotEmpty()) {
                                     apiKey = key
                                     prefs.edit()
@@ -478,7 +519,10 @@ fun AiTutorPage(accent: Color) {
                                 containerColor = accent
                             )
                         ) {
-                            Icon(Icons.Default.Key, contentDescription = null)
+                            Icon(
+                                Icons.Default.Key,
+                                contentDescription = null
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text("API Key सेव / बदलें")
                         }
@@ -486,7 +530,9 @@ fun AiTutorPage(accent: Color) {
 
                     item {
                         OutlinedButton(
-                            onClick = { testApiConnection() },
+                            onClick = {
+                                testApiConnection()
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !testingApi
                         ) {
@@ -505,17 +551,23 @@ fun AiTutorPage(accent: Color) {
                             onClick = {
                                 apiKey = ""
                                 apiInput = ""
+
                                 prefs.edit()
                                     .remove(GURU_API_KEY)
                                     .apply()
-                                statusMessage = "API Key हटा दी गई। आपकी चैट सुरक्षित है।"
+
+                                statusMessage =
+                                    "API Key हटा दी गई। आपकी चैट सुरक्षित है।"
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = Color(0xFFFF7777)
                             )
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = null)
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = null
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text("API Key हटाएँ")
                         }
@@ -529,7 +581,11 @@ fun AiTutorPage(accent: Color) {
                                     statusMessage.contains("सफल") ||
                                     statusMessage.contains("सेव") ||
                                     statusMessage.contains("सुरक्षित")
-                                ) Color(0xFF65D69A) else Color(0xFFFF9A9A),
+                                ) {
+                                    Color(0xFF65D69A)
+                                } else {
+                                    Color(0xFFFF9A9A)
+                                },
                                 fontSize = 13.sp
                             )
                         }
@@ -537,6 +593,7 @@ fun AiTutorPage(accent: Color) {
 
                     item {
                         Spacer(Modifier.height(8.dp))
+
                         Text(
                             "ध्यान दें: API Key इस फोन में सेव होगी। इसे GitHub पर सार्वजनिक रूप से अपलोड न करें। APK में रखी गई API Key को तकनीकी रूप से निकाला जा सकता है। Gemini की उपलब्धता और Google Search की सीमाएँ Google की शर्तों पर निर्भर करती हैं।",
                             color = GuruMuted,
@@ -564,7 +621,10 @@ fun AiTutorPage(accent: Color) {
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        items(chats, key = { it.id }) { chat ->
+                        items(
+                            chats,
+                            key = { it.id }
+                        ) { chat ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -598,7 +658,9 @@ fun AiTutorPage(accent: Color) {
                                 }
 
                                 IconButton(
-                                    onClick = { deleteChat(chat.id) }
+                                    onClick = {
+                                        deleteChat(chat.id)
+                                    }
                                 ) {
                                     Icon(
                                         Icons.Default.Delete,
@@ -613,8 +675,13 @@ fun AiTutorPage(accent: Color) {
             }
 
             else -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    if (currentChat == null || currentChat.messages.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (
+                        currentChat == null ||
+                        currentChat.messages.isEmpty()
+                    ) {
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -663,7 +730,6 @@ fun AiTutorPage(accent: Color) {
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     if (!message.isUser) {
-                                        // AI Guru Ji का avatar
                                         Surface(
                                             modifier = Modifier.size(34.dp),
                                             shape = CircleShape,
@@ -733,7 +799,9 @@ fun AiTutorPage(accent: Color) {
                     ) {
                         OutlinedTextField(
                             value = messageInput,
-                            onValueChange = { messageInput = it },
+                            onValueChange = {
+                                messageInput = it
+                            },
                             modifier = Modifier.weight(1f),
                             placeholder = {
                                 Text("अपना सवाल लिखें...")
@@ -743,7 +811,9 @@ fun AiTutorPage(accent: Color) {
                                 imeAction = ImeAction.Send
                             ),
                             keyboardActions = KeyboardActions(
-                                onSend = { sendMessage() }
+                                onSend = {
+                                    sendMessage()
+                                }
                             ),
                             colors = guruTextFieldColors()
                         )
@@ -751,7 +821,9 @@ fun AiTutorPage(accent: Color) {
                         Spacer(Modifier.width(8.dp))
 
                         IconButton(
-                            onClick = { sendMessage() },
+                            onClick = {
+                                sendMessage()
+                            },
                             enabled = !loading && messageInput.isNotBlank(),
                             modifier = Modifier
                                 .size(48.dp)
@@ -774,17 +846,18 @@ fun AiTutorPage(accent: Color) {
 }
 
 @Composable
-private fun guruTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = GuruText,
-    unfocusedTextColor = GuruText,
-    focusedBorderColor = Color(0xFF66758C),
-    unfocusedBorderColor = Color(0xFF3A4352),
-    focusedLabelColor = Color(0xFFB9C6D8),
-    unfocusedLabelColor = GuruMuted,
-    cursorColor = Color.White,
-    focusedPlaceholderColor = GuruMuted,
-    unfocusedPlaceholderColor = GuruMuted
-)
+private fun guruTextFieldColors() =
+    OutlinedTextFieldDefaults.colors(
+        focusedTextColor = GuruText,
+        unfocusedTextColor = GuruText,
+        focusedBorderColor = Color(0xFF66758C),
+        unfocusedBorderColor = Color(0xFF3A4352),
+        focusedLabelColor = Color(0xFFB9C6D8),
+        unfocusedLabelColor = GuruMuted,
+        cursorColor = Color.White,
+        focusedPlaceholderColor = GuruMuted,
+        unfocusedPlaceholderColor = GuruMuted
+    )
 
 private fun loadGuruChats(json: String?): List<GuruChat> {
     return try {
@@ -793,11 +866,14 @@ private fun loadGuruChats(json: String?): List<GuruChat> {
 
         for (i in 0 until array.length()) {
             val obj = array.getJSONObject(i)
-            val messageArray = obj.optJSONArray("messages") ?: JSONArray()
+            val messageArray =
+                obj.optJSONArray("messages") ?: JSONArray()
+
             val messages = mutableListOf<GuruChatMessage>()
 
             for (j in 0 until messageArray.length()) {
                 val msg = messageArray.getJSONObject(j)
+
                 messages.add(
                     GuruChatMessage(
                         text = msg.optString("text"),
@@ -816,7 +892,9 @@ private fun loadGuruChats(json: String?): List<GuruChat> {
             )
         }
 
-        result.sortedByDescending { it.updatedAt }
+        result.sortedByDescending {
+            it.updatedAt
+        }
     } catch (_: Exception) {
         emptyList()
     }
@@ -856,15 +934,18 @@ private fun requestGemini(
 ): Result<String> {
     return try {
         val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+
         val url = URL(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey"
         )
 
         val connection = url.openConnection() as HttpURLConnection
+
         connection.requestMethod = "POST"
         connection.connectTimeout = 20000
         connection.readTimeout = 60000
         connection.doOutput = true
+
         connection.setRequestProperty(
             "Content-Type",
             "application/json; charset=UTF-8"
@@ -918,14 +999,21 @@ private fun requestGemini(
         }
 
         connection.outputStream.use {
-            it.write(request.toString().toByteArray(Charsets.UTF_8))
+            it.write(
+                request.toString().toByteArray(Charsets.UTF_8)
+            )
         }
 
         val responseCode = connection.responseCode
+
         val responseText = if (responseCode in 200..299) {
-            connection.inputStream.bufferedReader().use { it.readText() }
+            connection.inputStream.bufferedReader().use {
+                it.readText()
+            }
         } else {
-            connection.errorStream?.bufferedReader()?.use { it.readText() }
+            connection.errorStream
+                ?.bufferedReader()
+                ?.use { it.readText() }
                 ?: "HTTP Error $responseCode"
         }
 
@@ -941,10 +1029,13 @@ private fun requestGemini(
                 responseText
             }
 
-            throw Exception("HTTP $responseCode: $errorMessage")
+            throw Exception(
+                "HTTP $responseCode: $errorMessage"
+            )
         }
 
         val response = JSONObject(responseText)
+
         val candidates = response.optJSONArray("candidates")
             ?: throw Exception("AI से कोई जवाब नहीं मिला।")
 
@@ -970,6 +1061,7 @@ private fun requestGemini(
         }
 
         Result.success(answer)
+
     } catch (e: Exception) {
         Result.failure(e)
     }
