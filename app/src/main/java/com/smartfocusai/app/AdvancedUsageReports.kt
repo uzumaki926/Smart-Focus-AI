@@ -1,3 +1,4 @@
+
 package com.smartfocusai.app
 
 import android.app.DatePickerDialog
@@ -126,6 +127,7 @@ private fun usageDuration(milliseconds: Long): String {
 
 /*
  * Read foreground sessions from Android usage events.
+ * Settings app is excluded from usage calculations.
  */
 private fun loadUsageSessions(
     context: Context,
@@ -161,7 +163,10 @@ private fun loadUsageSessions(
         finish: Long,
         ongoing: Boolean
     ) {
-        if (packageName == context.packageName) return
+        if (
+            packageName == context.packageName ||
+            packageName == "com.android.settings"
+        ) return
 
         val clippedStart = maxOf(start, rangeStart)
         val clippedEnd = minOf(finish, end)
@@ -193,7 +198,11 @@ private fun loadUsageSessions(
         events.getNextEvent(event)
 
         val packageName = event.packageName ?: continue
-        if (packageName == context.packageName) continue
+
+        if (
+            packageName == context.packageName ||
+            packageName == "com.android.settings"
+        ) continue
 
         val timestamp = event.timeStamp
         if (timestamp > end) continue
@@ -252,8 +261,7 @@ private fun loadUsageSessions(
 }
 
 /*
- * Calculate each app's usage directly from clamped foreground sessions
- * so it stays aligned with the selected range and avoids bucket inflation.
+ * Calculate each app's usage directly from clamped foreground sessions.
  */
 private fun loadUsageTotalsFromSessions(
     sessions: List<UsageSession>
@@ -302,8 +310,7 @@ private fun loadUsageTotalsFromSessions(
 }
 
 /*
- * Total device app usage is calculated as the union of all
- * foreground session intervals, so overlapping time is counted once.
+ * Total usage is the union of all foreground session intervals.
  */
 private fun calculateUniqueTotal(
     sessions: List<UsageSession>
@@ -355,7 +362,10 @@ private fun getInstalledLauncherApps(
 
     return installedApps
         .distinctBy { it.activityInfo.packageName }
-        .filter { it.activityInfo.packageName != context.packageName }
+        .filter {
+            it.activityInfo.packageName != context.packageName &&
+                it.activityInfo.packageName != "com.android.settings"
+        }
         .mapNotNull { resolveInfo ->
             try {
                 val packageName = resolveInfo.activityInfo.packageName
@@ -986,6 +996,19 @@ fun AdvancedUsageReportPage(accent: Color) {
                     selectedGroup = selectedGroup,
                     accent = accent,
                     onGroupChange = { selectedGroup = it }
+                )
+            }
+
+            // Plain text below Total Usage card; follows selected accent colour.
+            item {
+                Text(
+                    text = "The usage shown here may be up to 5 minutes higher or lower than Digital Wellbeing.",
+                    color = accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
                 )
             }
 
