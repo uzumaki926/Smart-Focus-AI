@@ -1,3 +1,4 @@
+
 package com.smartfocusai.app
 
 import android.Manifest
