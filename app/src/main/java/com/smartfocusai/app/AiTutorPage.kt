@@ -94,7 +94,9 @@ fun AiTutorPage(accent: Color) {
     }
 
     var apiKey by remember {
-        mutableStateOf(prefs.getString(GURU_API_KEY, "").orEmpty())
+        mutableStateOf(
+            prefs.getString(GURU_API_KEY, "").orEmpty()
+        )
     }
 
     var chats by remember {
@@ -103,11 +105,12 @@ fun AiTutorPage(accent: Color) {
         )
     }
 
+    // हर बार AI Tutor खुलने पर नई खाली चैट।
+    // पुरानी चैट History में सुरक्षित रहेगी।
     var currentChatId by remember {
-        mutableStateOf(chats.firstOrNull()?.id ?: "")
+        mutableStateOf("")
     }
 
-    // पहली बार API Key नहीं है तो सबसे पहले API Setup खुलेगा।
     var screen by remember {
         mutableStateOf(
             if (apiKey.isBlank()) "api_setup" else "chat"
@@ -119,8 +122,6 @@ fun AiTutorPage(accent: Color) {
     var apiInput by remember { mutableStateOf(apiKey) }
     var showApiKey by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
-    var testingApi by remember { mutableStateOf(false) }
-    var apiTestSuccessful by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
 
     val currentChat = chats.firstOrNull {
@@ -134,16 +135,54 @@ fun AiTutorPage(accent: Color) {
             .apply()
     }
 
-    fun createNewChat() {
-        val newChat = GuruChat(
-            id = System.currentTimeMillis().toString(),
-            title = "नई चैट",
-            updatedAt = System.currentTimeMillis(),
-            messages = emptyList()
-        )
+    fun openApiWebsite() {
+        try {
+            context.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(GEMINI_API_URL)
+                )
+            )
+        } catch (_: Exception) {
+            statusMessage = "Google AI Studio नहीं खुल पाया। Chrome में खोलें।"
+        }
+    }
 
-        saveChats(listOf(newChat) + chats)
-        currentChatId = newChat.id
+    fun normalizeApiKey(value: String): String {
+        return value.trim()
+            .removeSurrounding("\"")
+            .removeSurrounding("'")
+            .filterNot { it.isWhitespace() }
+    }
+
+    fun saveApiKey() {
+        val key = normalizeApiKey(apiInput)
+
+        if (key.isBlank()) {
+            statusMessage = "कृपया अपनी API Key पेस्ट करें।"
+            return
+        }
+
+        apiKey = key
+        apiInput = key
+
+        // टेस्ट का इंतजार किए बिना Key सेव होगी।
+        prefs.edit()
+            .putString(GURU_API_KEY, key)
+            .apply()
+
+        statusMessage = ""
+        currentChatId = ""
+
+        screen = if (userName.isBlank()) {
+            "name"
+        } else {
+            "chat"
+        }
+    }
+
+    fun createNewChat() {
+        currentChatId = ""
         messageInput = ""
         statusMessage = ""
         screen = "chat"
@@ -157,75 +196,7 @@ fun AiTutorPage(accent: Color) {
         saveChats(updated)
 
         if (currentChatId == chatId) {
-            currentChatId = updated.firstOrNull()?.id ?: ""
-        }
-    }
-
-    fun saveApiAndContinue() {
-        val key = apiInput.trim()
-
-        if (key.isEmpty()) {
-            statusMessage = "पहले API Key डालें।"
-            return
-        }
-
-        if (!apiTestSuccessful) {
-            statusMessage = "पहले API Connection Test सफल करें।"
-            return
-        }
-
-        apiKey = key
-
-        prefs.edit()
-            .putString(GURU_API_KEY, key)
-            .apply()
-
-        statusMessage = ""
-
-        screen = if (userName.isBlank()) {
-            "name"
-        } else {
-            "chat"
-        }
-    }
-
-    fun testApiConnection() {
-        val key = apiInput.trim()
-
-        if (key.isEmpty()) {
-            statusMessage = "पहले API Key डालें।"
-            return
-        }
-
-        testingApi = true
-        apiTestSuccessful = false
-        statusMessage = "कनेक्शन टेस्ट हो रहा है..."
-
-        thread {
-            val result = requestGemini(
-                apiKey = key,
-                userName = userName.ifBlank { "User" },
-                messages = listOf(
-                    GuruChatMessage(
-                        text = "Reply only with: Connection successful",
-                        isUser = true
-                    )
-                ),
-                useGoogleSearch = false
-            )
-
-            Handler(Looper.getMainLooper()).post {
-                testingApi = false
-
-                if (result.isSuccess) {
-                    apiTestSuccessful = true
-                    statusMessage = "कनेक्शन सफल! अब Save & Continue दबाएँ।"
-                } else {
-                    apiTestSuccessful = false
-                    statusMessage =
-                        "कनेक्शन असफल: ${result.exceptionOrNull()?.message}"
-                }
-            }
+            currentChatId = ""
         }
     }
 
@@ -269,16 +240,15 @@ fun AiTutorPage(accent: Color) {
             messages = updatedMessages
         )
 
-        val updatedChats = listOf(updatedChat) +
-            chats.filterNot {
-                it.id == updatedChat.id
-            }
-
-        saveChats(updatedChats)
+        saveChats(
+            listOf(updatedChat) +
+                chats.filterNot { it.id == updatedChat.id }
+        )
 
         val selectedChatId = updatedChat.id
         val keyForRequest = apiKey
         val conversation = updatedMessages
+        val nameForRequest = userName
 
         messageInput = ""
         loading = true
@@ -287,7 +257,7 @@ fun AiTutorPage(accent: Color) {
         thread {
             val result = requestGemini(
                 apiKey = keyForRequest,
-                userName = userName,
+                userName = nameForRequest,
                 messages = conversation,
                 useGoogleSearch = true
             )
@@ -297,10 +267,8 @@ fun AiTutorPage(accent: Color) {
                     it.id == selectedChatId
                 }
 
-                if (latestChat != null) {
-                    val answer = result.getOrElse {
-                        "माफ़ कीजिए, जवाब प्राप्त नहीं हो पाया।\n\nकारण: ${it.message}"
-                    }
+                if (result.isSuccess && latestChat != null) {
+                    val answer = result.getOrThrow()
 
                     val finalChat = latestChat.copy(
                         updatedAt = System.currentTimeMillis(),
@@ -316,6 +284,15 @@ fun AiTutorPage(accent: Color) {
                                 it.id == selectedChatId
                             }
                     )
+
+                    statusMessage = ""
+                } else {
+                    // Error चैट में गलत AI जवाब की तरह सेव नहीं होगा।
+                    statusMessage =
+                        "जवाब नहीं मिला: ${
+                            result.exceptionOrNull()?.message
+                                ?: "अज्ञात समस्या"
+                        }"
                 }
 
                 loading = false
@@ -394,7 +371,6 @@ fun AiTutorPage(accent: Color) {
                 IconButton(
                     onClick = {
                         apiInput = apiKey
-                        apiTestSuccessful = false
                         statusMessage = ""
                         screen = "settings"
                     }
@@ -421,7 +397,8 @@ fun AiTutorPage(accent: Color) {
         }
 
         when {
-            // पहली बार API Key जोड़ने वाली स्क्रीन
+
+            // पहली बार API Key Setup
             screen == "api_setup" -> {
                 LazyColumn(
                     modifier = Modifier
@@ -440,16 +417,12 @@ fun AiTutorPage(accent: Color) {
                             modifier = Modifier.size(52.dp)
                         )
 
-                        Spacer(Modifier.height(14.dp))
-
                         Text(
                             "Connect Your AI",
                             color = GuruText,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
-
-                        Spacer(Modifier.height(8.dp))
 
                         Text(
                             "AI Guru Ji शुरू करने के लिए पहले अपनी Gemini API Key बनाएँ।",
@@ -463,16 +436,7 @@ fun AiTutorPage(accent: Color) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    try {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse(GEMINI_API_URL)
-                                        )
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                        statusMessage =
-                                            "वेबसाइट नहीं खुल पाई। Chrome में Google AI Studio खोलें।"
-                                    }
+                                    openApiWebsite()
                                 },
                             color = GuruCard,
                             shape = RoundedCornerShape(14.dp)
@@ -498,7 +462,7 @@ fun AiTutorPage(accent: Color) {
                                 Spacer(Modifier.height(8.dp))
 
                                 Text(
-                                    "Google AI Studio  ↗",
+                                    "Google AI Studio ↗",
                                     color = accent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -512,7 +476,6 @@ fun AiTutorPage(accent: Color) {
                             value = apiInput,
                             onValueChange = {
                                 apiInput = it
-                                apiTestSuccessful = false
                                 statusMessage = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -550,35 +513,16 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     item {
-                        OutlinedButton(
-                            onClick = {
-                                testApiConnection()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !testingApi
-                        ) {
-                            Text(
-                                if (testingApi) {
-                                    "Testing Connection..."
-                                } else {
-                                    "Test API Connection"
-                                }
-                            )
-                        }
-                    }
-
-                    item {
                         Button(
                             onClick = {
-                                saveApiAndContinue()
+                                saveApiKey()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = apiTestSuccessful && apiInput.isNotBlank(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent
                             )
                         ) {
-                            Text("Save & Continue")
+                            Text("Connect & Continue")
                         }
                     }
 
@@ -586,11 +530,7 @@ fun AiTutorPage(accent: Color) {
                         item {
                             Text(
                                 statusMessage,
-                                color = if (apiTestSuccessful) {
-                                    Color(0xFF65D69A)
-                                } else {
-                                    Color(0xFFFF9A9A)
-                                },
+                                color = Color(0xFFFF9999),
                                 fontSize = 13.sp
                             )
                         }
@@ -606,6 +546,7 @@ fun AiTutorPage(accent: Color) {
                 }
             }
 
+            // नाम केवल API सेव होने के बाद पूछा जाएगा।
             userName.isBlank() -> {
                 Column(
                     modifier = Modifier
@@ -655,6 +596,8 @@ fun AiTutorPage(accent: Color) {
                                 prefs.edit()
                                     .putString(GURU_NAME_KEY, name)
                                     .apply()
+
+                                currentChatId = ""
                                 screen = "chat"
                             }
                         },
@@ -668,6 +611,7 @@ fun AiTutorPage(accent: Color) {
                 }
             }
 
+            // Settings
             screen == "settings" -> {
                 LazyColumn(
                     modifier = Modifier
@@ -697,17 +641,7 @@ fun AiTutorPage(accent: Color) {
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable {
-                                try {
-                                    context.startActivity(
-                                        Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse(GEMINI_API_URL)
-                                        )
-                                    )
-                                } catch (_: Exception) {
-                                    statusMessage =
-                                        "ब्राउज़र में Google AI Studio खोलें।"
-                                }
+                                openApiWebsite()
                             }
                         )
                     }
@@ -717,7 +651,6 @@ fun AiTutorPage(accent: Color) {
                             value = apiInput,
                             onValueChange = {
                                 apiInput = it
-                                apiTestSuccessful = false
                                 statusMessage = ""
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -755,30 +688,11 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     item {
-                        OutlinedButton(
-                            onClick = {
-                                testApiConnection()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !testingApi
-                        ) {
-                            Text(
-                                if (testingApi) {
-                                    "टेस्ट हो रहा है..."
-                                } else {
-                                    "Test API Connection"
-                                }
-                            )
-                        }
-                    }
-
-                    item {
                         Button(
                             onClick = {
-                                saveApiAndContinue()
+                                saveApiKey()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = apiTestSuccessful && apiInput.isNotBlank(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent
                             )
@@ -792,13 +706,12 @@ fun AiTutorPage(accent: Color) {
                             onClick = {
                                 apiKey = ""
                                 apiInput = ""
-                                apiTestSuccessful = false
-
                                 prefs.edit()
                                     .remove(GURU_API_KEY)
                                     .apply()
 
                                 statusMessage = ""
+                                currentChatId = ""
                                 screen = "api_setup"
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -819,22 +732,13 @@ fun AiTutorPage(accent: Color) {
                         item {
                             Text(
                                 statusMessage,
-                                color = if (
-                                    statusMessage.contains("सफल") ||
-                                    statusMessage.contains("सुरक्षित")
-                                ) {
-                                    Color(0xFF65D69A)
-                                } else {
-                                    Color(0xFFFF9A9A)
-                                },
+                                color = Color(0xFFFF9999),
                                 fontSize = 13.sp
                             )
                         }
                     }
 
                     item {
-                        Spacer(Modifier.height(8.dp))
-
                         Text(
                             "Never share your API key anywhere or with anyone.",
                             color = GuruMuted,
@@ -844,6 +748,7 @@ fun AiTutorPage(accent: Color) {
                 }
             }
 
+            // Chat History
             screen == "history" -> {
                 if (chats.isEmpty()) {
                     Box(
@@ -915,6 +820,7 @@ fun AiTutorPage(accent: Color) {
                 }
             }
 
+            // Main Chat
             else -> {
                 Column(
                     modifier = Modifier.fillMaxSize()
@@ -1019,6 +925,7 @@ fun AiTutorPage(accent: Color) {
                         }
                     }
 
+                    // Error message नीचे दिखाई देगा।
                     if (statusMessage.isNotBlank()) {
                         Text(
                             statusMessage,
@@ -1026,7 +933,7 @@ fun AiTutorPage(accent: Color) {
                             fontSize = 12.sp,
                             modifier = Modifier.padding(
                                 horizontal = 14.dp,
-                                vertical = 4.dp
+                                vertical = 6.dp
                             )
                         )
                     }
@@ -1173,14 +1080,25 @@ private fun requestGemini(
     messages: List<GuruChatMessage>,
     useGoogleSearch: Boolean
 ): Result<String> {
+    var connection: HttpURLConnection? = null
+
     return try {
-        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val cleanKey = apiKey.trim()
+            .removeSurrounding("\"")
+            .removeSurrounding("'")
+            .filterNot { it.isWhitespace() }
+
+        if (cleanKey.isBlank()) {
+            throw Exception("API Key खाली है। Settings में नई Key डालें।")
+        }
+
+        val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
 
         val url = URL(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$encodedKey"
         )
 
-        val connection = url.openConnection() as HttpURLConnection
+        connection = url.openConnection() as HttpURLConnection
 
         connection.requestMethod = "POST"
         connection.connectTimeout = 20000
@@ -1258,8 +1176,6 @@ private fun requestGemini(
                 ?: "HTTP Error $responseCode"
         }
 
-        connection.disconnect()
-
         if (responseCode !in 200..299) {
             val errorMessage = try {
                 JSONObject(responseText)
@@ -1305,5 +1221,7 @@ private fun requestGemini(
 
     } catch (e: Exception) {
         Result.failure(e)
+    } finally {
+        connection?.disconnect()
     }
 }
