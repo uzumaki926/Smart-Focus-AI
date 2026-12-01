@@ -1,4 +1,3 @@
-
 package com.smartfocusai.app
 
 import android.app.DatePickerDialog
@@ -253,43 +252,49 @@ private fun loadUsageSessions(
 }
 
 /*
- * Calculate each app's usage using Android's aggregated API.
- * This replaces manual addition of daily buckets.
+ * Calculate each app's usage directly from clamped foreground sessions
+ * so it stays aligned with the selected range and avoids bucket inflation.
  */
-private fun loadUsageTotals(
-    context: Context,
-    rangeStart: Long,
-    rangeEnd: Long
+private fun loadUsageTotalsFromSessions(
+    sessions: List<UsageSession>
 ): Map<String, Long> {
-    if (!hasUsageAccess(context)) return emptyMap()
+    if (sessions.isEmpty()) return emptyMap()
 
-    val now = System.currentTimeMillis()
-    val end = minOf(rangeEnd, now)
+    val perAppIntervals = mutableMapOf<String, MutableList<Pair<Long, Long>>>()
 
-    if (end <= rangeStart) return emptyMap()
-
-    val manager = context.getSystemService(
-        Context.USAGE_STATS_SERVICE
-    ) as UsageStatsManager
-
-    val stats = try {
-        manager.queryAndAggregateUsageStats(
-            rangeStart,
-            end + 1L
-        )
-    } catch (_: Exception) {
-        return emptyMap()
+    sessions.forEach { session ->
+        if (session.endTime > session.startTime) {
+            perAppIntervals
+                .getOrPut(session.packageName) { mutableListOf() }
+                .add(session.startTime to session.endTime)
+        }
     }
 
     val result = mutableMapOf<String, Long>()
 
-    stats.forEach { (packageName, stat) ->
-        if (packageName == context.packageName) return@forEach
+    perAppIntervals.forEach { (packageName, intervals) ->
+        val sorted = intervals.sortedBy { it.first }
+        if (sorted.isEmpty()) return@forEach
 
-        val duration = stat.totalTimeInForeground.coerceAtLeast(0L)
+        var currentStart = sorted.first().first
+        var currentEnd = sorted.first().second
+        var duration = 0L
+
+        for (i in 1 until sorted.size) {
+            val next = sorted[i]
+            if (next.first <= currentEnd) {
+                currentEnd = maxOf(currentEnd, next.second)
+            } else {
+                duration += currentEnd - currentStart
+                currentStart = next.first
+                currentEnd = next.second
+            }
+        }
+
+        duration += currentEnd - currentStart
 
         if (duration > 0L) {
-            result[packageName] = duration
+            result[packageName] = duration.coerceAtLeast(0L)
         }
     }
 
@@ -376,17 +381,13 @@ private fun loadUsageReportData(
     rangeStart: Long,
     rangeEnd: Long
 ): UsageReportData {
-    val totals = loadUsageTotals(
-        context,
-        rangeStart,
-        rangeEnd
-    )
-
     val sessions = loadUsageSessions(
         context,
         rangeStart,
         rangeEnd
     )
+
+    val totals = loadUsageTotalsFromSessions(sessions)
 
     val apps = getInstalledLauncherApps(
         context,
