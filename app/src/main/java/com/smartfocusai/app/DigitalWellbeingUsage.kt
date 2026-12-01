@@ -1,18 +1,32 @@
 package com.smartfocusai.app
 
+import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Process
 
 /**
  * Android UsageStatsManager से ऐप्स का foreground usage पढ़ता है।
- * यह स्क्रीन चालू रहने के खाली समय को usage में नहीं जोड़ता।
  */
 internal object DigitalWellbeingUsage {
 
-    /**
-     * दिए गए समय के बीच सभी ऐप्स का foreground usage लौटाता है।
-     * अपने Smart Focus AI ऐप का समय शामिल नहीं किया जाता।
-     */
+    private fun hasUsageAccess(context: Context): Boolean {
+        return try {
+            val appOps = context.getSystemService(
+                Context.APP_OPS_SERVICE
+            ) as AppOpsManager
+
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            ) == AppOpsManager.MODE_ALLOWED
+
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun getTotalForegroundTime(
         context: Context,
         rangeStart: Long,
