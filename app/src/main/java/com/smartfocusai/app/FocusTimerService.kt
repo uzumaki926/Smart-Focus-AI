@@ -5,11 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 class FocusTimerService : Service() {
@@ -17,13 +20,22 @@ class FocusTimerService : Service() {
     companion object {
         const val ACTION_START = "com.smartfocusai.app.TIMER_START"
         const val ACTION_ADD_TIME = "com.smartfocusai.app.TIMER_ADD"
+        const val ACTION_EXIT = "com.smartfocusai.app.TIMER_EXIT"
+
         const val PREFS = "focus_timer_state"
         const val END_TIME = "timer_end_time"
         const val RUNNING = "timer_running"
+        const val COMPLETED_SESSIONS = "completed_focus_sessions"
+        const val SESSION_HISTORY = "focus_session_history"
+
+        private const val KEY_SESSION_START = "current_session_start_ms"
+        private const val KEY_PLANNED_SECONDS = "current_planned_seconds"
+        private const val KEY_ADDED_SECONDS = "current_added_seconds"
+
         const val CHANNEL_ID = "focus_timer_channel"
         const val NOTIFICATION_ID = 501
 
-        fun start(context: android.content.Context, seconds: Int) {
+        fun start(context: Context, seconds: Int) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 action = ACTION_START
                 putExtra("seconds", seconds)
@@ -36,7 +48,7 @@ class FocusTimerService : Service() {
             }
         }
 
-        fun addTime(context: android.content.Context, seconds: Int) {
+        fun addTime(context: Context, seconds: Int) {
             val intent = Intent(context, FocusTimerService::class.java).apply {
                 action = ACTION_ADD_TIME
                 putExtra("seconds", seconds)
@@ -47,6 +59,78 @@ class FocusTimerService : Service() {
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun exitSession(context: Context) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_EXIT
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        private fun recordSession(
+            context: Context,
+            status: String,
+            minutes: Int
+        ) {
+            val prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE)
+            val currentCount = prefs.getInt(COMPLETED_SESSIONS, 0)
+            val safeMinutes = minutes.coerceAtLeast(1)
+
+            val historyArray = try {
+                JSONArray(prefs.getString(SESSION_HISTORY, "[]"))
+            } catch (_: Exception) {
+                JSONArray()
+            }
+
+            val entry = JSONObject().apply {
+                put("status", status)
+                put("minutes", safeMinutes)
+                put("timestamp", System.currentTimeMillis())
+            }
+            historyArray.put(entry)
+
+            prefs.edit()
+                .putInt(COMPLETED_SESSIONS, currentCount + 1)
+                .putString(SESSION_HISTORY, historyArray.toString())
+                .putBoolean(RUNNING, false)
+                .putLong(END_TIME, 0L)
+                .remove(KEY_SESSION_START)
+                .remove(KEY_PLANNED_SECONDS)
+                .remove(KEY_ADDED_SECONDS)
+                .apply()
+        }
+
+        fun formatSessionLogsForCopy(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE)
+            val array = try {
+                JSONArray(prefs.getString(SESSION_HISTORY, "[]"))
+            } catch (_: Exception) {
+                JSONArray()
+            }
+
+            if (array.length() == 0) {
+                return "No focus sessions yet."
+            }
+
+            val lines = mutableListOf<String>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val mins = obj.optInt("minutes", 1)
+                val rawStatus = obj.optString("status", "Completed")
+                val displayStatus = if (rawStatus.equals("Exited", ignoreCase = true)) {
+                    "Exited"
+                } else {
+                    "Completed"
+                }
+                lines.add("${i + 1}. $mins min - $displayStatus")
+            }
+            return lines.joinToString("\n")
         }
     }
 
@@ -60,10 +144,15 @@ class FocusTimerService : Service() {
                 .coerceAtLeast(0L)
 
             if (remaining <= 0L) {
-                prefs.edit()
-                    .putBoolean(RUNNING, false)
-                    .putLong(END_TIME, 0L)
-                    .apply()
+                val plannedSec = prefs.getInt(KEY_PLANNED_SECONDS, 60)
+                val addedSec = prefs.getInt(KEY_ADDED_SECONDS, 0)
+                val totalMinutes = ((plannedSec + addedSec) / 60).coerceAtLeast(1)
+
+                recordSession(
+                    context = this@FocusTimerService,
+                    status = "Completed",
+                    minutes = totalMinutes
+                )
 
                 val manager = getSystemService(NOTIFICATION_SERVICE)
                     as NotificationManager
@@ -115,13 +204,14 @@ class FocusTimerService : Service() {
             ACTION_START -> {
                 val seconds = intent.getIntExtra("seconds", 60)
                     .coerceAtLeast(1)
+                val now = System.currentTimeMillis()
 
                 prefs.edit()
-                    .putLong(
-                        END_TIME,
-                        System.currentTimeMillis() + seconds * 1000L
-                    )
+                    .putLong(END_TIME, now + seconds * 1000L)
                     .putBoolean(RUNNING, true)
+                    .putLong(KEY_SESSION_START, now)
+                    .putInt(KEY_PLANNED_SECONDS, seconds)
+                    .putInt(KEY_ADDED_SECONDS, 0)
                     .apply()
             }
 
@@ -129,6 +219,7 @@ class FocusTimerService : Service() {
                 if (prefs.getBoolean(RUNNING, false)) {
                     val extra = intent.getIntExtra("seconds", 600)
                     val oldEnd = prefs.getLong(END_TIME, 0L)
+                    val oldAdded = prefs.getInt(KEY_ADDED_SECONDS, 0)
 
                     prefs.edit()
                         .putLong(
@@ -136,11 +227,37 @@ class FocusTimerService : Service() {
                             maxOf(oldEnd, System.currentTimeMillis()) +
                                 extra * 1000L
                         )
+                        .putInt(KEY_ADDED_SECONDS, oldAdded + extra)
                         .apply()
                 } else {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+            }
+
+            ACTION_EXIT -> {
+                handler.removeCallbacks(timerRunnable)
+                val startMs = prefs.getLong(KEY_SESSION_START, 0L)
+                val elapsedSeconds = if (startMs > 0L) {
+                    ((System.currentTimeMillis() - startMs) / 1000L).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val elapsedMinutes = (elapsedSeconds / 60L).toInt().coerceAtLeast(1)
+
+                recordSession(
+                    context = this,
+                    status = "Exited",
+                    minutes = elapsedMinutes
+                )
+
+                val manager = getSystemService(NOTIFICATION_SERVICE)
+                    as NotificationManager
+                manager.cancel(NOTIFICATION_ID)
+
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
             }
 
             else -> {
