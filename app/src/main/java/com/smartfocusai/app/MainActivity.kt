@@ -2,10 +2,7 @@ package com.smartfocusai.app
 
 import android.Manifest
 import android.app.AlarmManager
-import android.app.AppOpsManager
 import android.app.PendingIntent
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,11 +10,17 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,7 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,15 +40,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 data class InstalledApp(
     val name: String,
@@ -57,21 +57,6 @@ data class RoutineTask(
     val section: String,
     val title: String,
     val done: Boolean = false
-)
-
-data class UsageSession(
-    val appName: String,
-    val packageName: String,
-    val startTime: Long,
-    val endTime: Long,
-    val ongoing: Boolean
-)
-
-data class AppUsageSummary(
-    val appName: String,
-    val packageName: String,
-    val totalDuration: Long,
-    val sessions: List<UsageSession>
 )
 
 object FocusSchedulePrefs {
@@ -105,7 +90,7 @@ class MainActivity : ComponentActivity() {
         if (
             Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
+            != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
@@ -122,13 +107,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SmartFocusApp() {
     val context = LocalContext.current
-
     val prefs = remember {
         context.getSharedPreferences(
             FocusSchedulePrefs.PREFS,
             Context.MODE_PRIVATE
         )
     }
+
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+
+    val background = if (isDark) Color(0xFF080A0F) else Color(0xFFF5F6F8)
+    val surface = if (isDark) Color(0xFF151922) else Color.White
+    val textColor = if (isDark) Color.White else Color(0xFF171A20)
+    val mutedColor = if (isDark) Color.LightGray else Color(0xFF707782)
 
     var showSplash by remember { mutableStateOf(true) }
     var selectedPage by remember { mutableStateOf("Focus Timer") }
@@ -145,14 +136,12 @@ fun SmartFocusApp() {
     val slots = remember {
         List(6) { index ->
             mutableStateListOf<String>().apply {
-                val savedApps = prefs.getStringSet(
+                val saved = prefs.getStringSet(
                     "slot_$index",
                     emptySet()
                 ) ?: emptySet()
 
-                savedApps.sorted().firstOrNull()?.let {
-                    add(it)
-                }
+                saved.sorted().firstOrNull()?.let { add(it) }
             }
         }
     }
@@ -170,7 +159,6 @@ fun SmartFocusApp() {
 
                 for (i in 0 until array.length()) {
                     val item = array.getJSONObject(i)
-
                     add(
                         RoutineTask(
                             item.getString("section"),
@@ -212,9 +200,7 @@ fun SmartFocusApp() {
         )
     }
 
-    val slotSnapshot = slots.map { it.toList() }
-
-    LaunchedEffect(slotSnapshot) {
+    LaunchedEffect(slots.map { it.toList() }) {
         slots.forEachIndexed { index, apps ->
             prefs.edit()
                 .putStringSet("slot_$index", apps.toSet())
@@ -222,11 +208,8 @@ fun SmartFocusApp() {
         }
     }
 
-    val taskSnapshot = tasks.toList()
-
-    LaunchedEffect(taskSnapshot) {
+    LaunchedEffect(tasks.toList()) {
         val array = JSONArray()
-
         tasks.forEach { task ->
             val item = JSONObject()
             item.put("section", task.section)
@@ -234,7 +217,6 @@ fun SmartFocusApp() {
             item.put("done", task.done)
             array.put(item)
         }
-
         prefs.edit()
             .putString("routine_tasks", array.toString())
             .apply()
@@ -250,9 +232,8 @@ fun SmartFocusApp() {
     }
 
     LaunchedEffect(Unit) {
-        val pm = context.packageManager
-
         try {
+            val pm = context.packageManager
             val apps = pm.getInstalledApplications(
                 PackageManager.GET_META_DATA
             )
@@ -261,7 +242,6 @@ fun SmartFocusApp() {
 
             apps.forEach { app ->
                 val packageName = app.packageName
-
                 if (
                     packageName != context.packageName &&
                     packageName !in restrictedPackages &&
@@ -281,21 +261,36 @@ fun SmartFocusApp() {
         }
     }
 
-    val darkColors = darkColorScheme(
-        primary = accent,
-        onPrimary = Color.Black,
-        secondary = accent,
-        background = Color(0xFF080A0F),
-        onBackground = Color.White,
-        surface = Color(0xFF151922),
-        onSurface = Color.White
-    )
+    BackHandler(enabled = selectedPage != "Focus Timer") {
+        selectedPage = "Focus Timer"
+    }
 
-    MaterialTheme(colorScheme = darkColors) {
+    val colors = if (isDark) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = Color.Black,
+            secondary = accent,
+            background = background,
+            onBackground = textColor,
+            surface = surface,
+            onSurface = textColor
+        )
+    } else {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            secondary = accent,
+            background = background,
+            onBackground = textColor,
+            surface = surface,
+            onSurface = textColor
+        )
+    }
 
+    MaterialTheme(colorScheme = colors) {
         if (showSplash) {
             Box(
-                modifier = Modifier
+                Modifier
                     .fillMaxSize()
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
@@ -305,12 +300,12 @@ fun SmartFocusApp() {
         } else {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = Color(0xFF080A0F)
+                color = background
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 15.dp, vertical = 12.dp)
+                        .padding(horizontal = 15.dp, vertical = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -321,13 +316,12 @@ fun SmartFocusApp() {
                             Text(
                                 "SMART FOCUS AI",
                                 color = accent,
-                                fontSize = 20.sp,
+                                fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold
                             )
-
                             Text(
                                 "Stay focused. Stay productive.",
-                                color = Color.LightGray,
+                                color = mutedColor,
                                 fontSize = 11.sp
                             )
                         }
@@ -335,50 +329,35 @@ fun SmartFocusApp() {
                         TextButton(
                             onClick = { showThemeDialog = true }
                         ) {
-                            Text(
-                                "● Theme",
-                                color = accent,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("● Theme", color = accent)
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
-                        when (selectedPage) {
-                            "Focus Timer" -> {
-                                FocusTimerPage(
-                                    slots = slots,
-                                    installedApps = installedApps,
+                        AnimatedContent(
+                            targetState = selectedPage,
+                            transitionSpec = {
+                                slideInHorizontally { it / 2 } togetherWith
+                                    slideOutHorizontally { -it / 2 }
+                            },
+                            label = "page_slide"
+                        ) { page ->
+                            when (page) {
+                                "Focus Timer" -> FocusTimerPage(
                                     accent = accent,
-                                    onSlotClick = { index ->
-                                        selectedSlot = index
-                                        showAppPicker = true
-                                    },
-                                    onOpenSlot = { index ->
-                                        val packageName =
-                                            slots[index].firstOrNull()
-
-                                        val launchIntent =
-                                            packageName?.let { pkg ->
-                                                context.packageManager
-                                                    .getLaunchIntentForPackage(pkg)
-                                            }
-
-                                        if (launchIntent != null) {
-                                            context.startActivity(launchIntent)
-                                        }
-                                    }
+                                    background = background,
+                                    surface = surface,
+                                    textColor = textColor,
+                                    mutedColor = mutedColor
                                 )
-                            }
 
-                            "Daily Routine" -> {
-                                DailyRoutinePage(
+                                "Daily Routine" -> DailyRoutinePage(
                                     tasks = tasks,
                                     taskText = taskText,
                                     selectedSection = selectedSection,
@@ -387,12 +366,12 @@ fun SmartFocusApp() {
                                     scheduleMinute = scheduleMinute,
                                     scheduleDuration = scheduleDuration,
                                     scheduleEnabled = scheduleEnabled,
-                                    onTaskTextChange = {
-                                        taskText = it
-                                    },
-                                    onSectionChange = {
-                                        selectedSection = it
-                                    },
+                                    background = background,
+                                    surface = surface,
+                                    textColor = textColor,
+                                    mutedColor = mutedColor,
+                                    onTaskTextChange = { taskText = it },
+                                    onSectionChange = { selectedSection = it },
                                     onAddTask = {
                                         if (taskText.isNotBlank()) {
                                             tasks.add(
@@ -408,16 +387,14 @@ fun SmartFocusApp() {
                                         tasks[index] =
                                             tasks[index].copy(done = checked)
                                     },
-                                    onDeleteTask = {
-                                        tasks.removeAt(it)
-                                    },
+                                    onDeleteTask = { tasks.removeAt(it) },
                                     onHourChange = {
                                         scheduleHour =
-                                            it.filter { c -> c.isDigit() }.take(2)
+                                            it.filter(Char::isDigit).take(2)
                                     },
                                     onMinuteChange = {
                                         scheduleMinute =
-                                            it.filter { c -> c.isDigit() }.take(2)
+                                            it.filter(Char::isDigit).take(2)
                                     },
                                     onDurationChange = {
                                         scheduleDuration = it
@@ -438,7 +415,6 @@ fun SmartFocusApp() {
                                                 .apply()
 
                                             scheduleEnabled = true
-
                                             scheduleDailyNotification(
                                                 context,
                                                 hour,
@@ -449,7 +425,6 @@ fun SmartFocusApp() {
                                     onCancelSchedule = {
                                         cancelDailyNotification(context)
                                         scheduleEnabled = false
-
                                         prefs.edit()
                                             .putBoolean(
                                                 FocusSchedulePrefs.ENABLED,
@@ -458,47 +433,69 @@ fun SmartFocusApp() {
                                             .apply()
                                     }
                                 )
-                            }
 
-                            "AI Tutor" -> {
-                                AiTutorPage(accent)
-                            }
+                                "AI Tutor" -> AiTutorPage(accent)
 
-                            "App Usage" -> {
-                                AdvancedUsageReportPage(accent)
+                                else -> SlotsPage(
+                                    slots = slots,
+                                    installedApps = installedApps,
+                                    accent = accent,
+                                    textColor = textColor,
+                                    mutedColor = mutedColor,
+                                    surface = surface,
+                                    onSlotClick = {
+                                        selectedSlot = it
+                                        showAppPicker = true
+                                    },
+                                    onOpenSlot = {
+                                        val pkg = slots[it].firstOrNull()
+                                        val intent = pkg?.let {
+                                            context.packageManager
+                                                .getLaunchIntentForPackage(it)
+                                        }
+                                        if (intent != null) {
+                                            context.startActivity(intent)
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(7.dp))
 
-                    // Compact navigation bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Color(0xFF151922),
+                            .background(surface, RoundedCornerShape(22.dp))
+                            .border(
+                                1.dp,
+                                if (isDark) Color(0xFF252B36) else Color(0xFFE5E7EB),
                                 RoundedCornerShape(22.dp)
                             )
                             .padding(vertical = 5.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        NavigationCircle("AI", "AI Tutor", selectedPage, accent) {
-                            selectedPage = "AI Tutor"
-                        }
+                        NavigationCircle(
+                            "AI", "AI Tutor", selectedPage, accent,
+                            textColor, surface
+                        ) { selectedPage = "AI Tutor" }
 
-                        NavigationCircle("⌛", "Focus", selectedPage, accent) {
-                            selectedPage = "Focus Timer"
-                        }
+                        NavigationCircle(
+                            "⌛", "Focus", selectedPage, accent,
+                            textColor, surface
+                        ) { selectedPage = "Focus Timer" }
 
-                        NavigationCircle("✓", "Routine", selectedPage, accent) {
-                            selectedPage = "Daily Routine"
-                        }
+                        NavigationCircle(
+                            "✓", "Routine", selectedPage, accent,
+                            textColor, surface
+                        ) { selectedPage = "Daily Routine" }
 
-                        NavigationCircle("GRID", "Usage", selectedPage, accent) {
-                            selectedPage = "App Usage"
-                        }
+                        NavigationCircle(
+                            "✎", "Slots", selectedPage, accent,
+                            textColor, surface
+                        ) { selectedPage = "Slots" }
                     }
                 }
             }
@@ -507,9 +504,9 @@ fun SmartFocusApp() {
         if (showThemeDialog) {
             AlertDialog(
                 onDismissRequest = { showThemeDialog = false },
-                containerColor = Color(0xFF151922),
+                containerColor = surface,
                 title = {
-                    Text("Choose Theme Colour", color = Color.White)
+                    Text("Choose Theme Colour", color = textColor)
                 },
                 text = {
                     Column {
@@ -521,22 +518,16 @@ fun SmartFocusApp() {
                                 }
                             ) {
                                 Text(
-                                    "●  ${option.first}",
-                                    color = option.second,
-                                    fontSize = 17.sp
+                                    "●  ${option.first}" +
+                                        if (selectedAccent == index) "  ✓" else "",
+                                    color = option.second
                                 )
-
-                                if (selectedAccent == index) {
-                                    Text("  ✓", color = Color.White)
-                                }
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(
-                        onClick = { showThemeDialog = false }
-                    ) {
+                    TextButton(onClick = { showThemeDialog = false }) {
                         Text("Close", color = accent)
                     }
                 }
@@ -546,32 +537,26 @@ fun SmartFocusApp() {
         if (showAppPicker) {
             AlertDialog(
                 onDismissRequest = { showAppPicker = false },
-                containerColor = Color(0xFF151922),
+                containerColor = surface,
                 title = {
-                    Text(
-                        "Slot ${selectedSlot + 1}",
-                        color = Color.White
-                    )
+                    Text("Slot ${selectedSlot + 1}", color = textColor)
                 },
                 text = {
                     Column {
                         if (slots[selectedSlot].isNotEmpty()) {
                             Text(
-                                "Is slot mein pehle se ek app hai. Nayi app add karne se pehle purani app remove karo.",
-                                color = Color.LightGray,
+                                "Pehle current app remove karo, phir nayi app add kar sakte ho.",
+                                color = mutedColor,
                                 fontSize = 13.sp
                             )
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
 
                             Button(
-                                onClick = {
-                                    slots[selectedSlot].clear()
-                                },
+                                onClick = { slots[selectedSlot].clear() },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFB83232),
-                                    contentColor = Color.White
+                                    containerColor = Color(0xFFB83232)
                                 )
                             ) {
                                 Text("REMOVE CURRENT APP")
@@ -579,7 +564,7 @@ fun SmartFocusApp() {
                         } else {
                             Text(
                                 "Choose one app for this slot.",
-                                color = Color.LightGray,
+                                color = mutedColor,
                                 fontSize = 12.sp
                             )
 
@@ -588,7 +573,7 @@ fun SmartFocusApp() {
                             if (installedApps.isEmpty()) {
                                 Text(
                                     "Apps load nahi hui hain. Thodi der baad dobara kholo.",
-                                    color = Color.White
+                                    color = textColor
                                 )
                             }
 
@@ -602,7 +587,13 @@ fun SmartFocusApp() {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 3.dp),
+                                            .clickable {
+                                                if (slots[selectedSlot].isEmpty()) {
+                                                    slots[selectedSlot].add(app.packageName)
+                                                    showAppPicker = false
+                                                }
+                                            }
+                                            .padding(vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         RadioButton(
@@ -612,17 +603,9 @@ fun SmartFocusApp() {
                                                     slots[selectedSlot].add(app.packageName)
                                                     showAppPicker = false
                                                 }
-                                            },
-                                            colors = RadioButtonDefaults.colors(
-                                                selectedColor = accent,
-                                                unselectedColor = Color.LightGray
-                                            )
+                                            }
                                         )
-
-                                        Text(
-                                            app.name,
-                                            color = Color.White
-                                        )
+                                        Text(app.name, color = textColor)
                                     }
                                 }
                             }
@@ -630,14 +613,471 @@ fun SmartFocusApp() {
                     }
                 },
                 confirmButton = {
-                    TextButton(
-                        onClick = { showAppPicker = false }
-                    ) {
+                    TextButton(onClick = { showAppPicker = false }) {
                         Text("Close", color = accent)
                     }
                 }
             )
         }
+    }
+}
+
+@Composable
+fun NavigationCircle(
+    symbol: String,
+    label: String,
+    selectedPage: String,
+    accent: Color,
+    textColor: Color,
+    surface: Color,
+    onClick: () -> Unit
+) {
+    val selected = when (label) {
+        "Focus" -> selectedPage == "Focus Timer"
+        "Routine" -> selectedPage == "Daily Routine"
+        "Slots" -> selectedPage == "Slots"
+        else -> selectedPage == label
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Button(
+            onClick = onClick,
+            modifier = Modifier.size(39.dp),
+            shape = CircleShape,
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (selected) accent else
+                    if (surface == Color.White) Color(0xFFE9EDF2)
+                    else Color(0xFF29303D),
+                contentColor = if (selected) Color.Black else textColor
+            )
+        ) {
+            Text(
+                symbol,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(Modifier.height(2.dp))
+
+        Text(
+            label,
+            color = if (selected) accent else textColor,
+            fontSize = 9.sp
+        )
+    }
+}
+
+@Composable
+fun FocusTimerPage(
+    accent: Color,
+    background: Color,
+    surface: Color,
+    textColor: Color,
+    mutedColor: Color
+) {
+    val context = LocalContext.current
+    val timerPrefs = remember {
+        context.getSharedPreferences(
+            FocusTimerService.PREFS,
+            Context.MODE_PRIVATE
+        )
+    }
+
+    val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
+
+    var remainingSeconds by remember {
+        mutableIntStateOf(60)
+    }
+
+    var selectedMinutes by remember { mutableIntStateOf(1) }
+    var isRunning by remember { mutableStateOf(false) }
+    var completed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val running = timerPrefs.getBoolean(
+                FocusTimerService.RUNNING,
+                false
+            )
+            val endTime = timerPrefs.getLong(
+                FocusTimerService.END_TIME,
+                0L
+            )
+
+            if (running && endTime > System.currentTimeMillis()) {
+                remainingSeconds =
+                    ((endTime - System.currentTimeMillis()) / 1000L)
+                        .toInt().coerceAtLeast(0)
+                isRunning = remainingSeconds > 0
+                completed = false
+            } else {
+                isRunning = false
+                if (endTime > 0L && !running) {
+                    remainingSeconds = 0
+                    completed = true
+                }
+            }
+            delay(500)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        WelcomeBranding(accent)
+
+        Spacer(Modifier.height(9.dp))
+
+        Text(
+            "FOCUS TIMER",
+            color = textColor,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(15.dp))
+
+        Box(
+            modifier = Modifier
+                .size(174.dp)
+                .background(surface, CircleShape)
+                .border(1.dp, accent.copy(alpha = 0.22f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    String.format(
+                        "%02d:%02d",
+                        remainingSeconds / 60,
+                        remainingSeconds % 60
+                    ),
+                    color = accent,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "FOCUS TIME",
+                    color = mutedColor,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            when {
+                completed -> "Focus session complete!"
+                isRunning -> "Stay focused"
+                else -> "Choose your focus time"
+            },
+            color = mutedColor,
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surface, RoundedCornerShape(17.dp))
+                .border(
+                    1.dp,
+                    accent.copy(alpha = 0.18f),
+                    RoundedCornerShape(17.dp)
+                )
+                .padding(8.dp)
+        ) {
+            timerOptions.chunked(4).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    row.forEach { minutes ->
+                        val selected = selectedMinutes == minutes
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 3.dp)
+                                .background(
+                                    if (selected) accent.copy(alpha = 0.18f)
+                                    else Color.Transparent,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable(
+                                    enabled = !isRunning
+                                ) {
+                                    selectedMinutes = minutes
+                                    remainingSeconds = minutes * 60
+                                    completed = false
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${minutes}m",
+                                color = if (selected) accent else mutedColor,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold
+                                else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(13.dp))
+
+        Button(
+            onClick = {
+                if (!isRunning && remainingSeconds > 0) {
+                    FocusTimerService.start(context, remainingSeconds)
+                    isRunning = true
+                    completed = false
+                }
+            },
+            enabled = !isRunning && remainingSeconds > 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(47.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = accent,
+                contentColor = Color.Black
+            )
+        ) {
+            Text("START FOCUS", fontWeight = FontWeight.Bold)
+        }
+
+        if (isRunning) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    FocusTimerService.addTime(context, 600)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = accent
+                )
+            ) {
+                Text("+ 10 MINUTES")
+            }
+        }
+    }
+}
+
+@Composable
+fun SlotsPage(
+    slots: List<List<String>>,
+    installedApps: List<InstalledApp>,
+    accent: Color,
+    textColor: Color,
+    mutedColor: Color,
+    surface: Color,
+    onSlotClick: (Int) -> Unit,
+    onOpenSlot: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    val timerPrefs = remember {
+        context.getSharedPreferences(
+            FocusTimerService.PREFS,
+            Context.MODE_PRIVATE
+        )
+    }
+
+    var completedSessions by remember {
+        mutableIntStateOf(
+            timerPrefs.getInt("completed_focus_sessions", 0)
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            completedSessions = timerPrefs.getInt(
+                "completed_focus_sessions",
+                0
+            )
+            delay(1000)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        WelcomeBranding(accent)
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            "YOUR APP SLOTS",
+            color = textColor,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            "Keep your favourite apps ready",
+            color = mutedColor,
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surface, RoundedCornerShape(16.dp))
+                .border(
+                    1.dp,
+                    accent.copy(alpha = 0.2f),
+                    RoundedCornerShape(16.dp)
+                )
+                .padding(15.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    "COMPLETED FOCUS SESSIONS",
+                    color = mutedColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    completedSessions.toString(),
+                    color = accent,
+                    fontSize = 29.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        for (row in 0..2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (column in 0..1) {
+                    val index = row * 2 + column
+                    val packageName = slots[index].firstOrNull()
+                    val app = installedApps.firstOrNull {
+                        it.packageName == packageName
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 10.dp)
+                            .background(surface, RoundedCornerShape(16.dp))
+                            .border(
+                                1.dp,
+                                if (packageName != null) accent.copy(alpha = 0.25f)
+                                else mutedColor.copy(alpha = 0.18f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable {
+                                if (packageName == null) onSlotClick(index)
+                                else onOpenSlot(index)
+                            }
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (app != null) {
+                            AppSlotIcon(app.packageName, app.name)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                app.name,
+                                color = textColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        } else {
+                            Text(
+                                "+",
+                                color = accent,
+                                fontSize = 29.sp
+                            )
+                            Text(
+                                "EMPTY SLOT",
+                                color = mutedColor,
+                                fontSize = 10.sp
+                            )
+                        }
+
+                        Spacer(Modifier.height(5.dp))
+
+                        TextButton(
+                            onClick = { onSlotClick(index) },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                if (app == null) "Add App" else "Remove / Change",
+                                color = accent,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            "One slot = one app",
+            modifier = Modifier.fillMaxWidth(),
+            color = mutedColor,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun AppSlotIcon(packageName: String, appName: String) {
+    val context = LocalContext.current
+
+    val bitmap = remember(packageName) {
+        try {
+            val drawable = context.packageManager
+                .getApplicationIcon(packageName)
+
+            val width = drawable.intrinsicWidth.coerceAtLeast(1)
+            val height = drawable.intrinsicHeight.coerceAtLeast(1)
+
+            val image = Bitmap.createBitmap(
+                width,
+                height,
+                Bitmap.Config.ARGB_8888
+            )
+
+            val canvas = Canvas(image)
+            drawable.setBounds(0, 0, width, height)
+            drawable.draw(canvas)
+            image.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = appName,
+            modifier = Modifier.size(35.dp)
+        )
     }
 }
 
@@ -722,705 +1162,35 @@ fun SplashWelcomeBranding() {
 
         Spacer(Modifier.height(12.dp))
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Text("❤️", fontSize = 14.sp)
-            Spacer(Modifier.width(5.dp))
-
-            Text(
-                "made with love by Siddharth",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
-
-            Spacer(Modifier.width(5.dp))
-            Text("❤️", fontSize = 14.sp)
-        }
+        Text(
+            "❤️  made with love by Siddharth  ❤️",
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
 @Composable
-fun WelcomeBranding() {
+fun WelcomeBranding(accent: Color) {
     Column(
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             "WELCOME",
-            color = Color(0xFF2196F3),
-            fontSize = 18.sp,
+            color = accent,
+            fontSize = 15.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 1.sp
         )
-
-        Spacer(Modifier.height(1.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Text("❤️", fontSize = 10.sp)
-            Spacer(Modifier.width(3.dp))
-
-            Text(
-                "made with love by",
-                color = Color.White,
-                fontSize = 10.sp
-            )
-
-            Spacer(Modifier.width(3.dp))
-
-            Text(
-                "Siddharth",
-                color = Color(0xFF2196F3),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(Modifier.width(3.dp))
-            Text("❤️", fontSize = 10.sp)
-        }
-    }
-}
-
-@Composable
-fun NavigationCircle(
-    symbol: String,
-    label: String,
-    selectedPage: String,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    val isSelected = when (label) {
-        "Focus" -> selectedPage == "Focus Timer"
-        "Routine" -> selectedPage == "Daily Routine"
-        "Usage" -> selectedPage == "App Usage"
-        else -> selectedPage == label
-    }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Button(
-            onClick = onClick,
-            modifier = Modifier.size(42.dp),
-            shape = CircleShape,
-            contentPadding = PaddingValues(0.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (isSelected) accent else Color(0xFF29303D),
-                contentColor = if (isSelected) Color.Black else Color.White
-            )
-        ) {
-            if (symbol == "GRID") {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    repeat(2) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            repeat(2) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .background(
-                                            if (isSelected) Color.Black else Color.White,
-                                            RoundedCornerShape(1.5.dp)
-                                        )
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    symbol,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(Modifier.height(2.dp))
-
         Text(
-            label,
-            color = if (isSelected) accent else Color.LightGray,
+            "❤️ made with love by Siddharth ❤️",
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
             fontSize = 9.sp
         )
     }
 }
-
-@Composable
-fun FocusTimerPage(
-    slots: List<SnapshotStateList<String>>,
-    installedApps: List<InstalledApp>,
-    accent: Color,
-    onSlotClick: (Int) -> Unit,
-    onOpenSlot: (Int) -> Unit
-) {
-    val context = LocalContext.current
-    val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
-
-    val timerPrefs = remember {
-        context.getSharedPreferences(
-            FocusTimerService.PREFS,
-            Context.MODE_PRIVATE
-        )
-    }
-
-    val savedRunning = timerPrefs.getBoolean(
-        FocusTimerService.RUNNING,
-        false
-    )
-
-    val savedEnd = timerPrefs.getLong(
-        FocusTimerService.END_TIME,
-        0L
-    )
-
-    var remainingSeconds by remember {
-        mutableIntStateOf(
-            if (savedRunning && savedEnd > System.currentTimeMillis()) {
-                ((savedEnd - System.currentTimeMillis()) / 1000L)
-                    .toInt().coerceAtLeast(0)
-            } else {
-                60
-            }
-        )
-    }
-
-    var selectedMinutes by remember { mutableIntStateOf(1) }
-    var isRunning by remember {
-        mutableStateOf(
-            savedRunning && savedEnd > System.currentTimeMillis()
-        )
-    }
-
-    var completed by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            val running = timerPrefs.getBoolean(
-                FocusTimerService.RUNNING,
-                false
-            )
-
-            val endTime = timerPrefs.getLong(
-                FocusTimerService.END_TIME,
-                0L
-            )
-
-            if (running && endTime > 0L) {
-                remainingSeconds =
-                    ((endTime - System.currentTimeMillis()) / 1000L)
-                        .toInt().coerceAtLeast(0)
-
-                isRunning = remainingSeconds > 0
-                completed = false
-            } else {
-                isRunning = false
-                if (remainingSeconds == 0) {
-                    completed = true
-                }
-            }
-
-            delay(500)
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        WelcomeBranding()
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "FOCUS TIMER",
-            color = Color.White,
-            fontSize = 23.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Box(
-            modifier = Modifier
-                .size(180.dp)
-                .background(Color(0xFF151922), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    String.format(
-                        "%02d:%02d",
-                        remainingSeconds / 60,
-                        remainingSeconds % 60
-                    ),
-                    color = accent,
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    "FOCUS TIME",
-                    color = Color.White,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            when {
-                completed -> "Focus session complete!"
-                isRunning -> "Stay focused"
-                else -> "Choose your focus time"
-            },
-            color = Color.LightGray
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        timerOptions.chunked(4).forEach { rowOptions ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                rowOptions.forEach { minutes ->
-                    val selected = selectedMinutes == minutes
-
-                    TextButton(
-                        onClick = {
-                            if (!isRunning) {
-                                selectedMinutes = minutes
-                                remainingSeconds = minutes * 60
-                                completed = false
-                            }
-                        },
-                        enabled = !isRunning,
-                        contentPadding = PaddingValues(horizontal = 5.dp)
-                    ) {
-                        Text(
-                            if (selected) "✓ ${minutes}m"
-                            else "${minutes}m",
-                            color = if (selected) accent else Color.LightGray,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) {
-                                FontWeight.Bold
-                            } else {
-                                FontWeight.Normal
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(5.dp))
-
-        Button(
-            onClick = {
-                if (!isRunning && remainingSeconds > 0) {
-                    FocusTimerService.start(
-                        context,
-                        remainingSeconds
-                    )
-                    isRunning = true
-                    completed = false
-                }
-            },
-            enabled = !isRunning && remainingSeconds > 0,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = accent,
-                contentColor = Color.Black
-            )
-        ) {
-            Text("START FOCUS", fontWeight = FontWeight.Bold)
-        }
-
-        if (isRunning) {
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedButton(
-                onClick = {
-                    FocusTimerService.addTime(context, 600)
-                },
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = accent
-                )
-            ) {
-                Text(
-                    "＋ 10 MINUTES",
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(Modifier.height(15.dp))
-
-        Text(
-            "YOUR 6 APP SLOTS",
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        for (row in 0..2) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                for (column in 0..1) {
-                    val index = row * 2 + column
-                    val packageName = slots[index].firstOrNull()
-                    val app = installedApps.firstOrNull {
-                        it.packageName == packageName
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            if (packageName == null) {
-                                onSlotClick(index)
-                            } else {
-                                onOpenSlot(index)
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(88.dp),
-                        shape = RoundedCornerShape(17.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            if (app != null) {
-                                val iconBitmap = remember(app.packageName) {
-                                    try {
-                                        val drawable = context.packageManager
-                                            .getApplicationIcon(app.packageName)
-
-                                        val width =
-                                            drawable.intrinsicWidth.coerceAtLeast(1)
-
-                                        val height =
-                                            drawable.intrinsicHeight.coerceAtLeast(1)
-
-                                        val bitmap = Bitmap.createBitmap(
-                                            width,
-                                            height,
-                                            Bitmap.Config.ARGB_8888
-                                        )
-
-                                        val canvas = Canvas(bitmap)
-                                        drawable.setBounds(0, 0, width, height)
-                                        drawable.draw(canvas)
-                                        bitmap.asImageBitmap()
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                }
-
-                                if (iconBitmap != null) {
-                                    Image(
-                                        bitmap = iconBitmap,
-                                        contentDescription = app.name,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-
-                                Text(
-                                    app.name,
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            } else {
-                                Text(
-                                    "＋",
-                                    color = accent,
-                                    fontSize = 25.sp
-                                )
-
-                                Text(
-                                    "EMPTY SLOT",
-                                    color = Color.LightGray,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                for (column in 0..1) {
-                    val index = row * 2 + column
-                    val hasApp = slots[index].isNotEmpty()
-
-                    TextButton(
-                        onClick = {
-                            onSlotClick(index)
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            if (hasApp) "Remove / Change" else "Add App",
-                            color = accent,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(3.dp))
-        }
-
-        Text(
-            "Ek slot = ek app",
-            color = Color.LightGray,
-            fontSize = 11.sp
-        )
-    }
-}
-
-fun hasUsageAccess(context: Context): Boolean {
-    return try {
-        val appOps = context.getSystemService(
-            Context.APP_OPS_SERVICE
-        ) as AppOpsManager
-
-        val mode = appOps.checkOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS,
-            Process.myUid(),
-            context.packageName
-        )
-
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (_: Exception) {
-        false
-    }
-}
-
-fun loadTodayUsage(context: Context): List<UsageSession> {
-    if (!hasUsageAccess(context)) return emptyList()
-
-    val calendar = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-
-    val startOfDay = calendar.timeInMillis
-    val now = System.currentTimeMillis()
-    val queryStart = (startOfDay - 24L * 60L * 60L * 1000L)
-        .coerceAtLeast(0L)
-
-    val manager = context.getSystemService(
-        Context.USAGE_STATS_SERVICE
-    ) as UsageStatsManager
-
-    val events = try {
-        manager.queryEvents(queryStart, now)
-    } catch (_: Exception) {
-        return emptyList()
-    }
-
-    val result = mutableListOf<UsageSession>()
-
-    var activePackage: String? = null
-    var activeStart = 0L
-
-    val activeActivities = mutableMapOf<String, MutableSet<String>>()
-
-    fun addSession(
-        packageName: String,
-        start: Long,
-        end: Long,
-        ongoing: Boolean
-    ) {
-        val clippedStart = maxOf(start, startOfDay)
-        val clippedEnd = minOf(end, now)
-
-        if (clippedEnd <= clippedStart) return
-        if (packageName == context.packageName) return
-
-        val appName = try {
-            context.packageManager.getApplicationLabel(
-                context.packageManager.getApplicationInfo(
-                    packageName,
-                    0
-                )
-            ).toString()
-        } catch (_: Exception) {
-            packageName
-        }
-
-        result.add(
-            UsageSession(
-                appName = appName,
-                packageName = packageName,
-                startTime = clippedStart,
-                endTime = clippedEnd,
-                ongoing = ongoing
-            )
-        )
-    }
-
-    fun closeActiveSession(
-        timestamp: Long,
-        ongoing: Boolean = false
-    ) {
-        val packageName = activePackage ?: return
-
-        if (activeStart > 0L) {
-            addSession(
-                packageName,
-                activeStart,
-                timestamp,
-                ongoing
-            )
-        }
-
-        activeActivities[packageName]?.clear()
-        activePackage = null
-        activeStart = 0L
-    }
-
-    val event = UsageEvents.Event()
-
-    while (events.hasNextEvent()) {
-        events.getNextEvent(event)
-
-        val packageName = event.packageName ?: continue
-        val timestamp = event.timeStamp
-
-        if (timestamp > now) continue
-
-        val isForeground = if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        ) {
-            event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-        } else {
-            event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-        }
-
-        val isBackground = if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        ) {
-            event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
-                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
-        } else {
-            event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
-        }
-
-        if (isForeground) {
-            if (activePackage != null && activePackage != packageName) {
-                closeActiveSession(timestamp)
-            }
-
-            if (activePackage != packageName) {
-                activePackage = packageName
-                activeStart = timestamp
-            }
-
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-            ) {
-                val activityName = event.className ?: packageName
-
-                activeActivities
-                    .getOrPut(packageName) { mutableSetOf() }
-                    .add(activityName)
-            } else {
-                activeActivities
-                    .getOrPut(packageName) { mutableSetOf() }
-                    .add(packageName)
-            }
-        }
-
-        if (isBackground) {
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
-            ) {
-                val activityName = event.className ?: packageName
-
-                activeActivities[packageName]?.remove(activityName)
-
-                if (
-                    activePackage == packageName &&
-                    activeActivities[packageName].isNullOrEmpty()
-                ) {
-                    closeActiveSession(timestamp)
-                }
-            } else {
-                if (activePackage == packageName) {
-                    closeActiveSession(timestamp)
-                }
-
-                activeActivities[packageName]?.clear()
-            }
-        }
-    }
-
-    if (activePackage != null && activeStart > 0L) {
-        closeActiveSession(now, ongoing = true)
-    }
-
-    return result
-        .distinctBy {
-            "${it.packageName}_${it.startTime}_${it.endTime}"
-        }
-        .sortedByDescending { it.startTime }
-}
-
-fun formatUsageTime(time: Long): String {
-    return SimpleDateFormat(
-        "dd MMM, hh:mm:ss a",
-        Locale.getDefault()
-    ).format(Date(time))
-}
-
-fun formatDuration(milliseconds: Long): String {
-    val seconds = (milliseconds / 1000L).coerceAtLeast(0L)
-    val hours = seconds / 3600
-    val minutes = (seconds % 3600) / 60
-    val remaining = seconds % 60
-
-    return when {
-        hours > 0 -> "${hours}h ${minutes}m ${remaining}s"
-        minutes > 0 -> "${minutes}m ${remaining}s"
-        else -> "${remaining}s"
-    }
-}
-
-/*
- * Advanced Usage Report is in AdvancedUsageReports.kt.
- * The old UsageReportPage has been replaced by AdvancedUsageReportPage.
- */
 
 @Composable
 fun DailyRoutinePage(
@@ -1432,6 +1202,10 @@ fun DailyRoutinePage(
     scheduleMinute: String,
     scheduleDuration: Int,
     scheduleEnabled: Boolean,
+    background: Color,
+    surface: Color,
+    textColor: Color,
+    mutedColor: Color,
     onTaskTextChange: (String) -> Unit,
     onSectionChange: (String) -> Unit,
     onAddTask: () -> Unit,
@@ -1443,27 +1217,25 @@ fun DailyRoutinePage(
     onSchedule: () -> Unit,
     onCancelSchedule: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        WelcomeBranding()
+    Column(modifier = Modifier.fillMaxSize()) {
+        WelcomeBranding(accent)
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Text(
             "DAILY ROUTINE",
-            color = Color.White,
-            fontSize = 23.sp,
+            color = textColor,
+            fontSize = 21.sp,
             fontWeight = FontWeight.Bold
         )
 
         Text(
             "Plan your day, one task at a time.",
-            color = Color.LightGray,
-            fontSize = 12.sp
+            color = mutedColor,
+            fontSize = 11.sp
         )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1477,11 +1249,7 @@ fun DailyRoutinePage(
                 ) {
                     Text(
                         section,
-                        color = if (selectedSection == section) {
-                            accent
-                        } else {
-                            Color.LightGray
-                        },
+                        color = if (selectedSection == section) accent else mutedColor,
                         fontSize = 10.sp
                     )
                 }
@@ -1493,19 +1261,10 @@ fun DailyRoutinePage(
             onValueChange = onTaskTextChange,
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Write a new task") },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = accent,
-                unfocusedBorderColor = Color.Gray,
-                focusedLabelColor = accent,
-                unfocusedLabelColor = Color.LightGray,
-                cursorColor = accent
-            )
+            singleLine = true
         )
 
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
 
         Button(
             onClick = onAddTask,
@@ -1515,24 +1274,24 @@ fun DailyRoutinePage(
                 contentColor = Color.Black
             )
         ) {
-            Text("＋ ADD TASK", fontWeight = FontWeight.Bold)
+            Text("+ ADD TASK", fontWeight = FontWeight.Bold)
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
 
         Text(
             "DAILY FOCUS TIMER SCHEDULE",
             color = accent,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             OutlinedTextField(
                 value = scheduleHour,
@@ -1545,7 +1304,7 @@ fun DailyRoutinePage(
                 )
             )
 
-            Text(":", color = Color.White)
+            Text(":", color = textColor)
 
             OutlinedTextField(
                 value = scheduleMinute,
@@ -1559,12 +1318,10 @@ fun DailyRoutinePage(
             )
         }
 
-        Spacer(Modifier.height(5.dp))
-
         Text(
             "Timer duration",
-            color = Color.White,
-            fontSize = 12.sp
+            color = textColor,
+            fontSize = 11.sp
         )
 
         Row(
@@ -1574,16 +1331,12 @@ fun DailyRoutinePage(
             listOf(5, 15, 25, 30, 45, 60).forEach { minutes ->
                 TextButton(
                     onClick = { onDurationChange(minutes) },
-                    contentPadding = PaddingValues(horizontal = 3.dp)
+                    contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
                     Text(
-                        if (scheduleDuration == minutes) {
-                            "✓ $minutes"
-                        } else {
-                            "$minutes"
-                        },
+                        if (scheduleDuration == minutes) "✓ $minutes" else "$minutes",
                         color = accent,
-                        fontSize = 11.sp
+                        fontSize = 10.sp
                     )
                 }
             }
@@ -1598,19 +1351,16 @@ fun DailyRoutinePage(
             )
         ) {
             Text(
-                if (scheduleEnabled) {
-                    "UPDATE DAILY SCHEDULE"
-                } else {
-                    "SET DAILY SCHEDULE"
-                }
+                if (scheduleEnabled) "UPDATE DAILY SCHEDULE"
+                else "SET DAILY SCHEDULE"
             )
         }
 
         if (scheduleEnabled) {
             Text(
                 "Daily reminder is scheduled. Timer will not start automatically.",
-                color = Color.LightGray,
-                fontSize = 11.sp
+                color = mutedColor,
+                fontSize = 10.sp
             )
 
             TextButton(onClick = onCancelSchedule) {
@@ -1618,41 +1368,34 @@ fun DailyRoutinePage(
             }
         }
 
-        Spacer(Modifier.height(5.dp))
-
         val sectionTasks = tasks.indices.filter {
             tasks[it].section == selectedSection
         }
 
         Text(
             "$selectedSection Tasks (${sectionTasks.size})",
-            color = Color.White,
+            color = textColor,
             fontWeight = FontWeight.Bold
         )
 
         if (sectionTasks.isEmpty()) {
             Text(
                 "No tasks yet. Add your first task!",
-                color = Color.LightGray,
-                fontSize = 13.sp
+                color = mutedColor,
+                fontSize = 12.sp
             )
         }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f)
-        ) {
+        LazyColumn(modifier = Modifier.weight(1f)) {
             items(sectionTasks) { index ->
                 val task = tasks[index]
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .background(
-                            Color(0xFF151922),
-                            RoundedCornerShape(13.dp)
-                        )
-                        .padding(7.dp),
+                        .padding(vertical = 3.dp)
+                        .background(surface, RoundedCornerShape(12.dp))
+                        .padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
@@ -1668,51 +1411,14 @@ fun DailyRoutinePage(
                     Text(
                         task.title,
                         modifier = Modifier.weight(1f),
-                        color = if (task.done) Color.Gray else Color.White
+                        color = if (task.done) mutedColor else textColor
                     )
 
-                    TextButton(
-                        onClick = { onDeleteTask(index) }
-                    ) {
+                    TextButton(onClick = { onDeleteTask(index) }) {
                         Text("Delete", color = Color(0xFFFF7777))
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PlaceholderPage(
-    title: String,
-    message: String,
-    accent: Color
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        WelcomeBranding()
-
-        Spacer(Modifier.height(25.dp))
-
-        Text(
-            title,
-            color = accent,
-            fontSize = 25.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(Modifier.height(15.dp))
-
-        Text(
-            message,
-            color = Color.White,
-            fontSize = 15.sp
-        )
     }
 }
