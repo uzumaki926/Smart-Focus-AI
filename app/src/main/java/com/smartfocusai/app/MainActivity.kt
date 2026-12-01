@@ -48,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -358,30 +359,38 @@ fun SmartFocusApp() {
                         AnimatedContent(
                             targetState = selectedPage,
                             transitionSpec = {
-                                val movingForward = pageIndex(targetState) > pageIndex(initialState)
+                                val movingForward =
+                                    pageIndex(targetState) > pageIndex(initialState)
+
                                 val slideSpec = tween<IntOffset>(
                                     durationMillis = 280,
                                     easing = FastOutSlowInEasing
                                 )
+
                                 val fadeInSpec = tween<Float>(
                                     durationMillis = 200,
                                     easing = FastOutSlowInEasing
                                 )
+
                                 val fadeOutSpec = tween<Float>(
                                     durationMillis = 160,
                                     easing = FastOutSlowInEasing
                                 )
 
                                 if (movingForward) {
-                                    (slideInHorizontally(slideSpec) { fullWidth -> fullWidth } +
-                                        fadeIn(fadeInSpec)) togetherWith
-                                        (slideOutHorizontally(slideSpec) { fullWidth -> -fullWidth / 3 } +
-                                            fadeOut(fadeOutSpec))
+                                    (slideInHorizontally(slideSpec) { fullWidth ->
+                                        fullWidth
+                                    } + fadeIn(fadeInSpec)) togetherWith
+                                        (slideOutHorizontally(slideSpec) { fullWidth ->
+                                            -fullWidth / 3
+                                        } + fadeOut(fadeOutSpec))
                                 } else {
-                                    (slideInHorizontally(slideSpec) { fullWidth -> -fullWidth } +
-                                        fadeIn(fadeInSpec)) togetherWith
-                                        (slideOutHorizontally(slideSpec) { fullWidth -> fullWidth / 3 } +
-                                            fadeOut(fadeOutSpec))
+                                    (slideInHorizontally(slideSpec) { fullWidth ->
+                                        -fullWidth
+                                    } + fadeIn(fadeInSpec)) togetherWith
+                                        (slideOutHorizontally(slideSpec) { fullWidth ->
+                                            fullWidth / 3
+                                        } + fadeOut(fadeOutSpec))
                                 }
                             },
                             label = "page_slide"
