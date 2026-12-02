@@ -51,7 +51,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -247,34 +249,39 @@ fun SmartFocusApp() {
         showSplash = false
     }
 
+    // Installed apps are loaded on the IO dispatcher so the UI thread
+    // remains free while the app starts.
     LaunchedEffect(Unit) {
-        try {
-            val pm = context.packageManager
-            val apps = pm.getInstalledApplications(
-                PackageManager.GET_META_DATA
-            )
+        val apps = withContext(Dispatchers.IO) {
+            try {
+                val pm = context.packageManager
+                val installed = pm.getInstalledApplications(
+                    PackageManager.GET_META_DATA
+                )
 
-            installedApps.clear()
+                installed.mapNotNull { app ->
+                    val packageName = app.packageName
 
-            apps.forEach { app ->
-                val packageName = app.packageName
-                if (
-                    packageName != context.packageName &&
-                    packageName !in restrictedPackages &&
-                    pm.getLaunchIntentForPackage(packageName) != null
-                ) {
-                    installedApps.add(
+                    if (
+                        packageName != context.packageName &&
+                        packageName !in restrictedPackages &&
+                        pm.getLaunchIntentForPackage(packageName) != null
+                    ) {
                         InstalledApp(
-                            pm.getApplicationLabel(app).toString(),
-                            packageName
+                            name = pm.getApplicationLabel(app).toString(),
+                            packageName = packageName
                         )
-                    )
-                }
+                    } else {
+                        null
+                    }
+                }.sortedBy { it.name.lowercase() }
+            } catch (_: Exception) {
+                emptyList()
             }
-
-            installedApps.sortBy { it.name.lowercase() }
-        } catch (_: Exception) {
         }
+
+        installedApps.clear()
+        installedApps.addAll(apps)
     }
 
     BackHandler(enabled = selectedPage != "Focus Timer") {
