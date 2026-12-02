@@ -1381,42 +1381,48 @@ fun AiTutorPage(accent: Color) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp)
                 ) {
                     item {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(22.dp))
                                 .background(
                                     Brush.linearGradient(
                                         colors = listOf(
                                             Color(0xFF4A154B),
-                                            Color(0xFF1F1638),
+                                            Color(0xFF21173B),
                                             GuruSurface
                                         )
                                     )
                                 )
                                 .border(
                                     1.dp,
-                                    GuruPink.copy(alpha = 0.55f),
-                                    RoundedCornerShape(20.dp)
+                                    GuruPink.copy(alpha = 0.6f),
+                                    RoundedCornerShape(22.dp)
                                 )
                                 .padding(18.dp)
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .size(46.dp)
                                             .background(
                                                 GuruPink.copy(alpha = 0.22f),
-                                                RoundedCornerShape(12.dp)
+                                                RoundedCornerShape(13.dp)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                GuruPink.copy(alpha = 0.5f),
+                                                RoundedCornerShape(13.dp)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1435,11 +1441,35 @@ fun AiTutorPage(accent: Color) {
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold
                                         )
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = "PDF, DOCX और TXT फाइल चुनकर AI से सवाल पूछें",
+                                            text = "Supported formats: PDF, DOCX, TXT",
                                             color = GuruMuted,
                                             fontSize = 12.sp
                                         )
+                                    }
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf("PDF", "DOCX", "TXT").forEach { ext ->
+                                        Surface(
+                                            color = GuruCard,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, GuruBorder)
+                                        ) {
+                                            Text(
+                                                text = ext,
+                                                color = GuruText,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(
+                                                    horizontal = 10.dp,
+                                                    vertical = 4.dp
+                                                )
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1461,7 +1491,7 @@ fun AiTutorPage(accent: Color) {
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(
-                                        Icons.Default.Description,
+                                        Icons.Default.Add,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1470,9 +1500,37 @@ fun AiTutorPage(accent: Color) {
                                         text = if (readingDocument) {
                                             "Document पढ़ा जा रहा है..."
                                         } else {
-                                            "Select PDF, DOCX or TXT"
+                                            "Choose Document"
                                         },
                                         fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (readingDocument) {
+                        item {
+                            Surface(
+                                color = GuruSurface,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = GuruPurple,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = "Document पढ़ा जा रहा है, कृपया प्रतीक्षा करें...",
+                                        color = GuruText,
+                                        fontSize = 13.sp
                                     )
                                 }
                             }
@@ -1483,14 +1541,16 @@ fun AiTutorPage(accent: Color) {
                         item {
                             Surface(
                                 color = GuruError.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, GuruError.copy(alpha = 0.5f))
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, GuruError.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = statusMessage,
                                     color = GuruError,
                                     fontSize = 12.sp,
-                                    modifier = Modifier.padding(12.dp)
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(14.dp)
                                 )
                             }
                         }
@@ -1500,31 +1560,47 @@ fun AiTutorPage(accent: Color) {
                         item {
                             Surface(
                                 color = GuruSurface,
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.7f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            Icons.Default.Description,
-                                            contentDescription = null,
-                                            tint = GuruSuccess,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                        Spacer(Modifier.width(10.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .background(
+                                                    GuruSuccess.copy(alpha = 0.15f),
+                                                    RoundedCornerShape(12.dp)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    GuruSuccess.copy(alpha = 0.45f),
+                                                    RoundedCornerShape(12.dp)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Description,
+                                                contentDescription = null,
+                                                tint = GuruSuccess,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Document तैयार है",
+                                                text = "Selected Document",
                                                 color = GuruSuccess,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
+                                            Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = selectedDocumentName ?: "Document",
                                                 color = GuruText,
@@ -1546,6 +1622,12 @@ fun AiTutorPage(accent: Color) {
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
+                                        Icon(
+                                            Icons.Default.Send,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
                                             text = "Ask AI About This Document",
                                             fontWeight = FontWeight.Bold
