@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -1742,262 +1743,398 @@ fun AiTutorPage(accent: Color) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp)
                 ) {
                     item {
-                        Text(
-                            "Connect Your AI",
-                            color = GuruText,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Spacer(Modifier.height(5.dp))
-
-                        Text(
-                            "Google, OpenAI, Groq और OpenRouter में से कोई भी जोड़ें। अपना Custom API भी जोड़ सकते हैं।",
-                            color = GuruMuted,
-                            fontSize = 13.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color(0xFF281B4B),
+                                            Color(0xFF171B2C),
+                                            GuruSurface
+                                        )
+                                    )
+                                )
+                                .border(
+                                    1.dp,
+                                    GuruPurple.copy(alpha = 0.55f),
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .padding(16.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "Connect Your AI",
+                                    color = GuruText,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Google, OpenAI, Groq और OpenRouter में से कोई भी जोड़ें। अपना Custom API भी जोड़ सकते हैं।",
+                                    color = GuruMuted,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
                     }
 
                     items(allProviders, key = { it.id }) { provider ->
+                        val isConnected = !providerKeys[provider.id].isNullOrBlank()
+                        val isSelected = selectedProviderId == provider.id && isConnected
+
                         var expanded by remember(
                             provider.id,
                             expandAllProviders
                         ) {
                             mutableStateOf(
-                                expandAllProviders ||
-                                    providerKeys[provider.id].isNullOrBlank()
+                                expandAllProviders || !isConnected
                             )
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    GuruSurface,
-                                    RoundedCornerShape(15.dp)
-                                )
-                                .padding(13.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        Surface(
+                            color = GuruSurface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    isSelected -> GuruPurple.copy(alpha = 0.8f)
+                                    isConnected -> GuruSuccess.copy(alpha = 0.45f)
+                                    else -> GuruBorder
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            val testResult = providerTestResults[provider.id]
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                val testResult = providerTestResults[provider.id]
 
-                            if (!testResult.isNullOrBlank()) {
-                                Text(
-                                    testResult,
-                                    color = when {
-                                        testResult.contains("Successful") ||
-                                            testResult.contains("सेव") ->
-                                            GuruSuccess
-                                        testResult.contains("टेस्ट हो रहा") ->
-                                            accent
-                                        else -> GuruError
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        provider.name,
-                                        color = GuruText,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-
-                                    Text(
-                                        if (providerKeys[provider.id].isNullOrBlank()) {
-                                            "अभी कनेक्ट नहीं है"
-                                        } else {
-                                            "API Key सेव है"
+                                if (!testResult.isNullOrBlank()) {
+                                    Surface(
+                                        color = when {
+                                            testResult.contains("Successful") ||
+                                                testResult.contains("सेव") ->
+                                                GuruSuccess.copy(alpha = 0.14f)
+                                            testResult.contains("टेस्ट हो रहा") ->
+                                                GuruPurple.copy(alpha = 0.16f)
+                                            else -> GuruError.copy(alpha = 0.14f)
                                         },
-                                        color = if (
-                                            providerKeys[provider.id].isNullOrBlank()
-                                        ) GuruMuted else GuruSuccess,
-                                        fontSize = 11.sp
-                                    )
-                                }
-
-                                TextButton(onClick = { expanded = !expanded }) {
-                                    Text(
-                                        if (expanded) "बंद करें" else "सेटअप",
-                                        color = accent
-                                    )
-                                }
-                            }
-
-                            if (!providerKeys[provider.id].isNullOrBlank()) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(
-                                        selected = selectedProviderId == provider.id,
-                                        onClick = {
-                                            selectedProviderId = provider.id
-                                            saveAllProviderConfigs()
-                                        },
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = accent
-                                        )
-                                    )
-                                    Text(
-                                        "इस AI को इस्तेमाल करें",
-                                        color = GuruText,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-
-                            if (expanded) {
-                                if (provider.id == "custom") {
-                                    OutlinedTextField(
-                                        value = customName,
-                                        onValueChange = { customName = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        label = { Text("Custom Provider Name") },
-                                        singleLine = true,
-                                        colors = guruTextFieldColors()
-                                    )
-                                }
-
-                                OutlinedTextField(
-                                    value = providerKeys[provider.id] ?: "",
-                                    onValueChange = {
-                                        providerKeys[provider.id] = it
-                                        providerTestResults.remove(provider.id)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("API Key") },
-                                    placeholder = { Text("अपनी API Key डालें") },
-                                    singleLine = true,
-                                    visualTransformation = if (showApiKeys) {
-                                        VisualTransformation.None
-                                    } else {
-                                        PasswordVisualTransformation()
-                                    },
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = {
-                                                showApiKeys = !showApiKeys
-                                            }
-                                        ) {
-                                            Icon(
-                                                if (showApiKeys) {
-                                                    Icons.Default.VisibilityOff
-                                                } else {
-                                                    Icons.Default.Visibility
-                                                },
-                                                contentDescription = "Show API Key",
-                                                tint = GuruMuted
-                                            )
-                                        }
-                                    },
-                                    colors = guruTextFieldColors()
-                                )
-
-                                OutlinedTextField(
-                                    value = providerModels[provider.id]
-                                        ?: provider.defaultModel,
-                                    onValueChange = {
-                                        providerModels[provider.id] = it
-                                        providerTestResults.remove(provider.id)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Model ID") },
-                                    placeholder = { Text("Model ID डालें") },
-                                    singleLine = true,
-                                    colors = guruTextFieldColors()
-                                )
-
-                                if (provider.id == "custom") {
-                                    OutlinedTextField(
-                                        value = customUrl,
-                                        onValueChange = {
-                                            customUrl = it
-                                            providerTestResults.remove("custom")
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        label = {
-                                            Text("API URL / Chat Completions Endpoint")
-                                        },
-                                        placeholder = {
-                                            Text("https://example.com/v1/chat/completions")
-                                        },
-                                        singleLine = true,
-                                        colors = guruTextFieldColors()
-                                    )
-
-                                    Text(
-                                        "यह Custom विकल्प OpenAI-compatible Chat Completions API के लिए है।",
-                                        color = GuruMuted,
-                                        fontSize = 10.sp
-                                    )
-                                } else {
-                                    Text(
-                                        "Default Model: ${provider.defaultModel}",
-                                        color = GuruMuted,
-                                        fontSize = 10.sp
-                                    )
-
-                                    Text(
-                                        "API Key बनाने के लिए यहाँ टैप करें",
-                                        color = accent,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.clickable {
-                                            openProviderWebsite(provider)
-                                        }
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { saveProvider(provider) },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = accent
-                                        )
-                                    ) {
-                                        Text("Save")
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { testProvider(provider) },
-                                        modifier = Modifier.weight(1f),
-                                        enabled = providerTesting[provider.id] != true
+                                        shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Text(
-                                            if (providerTesting[provider.id] == true) {
-                                                "Testing..."
-                                            } else {
-                                                "Test"
-                                            }
+                                            testResult,
+                                            color = when {
+                                                testResult.contains("Successful") ||
+                                                    testResult.contains("सेव") ->
+                                                    GuruSuccess
+                                                testResult.contains("टेस्ट हो रहा") ->
+                                                    GuruPurple
+                                                else -> GuruError
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(
+                                                horizontal = 10.dp,
+                                                vertical = 6.dp
+                                            )
                                         )
                                     }
                                 }
 
-                                if (!providerKeys[provider.id].isNullOrBlank()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            deleteProvider(provider)
-                                            expanded = false
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                provider.name,
+                                                color = GuruText,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+
+                                            Surface(
+                                                color = if (isConnected) {
+                                                    GuruSuccess.copy(alpha = 0.16f)
+                                                } else {
+                                                    GuruCard
+                                                },
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (isConnected) {
+                                                        GuruSuccess.copy(alpha = 0.5f)
+                                                    } else {
+                                                        GuruBorder
+                                                    }
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = if (isConnected) "Connected" else "Not Connected",
+                                                    color = if (isConnected) GuruSuccess else GuruMuted,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 7.dp,
+                                                        vertical = 3.dp
+                                                    )
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(3.dp))
+
+                                        Text(
+                                            text = if (provider.id == "custom") {
+                                                providerModels["custom"].orEmpty().ifBlank { "Custom Endpoint" }
+                                            } else {
+                                                "Model: ${providerModels[provider.id]?.ifBlank { provider.defaultModel } ?: provider.defaultModel}"
+                                            },
+                                            color = GuruMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    TextButton(onClick = { expanded = !expanded }) {
+                                        Text(
+                                            if (expanded) "बंद करें" else "सेटअप",
+                                            color = GuruPurple,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                if (isConnected) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isSelected) {
+                                                    GuruPurple.copy(alpha = 0.16f)
+                                                } else {
+                                                    GuruCard
+                                                }
+                                            )
+                                            .clickable {
+                                                selectedProviderId = provider.id
+                                                saveAllProviderConfigs()
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedProviderId == provider.id,
+                                            onClick = {
+                                                selectedProviderId = provider.id
+                                                saveAllProviderConfigs()
+                                            },
+                                            colors = RadioButtonDefaults.colors(
+                                                selectedColor = GuruPurple
+                                            )
+                                        )
+                                        Text(
+                                            text = if (isSelected) {
+                                                "Active Default AI"
+                                            } else {
+                                                "इस AI को इस्तेमाल करें"
+                                            },
+                                            color = if (isSelected) GuruText else GuruMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = GuruPurple,
+                                                modifier = Modifier
+                                                    .padding(end = 8.dp)
+                                                    .size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (expanded) {
+                                    if (provider.id == "custom") {
+                                        OutlinedTextField(
+                                            value = customName,
+                                            onValueChange = { customName = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Custom Provider Name") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = guruTextFieldColors()
+                                        )
+                                    }
+
+                                    OutlinedTextField(
+                                        value = providerKeys[provider.id] ?: "",
+                                        onValueChange = {
+                                            providerKeys[provider.id] = it
+                                            providerTestResults.remove(provider.id)
                                         },
                                         modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = Color(0xFFFF7777)
+                                        label = { Text("API Key") },
+                                        placeholder = { Text("अपनी API Key डालें") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        visualTransformation = if (showApiKeys) {
+                                            VisualTransformation.None
+                                        } else {
+                                            PasswordVisualTransformation()
+                                        },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = {
+                                                    showApiKeys = !showApiKeys
+                                                }
+                                            ) {
+                                                Icon(
+                                                    if (showApiKeys) {
+                                                        Icons.Default.VisibilityOff
+                                                    } else {
+                                                        Icons.Default.Visibility
+                                                    },
+                                                    contentDescription = "Show API Key",
+                                                    tint = GuruMuted
+                                                )
+                                            }
+                                        },
+                                        colors = guruTextFieldColors()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = providerModels[provider.id]
+                                            ?: provider.defaultModel,
+                                        onValueChange = {
+                                            providerModels[provider.id] = it
+                                            providerTestResults.remove(provider.id)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Model ID") },
+                                        placeholder = { Text("Model ID डालें") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = guruTextFieldColors()
+                                    )
+
+                                    if (provider.id == "custom") {
+                                        OutlinedTextField(
+                                            value = customUrl,
+                                            onValueChange = {
+                                                customUrl = it
+                                                providerTestResults.remove("custom")
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = {
+                                                Text("API URL / Chat Completions Endpoint")
+                                            },
+                                            placeholder = {
+                                                Text("https://example.com/v1/chat/completions")
+                                            },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = guruTextFieldColors()
                                         )
+
+                                        Text(
+                                            "यह Custom विकल्प OpenAI-compatible Chat Completions API के लिए है।",
+                                            color = GuruMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    } else {
+                                        Text(
+                                            "Default Model: ${provider.defaultModel}",
+                                            color = GuruMuted,
+                                            fontSize = 10.sp
+                                        )
+
+                                        Text(
+                                            "API Key बनाने के लिए यहाँ टैप करें →",
+                                            color = GuruPurple,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.clickable {
+                                                openProviderWebsite(provider)
+                                            }
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = null
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("इस API को हटाएँ")
+                                        Button(
+                                            onClick = { saveProvider(provider) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = GuruPurple
+                                            )
+                                        ) {
+                                            Text("Save", fontWeight = FontWeight.SemiBold)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = { testProvider(provider) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                GuruPurple.copy(alpha = 0.6f)
+                                            ),
+                                            enabled = providerTesting[provider.id] != true
+                                        ) {
+                                            Text(
+                                                text = if (providerTesting[provider.id] == true) {
+                                                    "Testing..."
+                                                } else {
+                                                    "Test Connection"
+                                                },
+                                                color = GuruText,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+
+                                    if (isConnected) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                deleteProvider(provider)
+                                                expanded = false
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                Color(0xFFFF7777).copy(alpha = 0.5f)
+                                            ),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = Color(0xFFFF7777)
+                                            )
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("इस API को हटाएँ", fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
@@ -2038,19 +2175,24 @@ fun AiTutorPage(accent: Color) {
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = accent
+                                containerColor = GuruPurple
                             )
                         ) {
-                            Text("Continue to AI Tutor")
+                            Text(
+                                "Continue to AI Tutor",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         Text(
                             "API Key आपके फोन की ऐप सेटिंग्स में सेव होती है। इसे किसी के साथ साझा न करें। API इस्तेमाल करने पर संबंधित Provider के नियम और शुल्क लागू हो सकते हैं।",
                             color = GuruMuted,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
                         )
                     }
                 }
