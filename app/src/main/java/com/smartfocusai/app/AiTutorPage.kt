@@ -18,6 +18,7 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1676,7 +1677,7 @@ fun AiTutorPage(accent: Color) {
                                         onClick = {
                                             showAttachmentMenu = false
                                             photoLauncher.launch(
-                                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
                                         }
                                     )
