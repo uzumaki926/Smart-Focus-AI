@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
@@ -62,7 +64,9 @@ private data class GuruChatMessage(
     val text: String,
     val isUser: Boolean,
     val imagePath: String? = null,
-    val imageMimeType: String? = null
+    val imageMimeType: String? = null,
+    val documentName: String? = null,
+    val documentText: String? = null
 )
 
 private data class GuruChat(
@@ -300,6 +304,7 @@ fun AiTutorPage(accent: Color) {
     var nameInput by remember { mutableStateOf("") }
     var messageInput by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var readingDocument by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
 
     var showMenu by remember { mutableStateOf(false) }
@@ -311,6 +316,8 @@ fun AiTutorPage(accent: Color) {
 
     var selectedImagePath by remember { mutableStateOf<String?>(null) }
     var selectedImageMime by remember { mutableStateOf<String?>(null) }
+    var selectedDocumentName by remember { mutableStateOf<String?>(null) }
+    var selectedDocumentText by remember { mutableStateOf<String?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
 
     val providerTestResults = remember {
@@ -328,6 +335,8 @@ fun AiTutorPage(accent: Color) {
             try {
                 selectedImagePath = saveGuruBitmap(context, bitmap)
                 selectedImageMime = "image/jpeg"
+                selectedDocumentName = null
+                selectedDocumentText = null
                 statusMessage = ""
             } catch (e: Exception) {
                 statusMessage = "Photo सेव नहीं हो पाई: ${e.message}"
@@ -354,9 +363,59 @@ fun AiTutorPage(accent: Color) {
                     mime
                 )
                 selectedImageMime = mime
+                selectedDocumentName = null
+                selectedDocumentText = null
                 statusMessage = ""
             } catch (e: Exception) {
                 statusMessage = "Photo नहीं खुली: ${e.message}"
+            }
+        }
+    }
+
+    val documentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null && !readingDocument && !loading) {
+            readingDocument = true
+            statusMessage = ""
+
+            val appContext = context.applicationContext
+            val mime = context.contentResolver.getType(uri).orEmpty()
+
+            thread {
+                var savedFile: File? = null
+                val result = runCatching {
+                    val docName = getGuruDocumentName(appContext, uri)
+                    val file = saveGuruDocument(appContext, uri)
+                    savedFile = file
+                    val extractedText = extractGuruDocumentText(
+                        context = appContext,
+                        file = file,
+                        mimeType = mime
+                    )
+                    Pair(docName, extractedText)
+                }
+
+                try {
+                    savedFile?.delete()
+                } catch (_: Exception) {
+                }
+
+                Handler(Looper.getMainLooper()).post {
+                    readingDocument = false
+
+                    if (result.isSuccess) {
+                        val (docName, extractedText) = result.getOrThrow()
+                        selectedDocumentName = docName
+                        selectedDocumentText = extractedText
+                        selectedImagePath = null
+                        selectedImageMime = null
+                        statusMessage = ""
+                    } else {
+                        statusMessage = result.exceptionOrNull()?.message
+                            ?: "Document पढ़ा नहीं जा सका।"
+                    }
+                }
             }
         }
     }
@@ -389,7 +448,9 @@ fun AiTutorPage(accent: Color) {
         currentChatId,
         currentChat?.messages?.size,
         loading,
+        readingDocument,
         selectedImagePath,
+        selectedDocumentName,
         screen
     ) {
         if (screen == "chat") {
@@ -513,6 +574,8 @@ fun AiTutorPage(accent: Color) {
         messageInput = ""
         selectedImagePath = null
         selectedImageMime = null
+        selectedDocumentName = null
+        selectedDocumentText = null
         editingMessageIndex = null
         statusMessage = ""
         showMenu = false
@@ -584,13 +647,38 @@ fun AiTutorPage(accent: Color) {
         }
     }
 
+    fun buildChatTitle(
+        question: String,
+        imagePath: String?,
+        documentName: String?
+    ): String {
+        val cleanQuestion = question
+            .replace("\n", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (cleanQuestion.isNotBlank()) {
+            return cleanQuestion.take(32)
+        }
+        if (!documentName.isNullOrBlank()) {
+            return documentName.take(32)
+        }
+        if (imagePath != null) {
+            return "Photo Question"
+        }
+        return "Untitled"
+    }
+
     fun sendMessage(editingIndex: Int? = null) {
         val question = messageInput.trim()
         val imagePath = selectedImagePath
         val imageMime = selectedImageMime
+        val docName = selectedDocumentName
+        val docText = selectedDocumentText
 
-        if (question.isEmpty() && imagePath.isNullOrBlank()) return
-        if (loading) return
+        val hasAttachment = !imagePath.isNullOrBlank() || !docText.isNullOrBlank()
+        if (question.isEmpty() && !hasAttachment) return
+        if (loading || readingDocument) return
 
         val provider = allProviders.firstOrNull {
             it.id == selectedProviderId
@@ -618,16 +706,9 @@ fun AiTutorPage(accent: Color) {
         }
 
         if (chat == null) {
-            val cleanTitle = question
-                .replace("\n", " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .take(32)
-                .ifBlank { if (imagePath != null) "Photo Question" else "Untitled" }
-
             chat = GuruChat(
                 id = System.currentTimeMillis().toString(),
-                title = cleanTitle,
+                title = buildChatTitle(question, imagePath, docName),
                 updatedAt = System.currentTimeMillis(),
                 messages = emptyList()
             )
@@ -641,21 +722,30 @@ fun AiTutorPage(accent: Color) {
             chat.messages
         }
 
+        val inheritedDocName = if (editingIndex != null && docName.isNullOrBlank()) {
+            chat.messages.getOrNull(editingIndex)?.documentName
+        } else {
+            docName
+        }
+
+        val inheritedDocText = if (editingIndex != null && docText.isNullOrBlank()) {
+            chat.messages.getOrNull(editingIndex)?.documentText
+        } else {
+            docText
+        }
+
         val updatedMessages = baseMessages + GuruChatMessage(
             text = question,
             isUser = true,
             imagePath = imagePath,
-            imageMimeType = imageMime
+            imageMimeType = imageMime,
+            documentName = inheritedDocName,
+            documentText = inheritedDocText
         )
 
         val updatedChat = chat.copy(
             title = if (editingIndex == 0 || chat.messages.isEmpty()) {
-                question
-                    .replace("\n", " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                    .take(32)
-                    .ifBlank { if (imagePath != null) "Photo Question" else "Untitled" }
+                buildChatTitle(question, imagePath, inheritedDocName)
             } else {
                 chat.title
             },
@@ -681,6 +771,8 @@ fun AiTutorPage(accent: Color) {
         messageInput = ""
         selectedImagePath = null
         selectedImageMime = null
+        selectedDocumentName = null
+        selectedDocumentText = null
         editingMessageIndex = null
         loading = true
         statusMessage = ""
@@ -1270,6 +1362,8 @@ fun AiTutorPage(accent: Color) {
                                                         messageInput = ""
                                                         selectedImagePath = null
                                                         selectedImageMime = null
+                                                        selectedDocumentName = null
+                                                        selectedDocumentText = null
                                                         showMenu = false
                                                         screen = "chat"
                                                         statusMessage = ""
@@ -1479,6 +1573,37 @@ fun AiTutorPage(accent: Color) {
                                                     }
                                                 }
 
+                                                val docName = message.documentName
+                                                if (!docName.isNullOrBlank()) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(
+                                                                GuruCard,
+                                                                RoundedCornerShape(10.dp)
+                                                            )
+                                                            .padding(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Description,
+                                                            contentDescription = null,
+                                                            tint = accent,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = docName,
+                                                            color = GuruText,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                }
+
                                                 if (message.text.isNotBlank()) {
                                                     Text(
                                                         text = message.text,
@@ -1492,14 +1617,16 @@ fun AiTutorPage(accent: Color) {
                                         if (message.isUser) {
                                             TextButton(
                                                 onClick = {
-                                                    if (!loading) {
+                                                    if (!loading && !readingDocument) {
                                                         editingMessageIndex = index
                                                         messageInput = message.text
                                                         selectedImagePath = null
                                                         selectedImageMime = null
+                                                        selectedDocumentName = message.documentName
+                                                        selectedDocumentText = message.documentText
                                                     }
                                                 },
-                                                enabled = !loading
+                                                enabled = !loading && !readingDocument
                                             ) {
                                                 Icon(
                                                     Icons.Default.Edit,
@@ -1517,6 +1644,16 @@ fun AiTutorPage(accent: Color) {
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        if (readingDocument) {
+                            item {
+                                Text(
+                                    "Document पढ़ा जा रहा है...",
+                                    color = GuruMuted,
+                                    fontSize = 12.sp
+                                )
                             }
                         }
 
@@ -1564,6 +1701,8 @@ fun AiTutorPage(accent: Color) {
                                     messageInput = ""
                                     selectedImagePath = null
                                     selectedImageMime = null
+                                    selectedDocumentName = null
+                                    selectedDocumentText = null
                                 }
                             ) {
                                 Text("Cancel", color = GuruMuted)
@@ -1621,6 +1760,50 @@ fun AiTutorPage(accent: Color) {
                             }
                         }
 
+                        if (!selectedDocumentName.isNullOrBlank() && !selectedDocumentText.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .background(GuruCard, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Description,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+
+                                Spacer(Modifier.width(8.dp))
+
+                                Text(
+                                    text = selectedDocumentName ?: "Document",
+                                    color = GuruText,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                TextButton(
+                                    onClick = {
+                                        selectedDocumentName = null
+                                        selectedDocumentText = null
+                                    }
+                                ) {
+                                    Text("हटाएँ", color = GuruError)
+                                }
+                            }
+                        }
+
+                        val canSend = !loading && !readingDocument && (
+                            messageInput.isNotBlank() ||
+                                !selectedImagePath.isNullOrBlank() ||
+                                !selectedDocumentText.isNullOrBlank()
+                            )
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1636,6 +1819,7 @@ fun AiTutorPage(accent: Color) {
                                     onClick = {
                                         showAttachmentMenu = true
                                     },
+                                    enabled = !loading && !readingDocument,
                                     modifier = Modifier.size(42.dp)
                                 ) {
                                     Icon(
@@ -1681,6 +1865,26 @@ fun AiTutorPage(accent: Color) {
                                             )
                                         }
                                     )
+
+                                    DropdownMenuItem(
+                                        text = { Text("Documents") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Description,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachmentMenu = false
+                                            documentLauncher.launch(
+                                                arrayOf(
+                                                    "application/pdf",
+                                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                    "text/plain"
+                                                )
+                                            )
+                                        }
+                                    )
                                 }
                             }
 
@@ -1720,17 +1924,11 @@ fun AiTutorPage(accent: Color) {
                                 onClick = {
                                     sendMessage(editingMessageIndex)
                                 },
-                                enabled = !loading && (
-                                    messageInput.isNotBlank() ||
-                                        !selectedImagePath.isNullOrBlank()
-                                    ),
+                                enabled = canSend,
                                 modifier = Modifier
                                     .size(43.dp)
                                     .background(
-                                        if (
-                                            messageInput.isNotBlank() ||
-                                            !selectedImagePath.isNullOrBlank()
-                                        ) accent else Color(0xFF424957),
+                                        if (canSend) accent else Color(0xFF424957),
                                         CircleShape
                                     )
                             ) {
@@ -1813,6 +2011,10 @@ private fun loadGuruChats(json: String?): List<GuruChat> {
                         imagePath = msg.optString("imagePath")
                             .takeIf { it.isNotBlank() && it != "null" },
                         imageMimeType = msg.optString("imageMimeType")
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        documentName = msg.optString("documentName")
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        documentText = msg.optString("documentText")
                             .takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
@@ -1847,6 +2049,8 @@ private fun saveGuruChats(chats: List<GuruChat>): String {
                     .put("isUser", message.isUser)
                     .put("imagePath", message.imagePath ?: "")
                     .put("imageMimeType", message.imageMimeType ?: "")
+                    .put("documentName", message.documentName ?: "")
+                    .put("documentText", message.documentText ?: "")
             )
         }
 
@@ -1860,6 +2064,27 @@ private fun saveGuruChats(chats: List<GuruChat>): String {
     }
 
     return array.toString()
+}
+
+private fun buildPromptTextForAi(message: GuruChatMessage): String {
+    val docName = message.documentName?.takeIf { it.isNotBlank() }
+    val docText = message.documentText?.takeIf { it.isNotBlank() }
+    val question = message.text.trim()
+
+    if (docText == null) {
+        return question
+    }
+
+    val safeName = docName ?: "Document"
+    val promptPart = if (question.isNotBlank()) {
+        question
+    } else {
+        "इस Document का सारांश दें और मुख्य बातें समझाएँ।"
+    }
+
+    return "Document Name: $safeName\n\n" +
+        "Document Content:\n\"\"\"\n$docText\n\"\"\"\n\n" +
+        "User Question: $promptPart"
 }
 
 private fun requestAiProvider(
@@ -1934,6 +2159,7 @@ private fun requestAiProvider(
             "तुम AI Guru Ji हो। उपयोगकर्ता का नाम $userName है। " +
             "उसे सरल, स्पष्ट और उपयोगी हिंदी या उसकी भाषा में जवाब दो। " +
             "अगर उपयोगकर्ता ने फोटो भेजी है तो फोटो को ध्यान से देखकर सवाल का जवाब दो। " +
+            "अगर उपयोगकर्ता ने Document या उसका टेक्स्ट भेजा है तो उसी Document की जानकारी के आधार पर सटीक जवाब दो। " +
             "जवाब को साफ और पढ़ने में आसान रखो। " +
             "बिना जरूरत special characters, सजावटी चिन्ह या emojis का इस्तेमाल मत करो। " +
             "Heading की जरूरत हो तो सामान्य शब्दों के साथ colon लगाओ। " +
@@ -1948,9 +2174,14 @@ private fun requestAiProvider(
 
             recentMessages.forEach { message ->
                 val parts = JSONArray()
+                val formattedText = if (message.isUser) {
+                    buildPromptTextForAi(message)
+                } else {
+                    message.text
+                }
 
-                if (message.text.isNotBlank()) {
-                    parts.put(JSONObject().put("text", message.text))
+                if (formattedText.isNotBlank()) {
+                    parts.put(JSONObject().put("text", formattedText))
                 }
 
                 val imagePath = message.imagePath
@@ -2012,6 +2243,11 @@ private fun requestAiProvider(
 
             recentMessages.forEach { message ->
                 val imagePath = message.imagePath
+                val formattedText = if (message.isUser) {
+                    buildPromptTextForAi(message)
+                } else {
+                    message.text
+                }
 
                 if (message.isUser && !imagePath.isNullOrBlank()) {
                     val imageFile = File(imagePath)
@@ -2028,11 +2264,11 @@ private fun requestAiProvider(
 
                     val parts = JSONArray()
 
-                    if (message.text.isNotBlank()) {
+                    if (formattedText.isNotBlank()) {
                         parts.put(
                             JSONObject()
                                 .put("type", "text")
-                                .put("text", message.text)
+                                .put("text", formattedText)
                         )
                     } else {
                         parts.put(
@@ -2066,7 +2302,7 @@ private fun requestAiProvider(
                                 "role",
                                 if (message.isUser) "user" else "assistant"
                             )
-                            .put("content", message.text)
+                            .put("content", formattedText)
                     )
                 }
             }
