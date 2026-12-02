@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
@@ -90,6 +91,12 @@ private data class GuruProvider(
     val defaultModel: String,
     val website: String,
     val defaultUrl: String = ""
+)
+
+private data class GuruSearchResult(
+    val title: String,
+    val snippet: String,
+    val url: String
 )
 
 private const val GURU_PREFS = "smart_focus_ai_tutor"
@@ -313,6 +320,11 @@ fun AiTutorPage(accent: Color) {
     var selectedDocumentText by remember { mutableStateOf<String?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
 
+    var webQuery by remember { mutableStateOf("") }
+    var webSearching by remember { mutableStateOf(false) }
+    var webError by remember { mutableStateOf("") }
+    var webResults by remember { mutableStateOf<List<GuruSearchResult>>(emptyList()) }
+
     val providerTestResults = remember {
         mutableStateMapOf<String, String>()
     }
@@ -517,15 +529,44 @@ fun AiTutorPage(accent: Color) {
             .apply()
     }
 
-    fun openProviderWebsite(provider: GuruProvider) {
-        if (provider.website.isBlank()) return
+    fun openExternalUrl(url: String) {
+        if (url.isBlank()) return
 
         try {
             context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(provider.website))
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
             )
         } catch (_: Exception) {
-            statusMessage = "वेबसाइट नहीं खुल पाई। Chrome में खोलें।"
+            statusMessage = "लिंक नहीं खुल पाया। ब्राउज़र में खोलें।"
+        }
+    }
+
+    fun openProviderWebsite(provider: GuruProvider) {
+        openExternalUrl(provider.website)
+    }
+
+    fun performWebSearch(queryText: String) {
+        val trimmed = queryText.trim()
+        if (trimmed.isEmpty() || webSearching) return
+
+        webSearching = true
+        webError = ""
+        webResults = emptyList()
+
+        thread {
+            val searchResult = runWebSearch(trimmed)
+            Handler(Looper.getMainLooper()).post {
+                webSearching = false
+                if (searchResult.isSuccess) {
+                    webResults = searchResult.getOrThrow()
+                    if (webResults.isEmpty()) {
+                        webError = "कोई परिणाम नहीं मिला। कृपया दूसरे शब्दों से खोजें।"
+                    }
+                } else {
+                    webError = searchResult.exceptionOrNull()?.message
+                        ?: "Web search में समस्या आई।"
+                }
+            }
         }
     }
 
@@ -571,9 +612,12 @@ fun AiTutorPage(accent: Color) {
         }
     }
 
-    fun createNewChat(keepDocument: Boolean = false) {
+    fun createNewChat(
+        keepDocument: Boolean = false,
+        initialInput: String = ""
+    ) {
         currentChatId = ""
-        messageInput = ""
+        messageInput = initialInput
         selectedImagePath = null
         selectedImageMime = null
         if (!keepDocument) {
@@ -1044,6 +1088,7 @@ fun AiTutorPage(accent: Color) {
                                     iconBg = GuruBlue,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
+                                        webError = ""
                                         statusMessage = ""
                                         screen = "web_search"
                                     }
@@ -1451,14 +1496,12 @@ fun AiTutorPage(accent: Color) {
             }
 
             "web_search" -> {
-                var webQuery by remember { mutableStateOf("") }
-                var searchedOnce by remember { mutableStateOf(false) }
-
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp)
                 ) {
                     item {
                         Surface(
@@ -1468,25 +1511,31 @@ fun AiTutorPage(accent: Color) {
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedTextField(
                                     value = webQuery,
-                                    onValueChange = { webQuery = it },
+                                    onValueChange = {
+                                        webQuery = it
+                                        webError = ""
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
                                     placeholder = { Text("Search any topic...") },
+                                    keyboardOptions = KeyboardOptions(
+                                        imeAction = ImeAction.Search
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { performWebSearch(webQuery) }
+                                    ),
                                     colors = guruTextFieldColors()
                                 )
 
                                 Button(
-                                    onClick = {
-                                        if (webQuery.isNotBlank()) {
-                                            searchedOnce = true
-                                        }
-                                    },
+                                    onClick = { performWebSearch(webQuery) },
+                                    enabled = !webSearching && webQuery.isNotBlank(),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = GuruBlue
@@ -1499,38 +1548,137 @@ fun AiTutorPage(accent: Color) {
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Search", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (webSearching) "Searching..." else "Search",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
                     }
 
-                    item {
+                    if (webSearching) {
+                        item {
+                            Surface(
+                                color = GuruSurface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, GuruBlue.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = GuruBlue,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Searching the web...",
+                                        color = GuruMuted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (webError.isNotBlank()) {
+                        item {
+                            Surface(
+                                color = GuruError.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, GuruError.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = webError,
+                                    color = GuruError,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    items(webResults) { itemResult ->
                         Surface(
-                            color = GuruCard,
-                            shape = RoundedCornerShape(14.dp),
+                            color = GuruSurface,
+                            shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, GuruBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = if (searchedOnce) {
-                                        "Live Web Search API Not Connected Yet"
-                                    } else {
-                                        "Web Search Preview"
-                                    },
+                                    text = itemResult.title,
                                     color = GuruText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
+
                                 Text(
-                                    text = "Live internet search provider अभी connect नहीं किया गया है।",
+                                    text = itemResult.snippet,
                                     color = GuruMuted,
-                                    fontSize = 12.sp
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp
                                 )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (itemResult.url.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = { openExternalUrl(itemResult.url) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, GuruBlue.copy(alpha = 0.6f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.OpenInNew,
+                                                contentDescription = null,
+                                                tint = GuruBlue,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Open Link",
+                                                color = GuruText,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            val summaryPrompt =
+                                                "Explain more about \"${itemResult.title}\" based on: ${itemResult.snippet}"
+                                            createNewChat(initialInput = summaryPrompt)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = GuruPurple
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Send,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Ask AI",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2710,6 +2858,76 @@ fun AiTutorPage(accent: Color) {
                 }
             }
         }
+    }
+}
+
+private fun runWebSearch(query: String): Result<List<GuruSearchResult>> {
+    var connection: HttpURLConnection? = null
+
+    return try {
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val endpoint =
+            "https://api.duckduckgo.com/?q=$encodedQuery&format=json&no_html=1&skip_disambig=1"
+
+        connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 15000
+        connection.readTimeout = 20000
+        connection.setRequestProperty("User-Agent", "SmartFocusAI/1.0")
+
+        val code = connection.responseCode
+        if (code !in 200..299) {
+            throw Exception("Search HTTP $code")
+        }
+
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val results = mutableListOf<GuruSearchResult>()
+
+        val heading = json.optString("Heading").trim()
+        val abstractText = json.optString("AbstractText").trim()
+        val abstractUrl = json.optString("AbstractURL").trim()
+
+        if (abstractText.isNotBlank()) {
+            results.add(
+                GuruSearchResult(
+                    title = heading.ifBlank { query.trim() },
+                    snippet = abstractText,
+                    url = abstractUrl
+                )
+            )
+        }
+
+        fun collectTopics(arr: JSONArray?) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                if (results.size >= 8) break
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.has("Topics")) {
+                    collectTopics(item.optJSONArray("Topics"))
+                } else {
+                    val text = item.optString("Text").trim()
+                    val firstUrl = item.optString("FirstURL").trim()
+                    if (text.isNotBlank()) {
+                        val titlePart = text.substringBefore(" - ").trim().ifBlank { text }
+                        results.add(
+                            GuruSearchResult(
+                                title = titlePart,
+                                snippet = text,
+                                url = firstUrl
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        collectTopics(json.optJSONArray("RelatedTopics"))
+        Result.success(results)
+    } catch (e: Exception) {
+        Result.failure(e)
+    } finally {
+        connection?.disconnect()
     }
 }
 
