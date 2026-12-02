@@ -51,5 +51,8 @@ dependencies {
 
     implementation("androidx.core:core:1.15.0")
 
+    // PDF text extraction
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
