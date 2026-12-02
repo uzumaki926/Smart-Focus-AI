@@ -459,6 +459,8 @@ fun AiTutorPage(accent: Color) {
 
     fun navigateToDashboard() {
         showMenu = false
+        showProviderMenu = false
+        showAttachmentMenu = false
         statusMessage = ""
         screen = if (userName.isBlank()) "name" else "dashboard"
     }
@@ -867,7 +869,14 @@ fun AiTutorPage(accent: Color) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(GuruSurface)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                GuruSurface,
+                                Color(0xFF1A1630)
+                            )
+                        )
+                    )
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -894,18 +903,24 @@ fun AiTutorPage(accent: Color) {
                             else -> "AI Guru Ji"
                         },
                         color = GuruText,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     Text(
-                        if (userName.isNotBlank()) {
+                        if (screen == "chat" && availableProviders.isNotEmpty()) {
+                            "${activeProvider.name} • ${userName.ifBlank { "User" }}"
+                        } else if (userName.isNotBlank()) {
                             "आपसे बात कर रहे हैं, $userName"
                         } else {
                             "आपका AI साथी"
                         },
                         color = GuruMuted,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -924,14 +939,32 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     IconButton(onClick = { createNewChat() }) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = "New Chat",
-                            tint = accent
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .background(
+                                    GuruPurple.copy(alpha = 0.22f),
+                                    CircleShape
+                                )
+                                .border(
+                                    1.dp,
+                                    GuruPurple.copy(alpha = 0.6f),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = "New Chat",
+                                tint = GuruText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
+
+            HorizontalDivider(color = GuruBorder.copy(alpha = 0.7f), thickness = 1.dp)
         }
 
         when {
@@ -2082,125 +2115,151 @@ fun AiTutorPage(accent: Color) {
             }
 
             else -> {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF0C0A18),
+                                    GuruBlack
+                                )
+                            )
+                        )
+                ) {
 
                     if (showMenu) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(GuruSurface)
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            color = GuruSurface,
+                            border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                MenuAction(
-                                    text = "History",
-                                    selected = showChatList,
-                                    accent = accent,
-                                    modifier = Modifier.weight(1f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    showChatList = !showChatList
+                                    MenuAction(
+                                        text = "History",
+                                        selected = showChatList,
+                                        accent = GuruPurple,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        showChatList = !showChatList
+                                    }
+
+                                    MenuAction(
+                                        text = "API जोड़ें",
+                                        selected = false,
+                                        accent = GuruPurple,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        showMenu = false
+                                        expandAllProviders = true
+                                        statusMessage = ""
+                                        screen = "settings"
+                                    }
+
+                                    MenuAction(
+                                        text = "Settings",
+                                        selected = false,
+                                        accent = GuruPurple,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        showMenu = false
+                                        expandAllProviders = false
+                                        statusMessage = ""
+                                        screen = "settings"
+                                    }
                                 }
 
-                                MenuAction(
-                                    text = "API जोड़ें",
-                                    selected = false,
-                                    accent = accent,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    showMenu = false
-                                    expandAllProviders = true
-                                    statusMessage = ""
-                                    screen = "settings"
-                                }
-
-                                MenuAction(
-                                    text = "Settings",
-                                    selected = false,
-                                    accent = accent,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    showMenu = false
-                                    expandAllProviders = false
-                                    statusMessage = ""
-                                    screen = "settings"
-                                }
-                            }
-
-                            if (showChatList) {
-                                Text(
-                                    "आपकी पुरानी Chats",
-                                    color = GuruMuted,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-
-                                if (chats.isEmpty()) {
+                                if (showChatList) {
                                     Text(
-                                        "अभी कोई पुरानी chat नहीं है।",
+                                        "आपकी पुरानी Chats",
                                         color = GuruMuted,
                                         fontSize = 12.sp,
-                                        modifier = Modifier.padding(8.dp)
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                                } else {
-                                    LazyColumn(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 210.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        items(chats, key = { it.id }) { chat ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(
-                                                        if (currentChatId == chat.id) {
-                                                            GuruCard
-                                                        } else {
-                                                            GuruBlack
-                                                        },
-                                                        RoundedCornerShape(10.dp)
-                                                    )
-                                                    .clickable {
-                                                        openExistingChat(chat.id)
-                                                    }
-                                                    .padding(
-                                                        start = 11.dp,
-                                                        top = 7.dp,
-                                                        bottom = 7.dp,
-                                                        end = 4.dp
-                                                    ),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        chat.title.ifBlank { "Untitled" },
-                                                        color = GuruText,
-                                                        fontSize = 13.sp,
-                                                        maxLines = 1,
-                                                        fontWeight = FontWeight.Medium
-                                                    )
 
-                                                    Text(
-                                                        "${chat.messages.size} संदेश",
-                                                        color = GuruMuted,
-                                                        fontSize = 10.sp
-                                                    )
-                                                }
-
-                                                IconButton(
-                                                    onClick = { deleteChat(chat.id) },
-                                                    modifier = Modifier.size(34.dp)
+                                    if (chats.isEmpty()) {
+                                        Text(
+                                            "अभी कोई पुरानी chat नहीं है।",
+                                            color = GuruMuted,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 210.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            items(chats, key = { it.id }) { chat ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(
+                                                            if (currentChatId == chat.id) {
+                                                                GuruCard
+                                                            } else {
+                                                                GuruBlack
+                                                            },
+                                                            RoundedCornerShape(12.dp)
+                                                        )
+                                                        .border(
+                                                            1.dp,
+                                                            if (currentChatId == chat.id) {
+                                                                GuruPurple.copy(alpha = 0.6f)
+                                                            } else {
+                                                                GuruBorder.copy(alpha = 0.6f)
+                                                            },
+                                                            RoundedCornerShape(12.dp)
+                                                        )
+                                                        .clickable {
+                                                            openExistingChat(chat.id)
+                                                        }
+                                                        .padding(
+                                                            start = 11.dp,
+                                                            top = 7.dp,
+                                                            bottom = 7.dp,
+                                                            end = 4.dp
+                                                        ),
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Icon(
-                                                        Icons.Default.Delete,
-                                                        contentDescription = "Delete Chat",
-                                                        tint = Color(0xFFFF7777),
-                                                        modifier = Modifier.size(17.dp)
-                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            chat.title.ifBlank { "Untitled" },
+                                                            color = GuruText,
+                                                            fontSize = 13.sp,
+                                                            maxLines = 1,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+
+                                                        Text(
+                                                            "${chat.messages.size} संदेश",
+                                                            color = GuruMuted,
+                                                            fontSize = 10.sp
+                                                        )
+                                                    }
+
+                                                    IconButton(
+                                                        onClick = { deleteChat(chat.id) },
+                                                        modifier = Modifier.size(34.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Delete,
+                                                            contentDescription = "Delete Chat",
+                                                            tint = Color(0xFFFF7777),
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -2214,11 +2273,12 @@ fun AiTutorPage(accent: Color) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Surface(
                                 color = GuruCard,
                                 shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.55f)),
                                 modifier = Modifier.clickable {
                                     showProviderMenu = true
                                 }
@@ -2230,15 +2290,23 @@ fun AiTutorPage(accent: Color) {
                                     ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(GuruPurple, CircleShape)
+                                    )
+                                    Spacer(Modifier.width(7.dp))
                                     Text(
                                         "AI: ${activeProvider.name}",
-                                        color = accent,
+                                        color = GuruText,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         "  ▼",
-                                        color = GuruMuted,
+                                        color = GuruPurple,
                                         fontSize = 10.sp
                                     )
                                 }
@@ -2246,11 +2314,12 @@ fun AiTutorPage(accent: Color) {
 
                             DropdownMenu(
                                 expanded = showProviderMenu,
-                                onDismissRequest = { showProviderMenu = false }
+                                onDismissRequest = { showProviderMenu = false },
+                                modifier = Modifier.background(GuruSurface)
                             ) {
                                 availableProviders.forEach { provider ->
                                     DropdownMenuItem(
-                                        text = { Text(provider.name) },
+                                        text = { Text(provider.name, color = GuruText) },
                                         onClick = {
                                             selectedProviderId = provider.id
                                             saveAllProviderConfigs()
@@ -2270,32 +2339,63 @@ fun AiTutorPage(accent: Color) {
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 16.dp)
+                        contentPadding = PaddingValues(vertical = 14.dp)
                     ) {
                         if (currentChat == null || currentChat.messages.isEmpty()) {
                             item {
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(22.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                        .padding(top = 36.dp, start = 8.dp, end = 8.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    Color(0xFF281B4B),
+                                                    GuruSurface
+                                                )
+                                            )
+                                        )
+                                        .border(
+                                            1.dp,
+                                            GuruPurple.copy(alpha = 0.55f),
+                                            RoundedCornerShape(22.dp)
+                                        )
+                                        .padding(22.dp)
                                 ) {
-                                    Spacer(Modifier.height(70.dp))
-                                    Text("🙏", fontSize = 42.sp)
-                                    Spacer(Modifier.height(12.dp))
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier.size(54.dp),
+                                            shape = CircleShape,
+                                            color = GuruCard,
+                                            border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.65f))
+                                        ) {
+                                            Image(
+                                                painter = painterResource(
+                                                    id = R.drawable.guru_ji
+                                                ),
+                                                contentDescription = "AI Guru Ji",
+                                                modifier = Modifier.padding(5.dp)
+                                            )
+                                        }
 
-                                    Text(
-                                        "नमस्ते $userName!",
-                                        color = GuruText,
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                        Text(
+                                            "नमस्ते $userName!",
+                                            color = GuruText,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
 
-                                    Text(
-                                        "मैं AI Guru Ji हूँ। आज मैं आपकी क्या मदद कर सकता हूँ?",
-                                        color = GuruMuted,
-                                        fontSize = 14.sp
-                                    )
+                                        Text(
+                                            "मैं AI Guru Ji हूँ। आज मैं आपकी क्या मदद कर सकता हूँ?",
+                                            color = GuruMuted,
+                                            fontSize = 13.sp
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -2316,7 +2416,8 @@ fun AiTutorPage(accent: Color) {
                                         Surface(
                                             modifier = Modifier.size(34.dp),
                                             shape = CircleShape,
-                                            color = GuruCard
+                                            color = GuruCard,
+                                            border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.55f))
                                         ) {
                                             Image(
                                                 painter = painterResource(
@@ -2336,17 +2437,51 @@ fun AiTutorPage(accent: Color) {
                                             Alignment.Start
                                         }
                                     ) {
-                                        Surface(
-                                            color = if (message.isUser) {
-                                                accent.copy(alpha = 0.22f)
-                                            } else {
-                                                GuruSurface
-                                            },
-                                            shape = RoundedCornerShape(16.dp),
-                                            modifier = Modifier.widthIn(max = 290.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .widthIn(max = 295.dp)
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = if (message.isUser) 18.dp else 6.dp,
+                                                        bottomEnd = if (message.isUser) 6.dp else 18.dp
+                                                    )
+                                                )
+                                                .background(
+                                                    if (message.isUser) {
+                                                        Brush.linearGradient(
+                                                            colors = listOf(
+                                                                GuruPurple.copy(alpha = 0.42f),
+                                                                GuruViolet.copy(alpha = 0.28f)
+                                                            )
+                                                        )
+                                                    } else {
+                                                        Brush.verticalGradient(
+                                                            colors = listOf(
+                                                                GuruCard,
+                                                                GuruSurface
+                                                            )
+                                                        )
+                                                    }
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (message.isUser) {
+                                                        GuruPurple.copy(alpha = 0.7f)
+                                                    } else {
+                                                        GuruBorder
+                                                    },
+                                                    shape = RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = if (message.isUser) 18.dp else 6.dp,
+                                                        bottomEnd = if (message.isUser) 6.dp else 18.dp
+                                                    )
+                                                )
+                                                .padding(11.dp)
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(10.dp),
                                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                                             ) {
                                                 val path = message.imagePath
@@ -2361,6 +2496,7 @@ fun AiTutorPage(accent: Color) {
                                                             contentDescription = "Attached photo",
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(12.dp))
                                                                 .heightIn(max = 220.dp)
                                                         )
                                                     } else {
@@ -2378,8 +2514,13 @@ fun AiTutorPage(accent: Color) {
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .background(
-                                                                GuruCard,
-                                                                RoundedCornerShape(10.dp)
+                                                                GuruBlack.copy(alpha = 0.45f),
+                                                                RoundedCornerShape(12.dp)
+                                                            )
+                                                            .border(
+                                                                1.dp,
+                                                                GuruPink.copy(alpha = 0.45f),
+                                                                RoundedCornerShape(12.dp)
                                                             )
                                                             .padding(8.dp),
                                                         verticalAlignment = Alignment.CenterVertically
@@ -2387,7 +2528,7 @@ fun AiTutorPage(accent: Color) {
                                                         Icon(
                                                             Icons.Default.Description,
                                                             contentDescription = null,
-                                                            tint = accent,
+                                                            tint = GuruPink,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                         Spacer(Modifier.width(8.dp))
@@ -2407,7 +2548,8 @@ fun AiTutorPage(accent: Color) {
                                                     Text(
                                                         text = message.text,
                                                         color = GuruText,
-                                                        fontSize = 14.sp
+                                                        fontSize = 14.sp,
+                                                        lineHeight = 20.sp
                                                     )
                                                 }
                                             }
@@ -2425,18 +2567,20 @@ fun AiTutorPage(accent: Color) {
                                                         selectedDocumentText = message.documentText
                                                     }
                                                 },
-                                                enabled = !loading && !readingDocument
+                                                enabled = !loading && !readingDocument,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp)
                                             ) {
                                                 Icon(
                                                     Icons.Default.Edit,
                                                     contentDescription = null,
-                                                    tint = accent,
-                                                    modifier = Modifier.size(14.dp)
+                                                    tint = GuruPurple,
+                                                    modifier = Modifier.size(13.dp)
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
                                                     "Edit",
-                                                    color = accent,
+                                                    color = GuruPurple,
                                                     fontSize = 11.sp
                                                 )
                                             }
@@ -2448,35 +2592,55 @@ fun AiTutorPage(accent: Color) {
 
                         if (readingDocument) {
                             item {
-                                Text(
-                                    "Document पढ़ा जा रहा है...",
-                                    color = GuruMuted,
-                                    fontSize = 12.sp
-                                )
+                                Surface(
+                                    color = GuruSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, GuruPink.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        "Document पढ़ा जा रहा है...",
+                                        color = GuruMuted,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                         }
 
                         if (loading) {
                             item {
-                                Text(
-                                    "AI Guru Ji जवाब तैयार कर रहे हैं...",
-                                    color = GuruMuted,
-                                    fontSize = 12.sp
-                                )
+                                Surface(
+                                    color = GuruSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, GuruPurple.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        "AI Guru Ji जवाब तैयार कर रहे हैं...",
+                                        color = GuruMuted,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (statusMessage.isNotBlank()) {
-                        Text(
-                            statusMessage,
-                            color = GuruError,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp,
-                                vertical = 5.dp
+                        Surface(
+                            color = GuruError.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, GuruError.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                statusMessage,
+                                color = GuruError,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
-                        )
+                        }
                     }
 
                     if (editingMessageIndex != null) {
@@ -2484,13 +2648,15 @@ fun AiTutorPage(accent: Color) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(GuruCard)
+                                .border(1.dp, GuruPurple.copy(alpha = 0.45f))
                                 .padding(horizontal = 12.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 "मैसेज Edit कर रहे हैं",
-                                color = accent,
+                                color = GuruPurple,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f)
                             )
 
@@ -2513,13 +2679,17 @@ fun AiTutorPage(accent: Color) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(GuruSurface)
+                            .border(1.dp, GuruBorder.copy(alpha = 0.7f))
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         if (!selectedImagePath.isNullOrBlank()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
+                                    .padding(bottom = 8.dp)
+                                    .background(GuruCard, RoundedCornerShape(14.dp))
+                                    .border(1.dp, GuruPurple.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val preview = remember(selectedImagePath) {
@@ -2531,11 +2701,9 @@ fun AiTutorPage(accent: Color) {
                                         bitmap = preview.asImageBitmap(),
                                         contentDescription = "Selected photo",
                                         modifier = Modifier
-                                            .size(76.dp)
-                                            .background(
-                                                GuruCard,
-                                                RoundedCornerShape(12.dp)
-                                            )
+                                            .size(64.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(GuruBlack)
                                     )
                                 }
 
@@ -2543,7 +2711,7 @@ fun AiTutorPage(accent: Color) {
 
                                 Text(
                                     "Photo तैयार है",
-                                    color = GuruMuted,
+                                    color = GuruText,
                                     fontSize = 12.sp,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -2564,14 +2732,15 @@ fun AiTutorPage(accent: Color) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 8.dp)
-                                    .background(GuruCard, RoundedCornerShape(12.dp))
+                                    .background(GuruCard, RoundedCornerShape(14.dp))
+                                    .border(1.dp, GuruPink.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Default.Description,
                                     contentDescription = null,
-                                    tint = accent,
+                                    tint = GuruPink,
                                     modifier = Modifier.size(22.dp)
                                 )
 
@@ -2610,6 +2779,15 @@ fun AiTutorPage(accent: Color) {
                                     GuruCard,
                                     RoundedCornerShape(28.dp)
                                 )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (canSend) {
+                                        GuruPurple.copy(alpha = 0.7f)
+                                    } else {
+                                        GuruBorder
+                                    },
+                                    shape = RoundedCornerShape(28.dp)
+                                )
                                 .padding(horizontal = 5.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
@@ -2621,26 +2799,38 @@ fun AiTutorPage(accent: Color) {
                                     enabled = !loading && !readingDocument,
                                     modifier = Modifier.size(42.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "Add attachment",
-                                        tint = accent,
-                                        modifier = Modifier.size(27.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .background(
+                                                GuruPurple.copy(alpha = 0.2f),
+                                                CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = "Add attachment",
+                                            tint = GuruPurple,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
 
                                 DropdownMenu(
                                     expanded = showAttachmentMenu,
                                     onDismissRequest = {
                                         showAttachmentMenu = false
-                                    }
+                                    },
+                                    modifier = Modifier.background(GuruSurface)
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("Camera") },
+                                        text = { Text("Camera", color = GuruText) },
                                         leadingIcon = {
                                             Icon(
                                                 Icons.Default.CameraAlt,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                tint = GuruPurple
                                             )
                                         },
                                         onClick = {
@@ -2650,11 +2840,12 @@ fun AiTutorPage(accent: Color) {
                                     )
 
                                     DropdownMenuItem(
-                                        text = { Text("Photos") },
+                                        text = { Text("Photos", color = GuruText) },
                                         leadingIcon = {
                                             Icon(
                                                 Icons.Default.Image,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                tint = GuruBlue
                                             )
                                         },
                                         onClick = {
@@ -2666,11 +2857,12 @@ fun AiTutorPage(accent: Color) {
                                     )
 
                                     DropdownMenuItem(
-                                        text = { Text("Documents") },
+                                        text = { Text("Documents", color = GuruText) },
                                         leadingIcon = {
                                             Icon(
                                                 Icons.Default.Description,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                tint = GuruPink
                                             )
                                         },
                                         onClick = {
@@ -2727,14 +2919,23 @@ fun AiTutorPage(accent: Color) {
                                 modifier = Modifier
                                     .size(43.dp)
                                     .background(
-                                        if (canSend) accent else Color(0xFF424957),
+                                        if (canSend) {
+                                            Brush.linearGradient(
+                                                colors = listOf(GuruPurple, GuruViolet)
+                                            )
+                                        } else {
+                                            Brush.linearGradient(
+                                                colors = listOf(Color(0xFF3A4152), Color(0xFF3A4152))
+                                            )
+                                        },
                                         CircleShape
                                     )
                             ) {
                                 Icon(
                                     Icons.Default.Send,
                                     contentDescription = "Send",
-                                    tint = Color.White
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
