@@ -2,6 +2,7 @@ package com.smartfocusai.app
 
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,24 +25,24 @@ fun searchGuruWeb(
     query: String,
     maxResults: Int = TAVILY_MAX_RESULTS
 ): Result<GuruWebSearchResponse> {
+    val cleanKey = apiKey.trim()
+        .removeSurrounding("\"")
+        .removeSurrounding("'")
+        .filterNot { it.isWhitespace() }
+
+    val cleanQuery = query.trim()
+
+    if (cleanQuery.isBlank()) {
+        return Result.failure(Exception("Web Search के लिए सवाल खाली है।"))
+    }
+
+    if (cleanKey.isBlank()) {
+        return searchDuckDuckGoInstant(cleanQuery, maxResults)
+    }
+
     var connection: HttpURLConnection? = null
 
     return try {
-        val cleanKey = apiKey.trim()
-            .removeSurrounding("\"")
-            .removeSurrounding("'")
-            .filterNot { it.isWhitespace() }
-
-        val cleanQuery = query.trim()
-
-        if (cleanKey.isBlank()) {
-            throw Exception("Web Search API Key खाली है। Settings में Tavily API Key डालें।")
-        }
-
-        if (cleanQuery.isBlank()) {
-            throw Exception("Web Search के लिए सवाल खाली है।")
-        }
-
         connection = URL(TAVILY_SEARCH_ENDPOINT).openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.connectTimeout = 15000
@@ -138,10 +139,86 @@ fun searchGuruWeb(
             )
         )
     } catch (e: Exception) {
-        val cleanKey = apiKey.trim()
         val msg = (e.message ?: "Web Search में समस्या आई।")
-            .let { if (cleanKey.isNotBlank()) it.replace(cleanKey, "[HIDDEN]") else it }
+            .replace(cleanKey, "[HIDDEN]")
         Result.failure(Exception(msg))
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private fun searchDuckDuckGoInstant(
+    query: String,
+    maxResults: Int
+): Result<GuruWebSearchResponse> {
+    var connection: HttpURLConnection? = null
+    return try {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val endpoint = "https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1"
+        connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 15000
+        connection.readTimeout = 20000
+        connection.setRequestProperty("User-Agent", "SmartFocusAI/1.0")
+
+        val code = connection.responseCode
+        if (code !in 200..299) {
+            throw Exception("Web Search HTTP $code")
+        }
+
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val sources = mutableListOf<GuruWebSource>()
+        val sb = StringBuilder()
+        val limit = maxResults.coerceIn(1, 8)
+
+        val abstractText = json.optString("AbstractText").trim()
+        val abstractUrl = json.optString("AbstractURL").trim()
+        val heading = json.optString("Heading").trim().ifBlank { query }
+
+        if (abstractText.isNotBlank()) {
+            sources.add(GuruWebSource(title = heading, url = abstractUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" }))
+            sb.append("[1] $heading\n")
+            if (abstractUrl.isNotBlank()) sb.append("URL: $abstractUrl\n")
+            sb.append("Summary: ${abstractText.take(TAVILY_MAX_SNIPPET_CHARS)}\n\n")
+        }
+
+        fun addTopics(arr: JSONArray?) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                if (sources.size >= limit) break
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.has("Topics")) {
+                    addTopics(item.optJSONArray("Topics"))
+                } else {
+                    val text = item.optString("Text").trim()
+                    val url = item.optString("FirstURL").trim()
+                    if (text.isNotBlank()) {
+                        val title = text.substringBefore(" - ").trim().ifBlank { text }
+                        sources.add(
+                            GuruWebSource(
+                                title = title,
+                                url = url.ifBlank { "https://duckduckgo.com/?q=$encoded" }
+                            )
+                        )
+                        sb.append("[${sources.size}] $title\n")
+                        if (url.isNotBlank()) sb.append("URL: $url\n")
+                        sb.append("Summary: ${text.take(TAVILY_MAX_SNIPPET_CHARS)}\n\n")
+                    }
+                }
+            }
+        }
+
+        addTopics(json.optJSONArray("RelatedTopics"))
+
+        Result.success(
+            GuruWebSearchResponse(
+                contextText = sb.toString().trim(),
+                sources = sources
+            )
+        )
+    } catch (e: Exception) {
+        Result.failure(e)
     } finally {
         connection?.disconnect()
     }
