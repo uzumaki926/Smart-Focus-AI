@@ -34,8 +34,23 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug and Release APK
-        run: gradle assembleDebug assembleRelease
+      - name: Decode release signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/smart-focus-upload.jks"
+          test -s "$RUNNER_TEMP/smart-focus-upload.jks"
+
+      - name: Build APKs
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/smart-focus-upload.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          gradle assembleDebug assembleRelease
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -43,8 +58,12 @@ jobs:
           name: Smart-Focus-AI-Debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload Release APK
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: Smart-Focus-AI-Release
           path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/smart-focus-upload.jks"
