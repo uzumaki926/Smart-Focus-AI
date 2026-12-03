@@ -1,5 +1,7 @@
 package com.smartfocusai.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,6 +10,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.widget.Toast
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -41,11 +44,13 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
@@ -102,6 +107,7 @@ private data class GuruSearchResult(
 private const val GURU_PREFS = "smart_focus_ai_tutor"
 private const val GURU_CHATS_KEY = "saved_chats"
 private const val GURU_API_KEY = "gemini_api_key"
+private const val GURU_TAVILY_KEY = "tavily_search_api_key"
 private const val GURU_PROVIDERS_KEY = "multi_ai_providers"
 private const val GURU_SELECTED_KEY = "selected_ai_provider"
 
@@ -194,6 +200,10 @@ fun AiTutorPage(accent: Color) {
 
     val savedProviderJson = remember {
         prefs.getString(GURU_PROVIDERS_KEY, null)
+    }
+
+    var tavilyKey by remember {
+        mutableStateOf(prefs.getString(GURU_TAVILY_KEY, "").orEmpty())
     }
 
     val providerKeys = remember {
@@ -525,6 +535,7 @@ fun AiTutorPage(accent: Color) {
         prefs.edit()
             .putString(GURU_PROVIDERS_KEY, json.toString())
             .putString(GURU_API_KEY, providerKeys["gemini"].orEmpty())
+            .putString(GURU_TAVILY_KEY, normalizeApiKey(tavilyKey))
             .putString(GURU_SELECTED_KEY, selectedProviderId)
             .apply()
     }
@@ -553,17 +564,37 @@ fun AiTutorPage(accent: Color) {
         webError = ""
         webResults = emptyList()
 
+        val keyCopy = tavilyKey
         thread {
-            val searchResult = runWebSearch(trimmed)
+            val clientResult = searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6)
+            val fallbackResult = if (clientResult.isSuccess && clientResult.getOrThrow().sources.isNotEmpty()) {
+                Result.success(
+                    clientResult.getOrThrow().sources.map { src ->
+                        GuruSearchResult(
+                            title = src.title,
+                            snippet = clientResult.getOrThrow().contextText
+                                .substringAfter("${src.title}\n", "")
+                                .substringBefore("\n\n")
+                                .removePrefix("URL: ${src.url}\n")
+                                .removePrefix("Summary: ")
+                                .ifBlank { src.title },
+                            url = src.url
+                        )
+                    }
+                )
+            } else {
+                runWebSearch(trimmed)
+            }
+
             Handler(Looper.getMainLooper()).post {
                 webSearching = false
-                if (searchResult.isSuccess) {
-                    webResults = searchResult.getOrThrow()
+                if (fallbackResult.isSuccess) {
+                    webResults = fallbackResult.getOrThrow()
                     if (webResults.isEmpty()) {
                         webError = "कोई परिणाम नहीं मिला। कृपया दूसरे शब्दों से खोजें।"
                     }
                 } else {
-                    webError = searchResult.exceptionOrNull()?.message
+                    webError = fallbackResult.exceptionOrNull()?.message
                         ?: "Web search में समस्या आई।"
                 }
             }
@@ -873,6 +904,65 @@ fun AiTutorPage(accent: Color) {
                         }"
                 }
 
+                loading = false
+            }
+        }
+    }
+
+    fun regenerateLastResponse(targetChat: GuruChat) {
+        if (loading || readingDocument) return
+        val lastUserIdx = targetChat.messages.indexOfLast { it.isUser }
+        if (lastUserIdx < 0) return
+
+        val provider = allProviders.firstOrNull {
+            it.id == selectedProviderId
+        } ?: GURU_PROVIDERS.first()
+        val key = normalizeApiKey(providerKeys[provider.id] ?: "")
+        if (key.isBlank()) {
+            statusMessage = "पहले Settings में API Key जोड़ें।"
+            return
+        }
+
+        val conversation = targetChat.messages.take(lastUserIdx + 1)
+        val trimmedChat = targetChat.copy(
+            updatedAt = System.currentTimeMillis(),
+            messages = conversation
+        )
+        saveChats(listOf(trimmedChat) + chats.filterNot { it.id == targetChat.id })
+
+        val model = providerModels[provider.id]
+            ?.trim()
+            ?.ifBlank { provider.defaultModel }
+            ?: provider.defaultModel
+        val customEndpoint = customUrl.trim()
+
+        loading = true
+        statusMessage = ""
+
+        thread {
+            val result = requestAiProvider(
+                providerId = provider.id,
+                apiKey = key,
+                model = model,
+                userName = userName,
+                messages = conversation,
+                customApiUrl = customEndpoint
+            )
+
+            Handler(Looper.getMainLooper()).post {
+                val latestChat = chats.firstOrNull { it.id == targetChat.id }
+                if (result.isSuccess && latestChat != null) {
+                    val updated = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + GuruChatMessage(
+                            text = result.getOrThrow(),
+                            isUser = false
+                        )
+                    )
+                    saveChats(listOf(updated) + chats.filterNot { it.id == targetChat.id })
+                } else {
+                    statusMessage = "Regenerate असफल: ${result.exceptionOrNull()?.message ?: "अज्ञात समस्या"}"
+                }
                 loading = false
             }
         }
@@ -2126,6 +2216,37 @@ fun AiTutorPage(accent: Color) {
                     }
 
                     item {
+                        Surface(
+                            color = GuruSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, GuruBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Web Search Key (Optional)",
+                                    color = GuruText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                OutlinedTextField(
+                                    value = tavilyKey,
+                                    onValueChange = { tavilyKey = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Tavily API Key") },
+                                    placeholder = { Text("Leave blank for public search") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = guruTextFieldColors()
+                                )
+                            }
+                        }
+                    }
+
+                    item {
                         if (statusMessage.isNotBlank()) {
                             Text(
                                 statusMessage,
@@ -2477,37 +2598,87 @@ fun AiTutorPage(accent: Color) {
                                         }
                                     }
                                 } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(
-                                                RoundedCornerShape(
-                                                    topStart = 18.dp,
-                                                    topEnd = 18.dp,
-                                                    bottomStart = 4.dp,
-                                                    bottomEnd = 18.dp
-                                                )
-                                            )
-                                            .background(GuruSurface)
-                                            .border(
-                                                width = 1.dp,
-                                                color = GuruBorder,
-                                                shape = RoundedCornerShape(
-                                                    topStart = 18.dp,
-                                                    topEnd = 18.dp,
-                                                    bottomStart = 4.dp,
-                                                    bottomEnd = 18.dp
-                                                )
-                                            )
-                                            .padding(14.dp)
+                                    val isLastMessage = index == currentChat.messages.lastIndex
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Text(
-                                            text = message.text,
-                                            color = GuruText,
-                                            fontSize = 15.sp,
-                                            lineHeight = 23.sp,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = 4.dp,
+                                                        bottomEnd = 18.dp
+                                                    )
+                                                )
+                                                .background(GuruSurface)
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = GuruBorder,
+                                                    shape = RoundedCornerShape(
+                                                        topStart = 18.dp,
+                                                        topEnd = 18.dp,
+                                                        bottomStart = 4.dp,
+                                                        bottomEnd = 18.dp
+                                                    )
+                                                )
+                                                .padding(14.dp)
+                                        ) {
+                                            Text(
+                                                text = message.text,
+                                                color = GuruText,
+                                                fontSize = 15.sp,
+                                                lineHeight = 23.sp,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            TextButton(
+                                                onClick = {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                                        as ClipboardManager
+                                                    clipboard.setPrimaryClip(
+                                                        ClipData.newPlainText("AI Response", message.text)
+                                                    )
+                                                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(26.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.ContentCopy,
+                                                    contentDescription = "Copy",
+                                                    tint = GuruMuted,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Copy", color = GuruMuted, fontSize = 11.sp)
+                                            }
+
+                                            if (isLastMessage && !loading) {
+                                                TextButton(
+                                                    onClick = { regenerateLastResponse(currentChat) },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(26.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Refresh,
+                                                        contentDescription = "Regenerate",
+                                                        tint = GuruMuted,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Regenerate", color = GuruMuted, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
