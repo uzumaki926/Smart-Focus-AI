@@ -3,8 +3,6 @@ package com.smartfocusai.app
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,18 +10,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,18 +36,40 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +79,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 
 data class InstalledApp(
     val name: String,
@@ -66,7 +89,9 @@ data class InstalledApp(
 data class RoutineTask(
     val section: String,
     val title: String,
-    val done: Boolean = false
+    val done: Boolean = false,
+    val timeLabel: String = "",
+    val durationMinutes: Int = 25
 )
 
 object FocusSchedulePrefs {
@@ -77,14 +102,15 @@ object FocusSchedulePrefs {
     const val ENABLED = "schedule_enabled"
 }
 
-private val accentOptions = listOf(
-    "Blue" to Color(0xFF448AFF),
-    "Purple" to Color(0xFFBB86FC),
-    "Green" to Color(0xFF00D6A0),
-    "Orange" to Color(0xFFFFA726),
-    "Pink" to Color(0xFFFF5C9A),
-    "Cyan" to Color(0xFF00BCD4)
-)
+private val PremiumDarkBg = Color(0xFF07090F)
+private val PremiumSurface = Color(0xFF111624)
+private val PremiumCard = Color(0xFF171E30)
+private val PremiumBorder = Color(0xFF25304A)
+private val ElectricCyan = Color(0xFF38BDF8)
+private val ElectricViolet = Color(0xFF8B5CF6)
+private val ForestEmerald = Color(0xFF10B981)
+private val TextPrimary = Color(0xFFF3F5F8)
+private val TextMuted = Color(0xFF9AA5B8)
 
 private val restrictedPackages = setOf(
     "com.instagram.android",
@@ -94,11 +120,11 @@ private val restrictedPackages = setOf(
 )
 
 private fun pageIndex(page: String): Int = when (page) {
-    "AI Tutor" -> 0
-    "Focus Timer" -> 1
-    "Daily Routine" -> 2
-    "Slots" -> 3
-    else -> 1
+    "Focus" -> 0
+    "Routine" -> 1
+    "Usage" -> 2
+    "AI Tutor" -> 3
+    else -> 0
 }
 
 class MainActivity : ComponentActivity() {
@@ -116,14 +142,16 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        val initialTab = intent?.getStringExtra("open_tab") ?: "Focus"
+
         setContent {
-            SmartFocusApp()
+            SmartFocusApp(initialTab = initialTab)
         }
     }
 }
 
 @Composable
-fun SmartFocusApp() {
+fun SmartFocusApp(initialTab: String = "Focus") {
     val context = LocalContext.current
     val prefs = remember {
         context.getSharedPreferences(
@@ -132,24 +160,23 @@ fun SmartFocusApp() {
         )
     }
 
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-
-    val background = if (isDark) Color(0xFF080A0F) else Color(0xFFF5F6F8)
-    val surface = if (isDark) Color(0xFF151922) else Color.White
-    val textColor = if (isDark) Color.White else Color(0xFF171A20)
-    val mutedColor = if (isDark) Color.LightGray else Color(0xFF707782)
+    val accent = ElectricCyan
 
     var showSplash by remember { mutableStateOf(true) }
-    var selectedPage by remember { mutableStateOf("Focus Timer") }
-    var selectedAccent by remember {
-        mutableIntStateOf(prefs.getInt("accent", 0).coerceIn(0, 5))
+    var selectedPage by remember {
+        mutableStateOf(
+            when (initialTab) {
+                "Focus Timer", "Focus" -> "Focus"
+                "Daily Routine", "Routine" -> "Routine"
+                "Usage" -> "Usage"
+                "AI Tutor" -> "AI Tutor"
+                else -> "Focus"
+            }
+        )
     }
 
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var selectedSlot by remember { mutableIntStateOf(0) }
-
-    val accent = accentOptions[selectedAccent].second
 
     val slots = remember {
         List(6) { index ->
@@ -179,9 +206,11 @@ fun SmartFocusApp() {
                     val item = array.getJSONObject(i)
                     add(
                         RoutineTask(
-                            item.getString("section"),
-                            item.getString("title"),
-                            item.optBoolean("done", false)
+                            section = item.getString("section"),
+                            title = item.getString("title"),
+                            done = item.optBoolean("done", false),
+                            timeLabel = item.optString("timeLabel", ""),
+                            durationMinutes = item.optInt("durationMinutes", 25).coerceAtLeast(5)
                         )
                     )
                 }
@@ -191,6 +220,8 @@ fun SmartFocusApp() {
     }
 
     var taskText by remember { mutableStateOf("") }
+    var taskTimeLabel by remember { mutableStateOf("") }
+    var taskDurationMin by remember { mutableIntStateOf(25) }
     var selectedSection by remember { mutableStateOf("Morning") }
 
     var scheduleHour by remember {
@@ -233,6 +264,8 @@ fun SmartFocusApp() {
             item.put("section", task.section)
             item.put("title", task.title)
             item.put("done", task.done)
+            item.put("timeLabel", task.timeLabel)
+            item.put("durationMinutes", task.durationMinutes)
             array.put(item)
         }
         prefs.edit()
@@ -240,17 +273,11 @@ fun SmartFocusApp() {
             .apply()
     }
 
-    LaunchedEffect(selectedAccent) {
-        prefs.edit().putInt("accent", selectedAccent).apply()
-    }
-
     LaunchedEffect(Unit) {
-        delay(2500)
+        delay(1800)
         showSplash = false
     }
 
-    // Installed apps are loaded on the IO dispatcher so the UI thread
-    // remains free while the app starts.
     LaunchedEffect(Unit) {
         val apps = withContext(Dispatchers.IO) {
             try {
@@ -284,38 +311,35 @@ fun SmartFocusApp() {
         installedApps.addAll(apps)
     }
 
-    BackHandler(enabled = selectedPage != "Focus Timer") {
-        selectedPage = "Focus Timer"
+    BackHandler(enabled = selectedPage != "Focus") {
+        selectedPage = "Focus"
     }
 
-    val colors = if (isDark) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = Color.Black,
-            secondary = accent,
-            background = background,
-            onBackground = textColor,
-            surface = surface,
-            onSurface = textColor
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            secondary = accent,
-            background = background,
-            onBackground = textColor,
-            surface = surface,
-            onSurface = textColor
-        )
-    }
+    val colors = darkColorScheme(
+        primary = accent,
+        onPrimary = Color(0xFF050C14),
+        secondary = ElectricViolet,
+        onSecondary = Color.White,
+        background = PremiumDarkBg,
+        onBackground = TextPrimary,
+        surface = PremiumSurface,
+        onSurface = TextPrimary
+    )
 
     MaterialTheme(colorScheme = colors) {
         if (showSplash) {
             Box(
-                Modifier
+                modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black),
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF071312),
+                                PremiumDarkBg,
+                                Color(0xFF0C1022)
+                            )
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 SplashWelcomeBranding()
@@ -323,41 +347,13 @@ fun SmartFocusApp() {
         } else {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = background
+                color = PremiumDarkBg
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 15.dp, vertical = 10.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                "SMART FOCUS AI",
-                                color = accent,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "Stay focused. Stay productive.",
-                                color = mutedColor,
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        TextButton(
-                            onClick = { showThemeDialog = true }
-                        ) {
-                            Text("● Theme", color = accent)
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -370,17 +366,17 @@ fun SmartFocusApp() {
                                     pageIndex(targetState) > pageIndex(initialState)
 
                                 val slideSpec = tween<IntOffset>(
-                                    durationMillis = 280,
+                                    durationMillis = 260,
                                     easing = FastOutSlowInEasing
                                 )
 
                                 val fadeInSpec = tween<Float>(
-                                    durationMillis = 200,
+                                    durationMillis = 190,
                                     easing = FastOutSlowInEasing
                                 )
 
                                 val fadeOutSpec = tween<Float>(
-                                    durationMillis = 160,
+                                    durationMillis = 150,
                                     easing = FastOutSlowInEasing
                                 )
 
@@ -400,55 +396,92 @@ fun SmartFocusApp() {
                                         } + fadeOut(fadeOutSpec))
                                 }
                             },
-                            label = "page_slide"
+                            label = "main_nav_transition"
                         ) { page ->
                             when (page) {
-                                "Focus Timer" -> FocusTimerPage(
+                                "Focus" -> FocusHubPage(
+                                    slots = slots,
+                                    installedApps = installedApps,
                                     accent = accent,
-                                    background = background,
-                                    surface = surface,
-                                    textColor = textColor,
-                                    mutedColor = mutedColor
+                                    surface = PremiumSurface,
+                                    cardColor = PremiumCard,
+                                    borderColor = PremiumBorder,
+                                    textColor = TextPrimary,
+                                    mutedColor = TextMuted,
+                                    onRequestEditSlot = { slotIdx ->
+                                        selectedSlot = slotIdx
+                                        showAppPicker = true
+                                    },
+                                    onOpenSlotApp = { pkg ->
+                                        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                                        if (intent != null) {
+                                            context.startActivity(intent)
+                                        }
+                                    }
                                 )
 
-                                "Daily Routine" -> DailyRoutinePage(
+                                "Routine" -> DailyRoutinePage(
                                     tasks = tasks,
                                     taskText = taskText,
+                                    taskTimeLabel = taskTimeLabel,
+                                    taskDurationMin = taskDurationMin,
                                     selectedSection = selectedSection,
                                     accent = accent,
                                     scheduleHour = scheduleHour,
                                     scheduleMinute = scheduleMinute,
                                     scheduleDuration = scheduleDuration,
                                     scheduleEnabled = scheduleEnabled,
-                                    background = background,
-                                    surface = surface,
-                                    textColor = textColor,
-                                    mutedColor = mutedColor,
+                                    surface = PremiumSurface,
+                                    cardColor = PremiumCard,
+                                    borderColor = PremiumBorder,
+                                    textColor = TextPrimary,
+                                    mutedColor = TextMuted,
                                     onTaskTextChange = { taskText = it },
+                                    onTaskTimeLabelChange = { taskTimeLabel = it },
+                                    onTaskDurationChange = { taskDurationMin = it },
                                     onSectionChange = { selectedSection = it },
                                     onAddTask = {
                                         if (taskText.isNotBlank()) {
                                             tasks.add(
                                                 RoutineTask(
-                                                    selectedSection,
-                                                    taskText.trim()
+                                                    section = selectedSection,
+                                                    title = taskText.trim(),
+                                                    done = false,
+                                                    timeLabel = taskTimeLabel.trim(),
+                                                    durationMinutes = taskDurationMin
                                                 )
                                             )
                                             taskText = ""
+                                            taskTimeLabel = ""
                                         }
                                     },
+                                    onAddTemplateTask = { sec, title, timeStr, dur ->
+                                        tasks.add(
+                                            RoutineTask(
+                                                section = sec,
+                                                title = title,
+                                                done = false,
+                                                timeLabel = timeStr,
+                                                durationMinutes = dur
+                                            )
+                                        )
+                                    },
                                     onTaskChange = { index, checked ->
-                                        tasks[index] =
-                                            tasks[index].copy(done = checked)
+                                        tasks[index] = tasks[index].copy(done = checked)
+                                    },
+                                    onEditTaskTitle = { index, newTitle, newTime, newDur ->
+                                        tasks[index] = tasks[index].copy(
+                                            title = newTitle.trim().ifBlank { tasks[index].title },
+                                            timeLabel = newTime.trim(),
+                                            durationMinutes = newDur.coerceAtLeast(5)
+                                        )
                                     },
                                     onDeleteTask = { tasks.removeAt(it) },
                                     onHourChange = {
-                                        scheduleHour =
-                                            it.filter(Char::isDigit).take(2)
+                                        scheduleHour = it.filter(Char::isDigit).take(2)
                                     },
                                     onMinuteChange = {
-                                        scheduleMinute =
-                                            it.filter(Char::isDigit).take(2)
+                                        scheduleMinute = it.filter(Char::isDigit).take(2)
                                     },
                                     onDurationChange = {
                                         scheduleDuration = it
@@ -469,148 +502,96 @@ fun SmartFocusApp() {
                                                 .apply()
 
                                             scheduleEnabled = true
-                                            scheduleDailyNotification(
-                                                context,
-                                                hour,
-                                                minute
-                                            )
+                                            scheduleDailyNotification(context, hour, minute)
                                         }
                                     },
                                     onCancelSchedule = {
                                         cancelDailyNotification(context)
                                         scheduleEnabled = false
                                         prefs.edit()
-                                            .putBoolean(
-                                                FocusSchedulePrefs.ENABLED,
-                                                false
-                                            )
+                                            .putBoolean(FocusSchedulePrefs.ENABLED, false)
                                             .apply()
                                     }
                                 )
 
-                                "AI Tutor" -> AiTutorPage(accent)
+                                "Usage" -> AppUsagePage(accent = accent)
 
-                                else -> SlotsPage(
-                                    slots = slots,
-                                    installedApps = installedApps,
-                                    accent = accent,
-                                    textColor = textColor,
-                                    mutedColor = mutedColor,
-                                    surface = surface,
-                                    onSlotClick = {
-                                        selectedSlot = it
-                                        showAppPicker = true
-                                    },
-                                    onOpenSlot = {
-                                        val pkg = slots[it].firstOrNull()
-                                        val intent = pkg?.let {
-                                            context.packageManager
-                                                .getLaunchIntentForPackage(it)
-                                        }
-                                        if (intent != null) {
-                                            context.startActivity(intent)
-                                        }
-                                    }
-                                )
+                                else -> AiTutorPage(accent = ElectricViolet)
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(7.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(surface, RoundedCornerShape(22.dp))
-                            .border(
-                                1.dp,
-                                if (isDark) Color(0xFF252B36) else Color(0xFFE5E7EB),
-                                RoundedCornerShape(22.dp)
-                            )
-                            .padding(vertical = 5.dp),
+                            .background(PremiumSurface, RoundedCornerShape(22.dp))
+                            .border(1.dp, PremiumBorder, RoundedCornerShape(22.dp))
+                            .padding(vertical = 6.dp, horizontal = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        NavigationCircle(
-                            "AI", "AI Tutor", selectedPage, accent,
-                            textColor, surface
-                        ) { selectedPage = "AI Tutor" }
-
-                        NavigationCircle(
-                            "⌛", "Focus", selectedPage, accent,
-                            textColor, surface
-                        ) { selectedPage = "Focus Timer" }
-
-                        NavigationCircle(
-                            "✓", "Routine", selectedPage, accent,
-                            textColor, surface
-                        ) { selectedPage = "Daily Routine" }
-
-                        NavigationCircle(
-                            "✎", "Slots", selectedPage, accent,
-                            textColor, surface
-                        ) { selectedPage = "Slots" }
+                        BottomNavDestination(
+                            icon = Icons.Default.Timer,
+                            label = "Focus",
+                            selected = selectedPage == "Focus",
+                            accent = accent,
+                            onClick = { selectedPage = "Focus" }
+                        )
+                        BottomNavDestination(
+                            icon = Icons.Default.Schedule,
+                            label = "Routine",
+                            selected = selectedPage == "Routine",
+                            accent = accent,
+                            onClick = { selectedPage = "Routine" }
+                        )
+                        BottomNavDestination(
+                            icon = Icons.Default.Analytics,
+                            label = "Usage",
+                            selected = selectedPage == "Usage",
+                            accent = accent,
+                            onClick = { selectedPage = "Usage" }
+                        )
+                        BottomNavDestination(
+                            icon = Icons.Default.AutoAwesome,
+                            label = "AI Tutor",
+                            selected = selectedPage == "AI Tutor",
+                            accent = ElectricViolet,
+                            onClick = { selectedPage = "AI Tutor" }
+                        )
                     }
                 }
             }
         }
 
-        if (showThemeDialog) {
-            AlertDialog(
-                onDismissRequest = { showThemeDialog = false },
-                containerColor = surface,
-                title = {
-                    Text("Choose Theme Colour", color = textColor)
-                },
-                text = {
-                    Column {
-                        accentOptions.forEachIndexed { index, option ->
-                            TextButton(
-                                onClick = {
-                                    selectedAccent = index
-                                    showThemeDialog = false
-                                }
-                            ) {
-                                Text(
-                                    "●  ${option.first}" +
-                                        if (selectedAccent == index) "  ✓" else "",
-                                    color = option.second
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showThemeDialog = false }) {
-                        Text("Close", color = accent)
-                    }
-                }
-            )
-        }
-
         if (showAppPicker) {
             AlertDialog(
                 onDismissRequest = { showAppPicker = false },
-                containerColor = surface,
+                containerColor = PremiumSurface,
                 title = {
-                    Text("Slot ${selectedSlot + 1}", color = textColor)
+                    Text("Slot ${selectedSlot + 1}", color = TextPrimary)
                 },
                 text = {
                     Column {
                         if (slots[selectedSlot].isNotEmpty()) {
                             Text(
-                                "Pehle current app remove karo, phir nayi app add kar sakte ho.",
-                                color = mutedColor,
+                                "Remove current app first, then select one app for this slot.",
+                                color = TextMuted,
                                 fontSize = 13.sp
                             )
 
                             Spacer(Modifier.height(10.dp))
 
                             Button(
-                                onClick = { slots[selectedSlot].clear() },
+                                onClick = {
+                                    slots[selectedSlot].clear()
+                                    showAppPicker = false
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFB83232)
+                                    containerColor = Color(0xFFB83232),
+                                    contentColor = Color.White
                                 )
                             ) {
                                 Text("REMOVE CURRENT APP")
@@ -618,7 +599,7 @@ fun SmartFocusApp() {
                         } else {
                             Text(
                                 "Choose one app for this slot.",
-                                color = mutedColor,
+                                color = TextMuted,
                                 fontSize = 12.sp
                             )
 
@@ -626,13 +607,13 @@ fun SmartFocusApp() {
 
                             if (installedApps.isEmpty()) {
                                 Text(
-                                    "Apps load nahi hui hain. Thodi der baad dobara kholo.",
-                                    color = textColor
+                                    "Loading installed apps...",
+                                    color = TextPrimary
                                 )
                             }
 
                             LazyColumn(
-                                modifier = Modifier.heightIn(max = 400.dp)
+                                modifier = Modifier.heightIn(max = 380.dp)
                             ) {
                                 items(
                                     installedApps,
@@ -643,23 +624,23 @@ fun SmartFocusApp() {
                                             .fillMaxWidth()
                                             .clickable {
                                                 if (slots[selectedSlot].isEmpty()) {
+                                                    slots[selectedSlot].clear()
                                                     slots[selectedSlot].add(app.packageName)
                                                     showAppPicker = false
                                                 }
                                             }
-                                            .padding(vertical = 5.dp),
+                                            .padding(vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        RadioButton(
-                                            selected = false,
-                                            onClick = {
-                                                if (slots[selectedSlot].isEmpty()) {
-                                                    slots[selectedSlot].add(app.packageName)
-                                                    showAppPicker = false
-                                                }
-                                            }
+                                        AppSlotIcon(app.packageName, app.name)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = app.name,
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(app.name, color = textColor)
                                     }
                                 }
                             }
@@ -677,544 +658,1054 @@ fun SmartFocusApp() {
 }
 
 @Composable
-fun NavigationCircle(
-    symbol: String,
+private fun BottomNavDestination(
+    icon: ImageVector,
     label: String,
-    selectedPage: String,
+    selected: Boolean,
     accent: Color,
-    textColor: Color,
-    surface: Color,
     onClick: () -> Unit
 ) {
-    val selected = when (label) {
-        "Focus" -> selectedPage == "Focus Timer"
-        "Routine" -> selectedPage == "Daily Routine"
-        "Slots" -> selectedPage == "Slots"
-        else -> selectedPage == label
-    }
-
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                if (selected) accent.copy(alpha = 0.16f)
+                else Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Button(
-            onClick = onClick,
-            modifier = Modifier.size(39.dp),
-            shape = CircleShape,
-            contentPadding = PaddingValues(0.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (selected) accent else
-                    if (surface == Color.White) Color(0xFFE9EDF2)
-                    else Color(0xFF29303D),
-                contentColor = if (selected) Color.Black else textColor
-            )
-        ) {
-            Text(
-                symbol,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Spacer(Modifier.height(2.dp))
-
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) accent else TextMuted,
+            modifier = Modifier.size(20.dp)
+        )
         Text(
-            label,
-            color = if (selected) accent else textColor,
-            fontSize = 9.sp
+            text = label,
+            color = if (selected) accent else TextMuted,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )
     }
 }
 
 @Composable
-fun FocusTimerPage(
+private fun FocusHubPage(
+    slots: List<List<String>>,
+    installedApps: List<InstalledApp>,
     accent: Color,
-    background: Color,
     surface: Color,
+    cardColor: Color,
+    borderColor: Color,
     textColor: Color,
-    mutedColor: Color
+    mutedColor: Color,
+    onRequestEditSlot: (Int) -> Unit,
+    onOpenSlotApp: (String) -> Unit
 ) {
     val context = LocalContext.current
     val timerPrefs = remember {
-        context.getSharedPreferences(
-            FocusTimerService.PREFS,
-            Context.MODE_PRIVATE
-        )
+        context.getSharedPreferences(FocusTimerService.PREFS, Context.MODE_PRIVATE)
+    }
+    val modePrefs = remember {
+        context.getSharedPreferences(AccessibilityHelper.FOCUS_MODE_PREFS, Context.MODE_PRIVATE)
     }
 
     val timerOptions = listOf(1, 2, 5, 15, 30, 45, 60, 120)
 
-    var remainingSeconds by remember {
-        mutableIntStateOf(60)
+    var subScreen by remember { mutableStateOf("timer") } // "timer", "a11y_intro", "a11y_privacy", "a11y_disable", "completed"
+    var pendingStartAfterPermission by remember { mutableStateOf(false) }
+    var permissionWarning by remember { mutableStateOf("") }
+
+    var selectedMinutes by remember { mutableIntStateOf(25) }
+    var remainingSeconds by remember { mutableIntStateOf(25 * 60) }
+    var isRunning by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
+    var wasActiveBefore by remember { mutableStateOf(false) }
+
+    var todayFocusSeconds by remember {
+        mutableIntStateOf(AccessibilityHelper.getTodayFocusSeconds(context))
+    }
+    var todayCompletedSessions by remember {
+        mutableIntStateOf(AccessibilityHelper.getTodayCompletedSessions(context))
+    }
+    var totalCompletedSessions by remember {
+        mutableIntStateOf(timerPrefs.getInt(FocusTimerService.COMPLETED_SESSIONS, 0))
+    }
+    var completionMinutes by remember { mutableIntStateOf(25) }
+    var completionBlockedCount by remember { mutableIntStateOf(0) }
+
+    val selectedSlotPackages = slots.mapNotNull { it.firstOrNull() }.distinct()
+    val blockedEstimatedCount = (installedApps.size - selectedSlotPackages.size).coerceAtLeast(0)
+
+    fun beginVerifiedFocusSession() {
+        val totalSec = if (isPaused && remainingSeconds > 0) {
+            remainingSeconds
+        } else {
+            selectedMinutes * 60
+        }
+        AccessibilityHelper.startFocusSessionState(
+            context = context,
+            durationMinutes = selectedMinutes,
+            remainingSeconds = totalSec,
+            blockedAppsCount = blockedEstimatedCount
+        )
+        FocusTimerService.start(context, totalSec)
+        isRunning = true
+        isPaused = false
+        wasActiveBefore = true
+        remainingSeconds = totalSec
+        permissionWarning = ""
+        subScreen = "timer"
     }
 
-    var selectedMinutes by remember { mutableIntStateOf(1) }
-    var isRunning by remember { mutableStateOf(false) }
-    var completed by remember { mutableStateOf(false) }
+    fun requestStartFocus() {
+        if (AccessibilityHelper.isEnabled(context)) {
+            beginVerifiedFocusSession()
+        } else {
+            pendingStartAfterPermission = true
+            permissionWarning = ""
+            subScreen = "a11y_intro"
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
-            val running = timerPrefs.getBoolean(
-                FocusTimerService.RUNNING,
-                false
-            )
-            val endTime = timerPrefs.getLong(
-                FocusTimerService.END_TIME,
-                0L
-            )
+            todayFocusSeconds = AccessibilityHelper.getTodayFocusSeconds(context)
+            todayCompletedSessions = AccessibilityHelper.getTodayCompletedSessions(context)
+            totalCompletedSessions = timerPrefs.getInt(FocusTimerService.COMPLETED_SESSIONS, 0)
 
-            if (running && endTime > System.currentTimeMillis()) {
-                remainingSeconds =
-                    ((endTime - System.currentTimeMillis()) / 1000L)
-                        .toInt().coerceAtLeast(0)
-                isRunning = remainingSeconds > 0
-                completed = false
+            val serviceRunning = timerPrefs.getBoolean(FocusTimerService.RUNNING, false)
+            val serviceEnd = timerPrefs.getLong(FocusTimerService.END_TIME, 0L)
+            val modeActive = modePrefs.getBoolean(AccessibilityHelper.KEY_SESSION_ACTIVE, false)
+            val modePaused = modePrefs.getBoolean(AccessibilityHelper.KEY_SESSION_PAUSED, false)
+
+            if (serviceRunning && serviceEnd > System.currentTimeMillis()) {
+                val rem = ((serviceEnd - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+                remainingSeconds = rem
+                isRunning = rem > 0
+                isPaused = false
+                wasActiveBefore = true
+            } else if (modeActive && modePaused) {
+                isRunning = false
+                isPaused = true
+                remainingSeconds = modePrefs.getInt(AccessibilityHelper.KEY_PAUSED_REMAINING_SEC, selectedMinutes * 60)
             } else {
                 isRunning = false
-                if (endTime > 0L && !running) {
-                    remainingSeconds = 0
-                    completed = true
+                if (wasActiveBefore && !isPaused) {
+                    val finishedMin = modePrefs.getInt(
+                        AccessibilityHelper.KEY_COMPLETED_LAST_MINUTES,
+                        selectedMinutes
+                    )
+                    val bannerPending = modePrefs.getBoolean(
+                        AccessibilityHelper.KEY_COMPLETED_BANNER_PENDING,
+                        false
+                    )
+                    if (bannerPending) {
+                        completionMinutes = finishedMin
+                        completionBlockedCount = modePrefs.getInt(
+                            AccessibilityHelper.KEY_COMPLETED_LAST_BLOCKED_COUNT,
+                            blockedEstimatedCount
+                        )
+                        AccessibilityHelper.clearCompletedBanner(context)
+                        subScreen = "completed"
+                    }
+                    remainingSeconds = selectedMinutes * 60
+                    wasActiveBefore = false
                 }
             }
-            delay(500)
+
+            if (pendingStartAfterPermission && subScreen == "a11y_intro") {
+                if (AccessibilityHelper.isEnabled(context)) {
+                    pendingStartAfterPermission = false
+                    beginVerifiedFocusSession()
+                }
+            }
+
+            delay(500L)
         }
     }
+
+    when (subScreen) {
+        "a11y_intro" -> {
+            AccessibilityIntroView(
+                accent = accent,
+                surface = surface,
+                cardColor = cardColor,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                warningText = permissionWarning,
+                onBack = {
+                    pendingStartAfterPermission = false
+                    subScreen = "timer"
+                },
+                onOpenPrivacy = { subScreen = "a11y_privacy" },
+                onOpenDisableGuide = { subScreen = "a11y_disable" },
+                onContinueToSettings = {
+                    AccessibilityHelper.openSettings(context)
+                },
+                onVerifyNow = {
+                    if (AccessibilityHelper.isEnabled(context)) {
+                        pendingStartAfterPermission = false
+                        beginVerifiedFocusSession()
+                    } else {
+                        permissionWarning = "Accessibility is still not enabled. Please turn on Smart Focus AI manually in Android Accessibility Settings before starting."
+                    }
+                }
+            )
+            return
+        }
+
+        "a11y_privacy" -> {
+            AccessibilityPrivacyView(
+                accent = accent,
+                surface = surface,
+                cardColor = cardColor,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                onBack = { subScreen = "a11y_intro" }
+            )
+            return
+        }
+
+        "a11y_disable" -> {
+            AccessibilityDisableGuideView(
+                accent = accent,
+                surface = surface,
+                cardColor = cardColor,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                onBack = { subScreen = "timer" },
+                onOpenSettings = { AccessibilityHelper.openSettings(context) }
+            )
+            return
+        }
+
+        "completed" -> {
+            FocusCompletionView(
+                completedMinutes = completionMinutes,
+                blockedAppsCount = completionBlockedCount,
+                todayFocusSeconds = todayFocusSeconds,
+                todayCompletedSessions = todayCompletedSessions,
+                accent = accent,
+                surface = surface,
+                cardColor = cardColor,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                onDone = {
+                    remainingSeconds = selectedMinutes * 60
+                    subScreen = "timer"
+                },
+                onStartAnother = {
+                    remainingSeconds = selectedMinutes * 60
+                    subScreen = "timer"
+                    requestStartFocus()
+                }
+            )
+            return
+        }
+    }
+
+    val totalSelectedSeconds = (selectedMinutes * 60).coerceAtLeast(1)
+    val progressTarget = if (isRunning || isPaused) {
+        (remainingSeconds.toFloat() / totalSelectedSeconds.toFloat()).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "focus_ring_progress"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        WelcomeBranding(accent)
-
-        Spacer(Modifier.height(9.dp))
-
-        Text(
-            "FOCUS TIMER",
-            color = textColor,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(Modifier.height(15.dp))
-
         Box(
             modifier = Modifier
-                .size(174.dp)
-                .background(surface, CircleShape)
-                .border(1.dp, accent.copy(alpha = 0.22f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    String.format(
-                        "%02d:%02d",
-                        remainingSeconds / 60,
-                        remainingSeconds % 60
-                    ),
-                    color = accent,
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "FOCUS TIME",
-                    color = mutedColor,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.sp
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            when {
-                completed -> "Focus session complete!"
-                isRunning -> "Stay focused"
-                else -> "Choose your focus time"
-            },
-            color = mutedColor,
-            fontSize = 12.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Column(
-            modifier = Modifier
                 .fillMaxWidth()
-                .background(surface, RoundedCornerShape(17.dp))
-                .border(
-                    1.dp,
-                    accent.copy(alpha = 0.18f),
-                    RoundedCornerShape(17.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF0D231E),
+                            Color(0xFF0B1422),
+                            surface
+                        )
+                    )
                 )
-                .padding(8.dp)
+                .border(1.dp, borderColor, RoundedCornerShape(24.dp))
+                .padding(16.dp)
         ) {
-            timerOptions.chunked(4).forEach { row ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    row.forEach { minutes ->
-                        val selected = selectedMinutes == minutes
+                    Text(
+                        text = "Focus",
+                        color = textColor,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(vertical = 3.dp)
-                                .background(
-                                    if (selected) accent.copy(alpha = 0.18f)
-                                    else Color.Transparent,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable(
-                                    enabled = !isRunning
-                                ) {
-                                    selectedMinutes = minutes
-                                    remainingSeconds = minutes * 60
-                                    completed = false
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            color = cardColor,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier.clickable { subScreen = "a11y_privacy" }
                         ) {
                             Text(
-                                "${minutes}m",
-                                color = if (selected) accent else mutedColor,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold
-                                else FontWeight.Normal
+                                text = "Privacy",
+                                color = accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                             )
+                        }
+                        Surface(
+                            color = cardColor,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier.clickable { subScreen = "a11y_disable" }
+                        ) {
+                            Text(
+                                text = "Disable Guide",
+                                color = mutedColor,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.size(196.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 11.dp.toPx()
+                        val inset = strokePx / 2f
+                        val ringSize = Size(size.width - strokePx, size.height - strokePx)
+
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.08f),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = ringSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(accent, ForestEmerald, ElectricViolet, accent)
+                            ),
+                            startAngle = -90f,
+                            sweepAngle = 360f * animatedProgress,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = ringSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = String.format(
+                                Locale.getDefault(),
+                                "%02d:%02d",
+                                remainingSeconds / 60,
+                                remainingSeconds % 60
+                            ),
+                            color = textColor,
+                            fontSize = 38.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Duration: ${selectedMinutes}m",
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = when {
+                                isRunning -> "Focusing"
+                                isPaused -> "Paused"
+                                else -> "Ready"
+                            },
+                            color = mutedColor,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(cardColor.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                        .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                        .padding(6.dp)
+                ) {
+                    timerOptions.chunked(4).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            row.forEach { mins ->
+                                val isSel = selectedMinutes == mins
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isSel) accent.copy(alpha = 0.2f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable(enabled = !isRunning && !isPaused) {
+                                            selectedMinutes = mins
+                                            remainingSeconds = mins * 60
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${mins}m",
+                                        color = if (isSel) accent else mutedColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!isRunning && !isPaused) {
+                    Button(
+                        onClick = { requestStartFocus() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = Color(0xFF061018)
+                        )
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Start Focus", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isRunning) {
+                            OutlinedButton(
+                                onClick = {
+                                    AccessibilityHelper.pauseFocusSessionState(context)
+                                    FocusTimerService.exitSession(context)
+                                    isRunning = false
+                                    isPaused = true
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+                            ) {
+                                Icon(Icons.Default.Pause, contentDescription = null, tint = accent)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Pause", color = textColor, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    if (AccessibilityHelper.isEnabled(context)) {
+                                        val resumedSec = AccessibilityHelper.resumeFocusSessionState(context)
+                                        FocusTimerService.start(context, resumedSec)
+                                        remainingSeconds = resumedSec
+                                        isPaused = false
+                                        isRunning = true
+                                    } else {
+                                        pendingStartAfterPermission = true
+                                        subScreen = "a11y_intro"
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accent,
+                                    contentColor = Color(0xFF061018)
+                                )
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Resume", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val elapsedMin = ((selectedMinutes * 60 - remainingSeconds) / 60)
+                                    .coerceAtLeast(1)
+                                FocusTimerService.exitSession(context)
+                                AccessibilityHelper.cancelFocusSessionState(context, elapsedMin)
+                                isRunning = false
+                                isPaused = false
+                                wasActiveBefore = false
+                                remainingSeconds = selectedMinutes * 60
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFF7777).copy(alpha = 0.65f))
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, tint = Color(0xFFFF7777))
+                            Spacer(Modifier.width(4.dp))
+                            Text("End Session", color = Color(0xFFFF7777), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(13.dp))
-
-        Button(
-            onClick = {
-                if (!isRunning && remainingSeconds > 0) {
-                    FocusTimerService.start(context, remainingSeconds)
-                    isRunning = true
-                    completed = false
-                }
-            },
-            enabled = !isRunning && remainingSeconds > 0,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(47.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = accent,
-                contentColor = Color.Black
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("START FOCUS", fontWeight = FontWeight.Bold)
+            FocusStatMiniCard(
+                title = "Today Focus",
+                value = DigitalWellbeingUsage.formatDurationShort(todayFocusSeconds * 1000L),
+                accent = ForestEmerald,
+                surface = surface,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                modifier = Modifier.weight(1f)
+            )
+            FocusStatMiniCard(
+                title = "Sessions",
+                value = "$todayCompletedSessions / $totalCompletedSessions",
+                accent = accent,
+                surface = surface,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                modifier = Modifier.weight(1f)
+            )
+            FocusStatMiniCard(
+                title = "Allowed Slots",
+                value = "${selectedSlotPackages.size} / 6",
+                accent = ElectricViolet,
+                surface = surface,
+                borderColor = borderColor,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        if (isRunning) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    FocusTimerService.addTime(context, 600)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = accent
-                )
+        Surface(
+            color = surface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("+ 10 MINUTES")
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Allowed Focus Apps (6 Slots)",
+                        color = textColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "AI Tutor & Focus allowed",
+                        color = mutedColor,
+                        fontSize = 11.sp
+                    )
+                }
 
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = {
-                    FocusTimerService.exitSession(context)
-                    isRunning = false
-                    remainingSeconds = selectedMinutes * 60
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = Color(0xFFFF7777)
-                )
-            ) {
-                Text("EXIT SESSION")
+                for (row in 0..2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (col in 0..1) {
+                            val slotIdx = row * 2 + col
+                            val pkg = slots[slotIdx].firstOrNull()
+                            val app = installedApps.firstOrNull { it.packageName == pkg }
+
+                            Surface(
+                                color = cardColor,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (pkg != null) accent.copy(alpha = 0.35f) else borderColor
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        if (pkg != null) {
+                                            onOpenSlotApp(pkg)
+                                        } else {
+                                            onRequestEditSlot(slotIdx)
+                                        }
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (pkg != null) {
+                                        AppSlotIcon(pkg, app?.name ?: pkg)
+                                        Text(
+                                            text = app?.name ?: pkg,
+                                            color = textColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = "Slot ${slotIdx + 1}",
+                                            color = mutedColor,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+
+                                    Text(
+                                        text = if (pkg == null) "Select App" else "Change / Remove",
+                                        color = accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.clickable { onRequestEditSlot(slotIdx) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun SlotsPage(
-    slots: List<List<String>>,
-    installedApps: List<InstalledApp>,
+private fun FocusStatMiniCard(
+    title: String,
+    value: String,
     accent: Color,
+    surface: Color,
+    borderColor: Color,
     textColor: Color,
     mutedColor: Color,
-    surface: Color,
-    onSlotClick: (Int) -> Unit,
-    onOpenSlot: (Int) -> Unit
+    modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val timerPrefs = remember {
-        context.getSharedPreferences(
-            FocusTimerService.PREFS,
-            Context.MODE_PRIVATE
-        )
-    }
-
-    var completedSessions by remember {
-        mutableIntStateOf(
-            timerPrefs.getInt(FocusTimerService.COMPLETED_SESSIONS, 0)
-        )
-    }
-
-    var sessionHistoryJson by remember {
-        mutableStateOf(
-            timerPrefs.getString(FocusTimerService.SESSION_HISTORY, "[]") ?: "[]"
-        )
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            completedSessions = timerPrefs.getInt(
-                FocusTimerService.COMPLETED_SESSIONS,
-                0
+    Surface(
+        color = surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(text = title, color = mutedColor, fontSize = 10.sp)
+            Text(
+                text = value,
+                color = accent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            sessionHistoryJson = timerPrefs.getString(
-                FocusTimerService.SESSION_HISTORY,
-                "[]"
-            ) ?: "[]"
-            delay(1000)
         }
     }
+}
 
-    val historyEntries = remember(sessionHistoryJson) {
-        val list = mutableListOf<Pair<Int, String>>()
-        try {
-            val arr = JSONArray(sessionHistoryJson)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val mins = obj.optInt("minutes", 1)
-                val status = if (obj.optString("status", "Completed")
-                        .equals("Exited", ignoreCase = true)
-                ) "Exited" else "Completed"
-                list.add(mins to status)
-            }
-        } catch (_: Exception) {
-        }
-        list
-    }
-
+@Composable
+private fun AccessibilityIntroView(
+    accent: Color,
+    surface: Color,
+    cardColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    mutedColor: Color,
+    warningText: String,
+    onBack: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenDisableGuide: () -> Unit,
+    onContinueToSettings: () -> Unit,
+    onVerifyNow: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        WelcomeBranding(accent)
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "YOUR APP SLOTS",
-            color = textColor,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Text(
-            "Keep your favourite apps ready",
-            color = mutedColor,
-            fontSize = 12.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(surface, RoundedCornerShape(16.dp))
-                .border(
-                    1.dp,
-                    accent.copy(alpha = 0.2f),
-                    RoundedCornerShape(16.dp)
-                )
-                .padding(15.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            color = surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column {
-                Text(
-                    "TOTAL FOCUS SESSIONS",
-                    color = mutedColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    completedSessions.toString(),
-                    color = accent,
-                    fontSize = 29.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        for (row in 0..2) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                for (column in 0..1) {
-                    val index = row * 2 + column
-                    val packageName = slots[index].firstOrNull()
-                    val app = installedApps.firstOrNull {
-                        it.packageName == packageName
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = accent)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Why Smart Focus needs Accessibility",
+                        color = textColor,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = 10.dp)
-                            .background(surface, RoundedCornerShape(16.dp))
-                            .border(
-                                1.dp,
-                                if (packageName != null) accent.copy(alpha = 0.25f)
-                                else mutedColor.copy(alpha = 0.18f),
-                                RoundedCornerShape(16.dp)
-                            )
-                            .clickable {
-                                if (packageName == null) onSlotClick(index)
-                                else onOpenSlot(index)
-                            }
-                            .padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                Text(
+                    text = "• Accessibility identifies which app is currently in the foreground during an active Focus session so unselected apps can be blocked.\n" +
+                        "• This permission is needed for the app-blocking experience and is optional for other app features.\n" +
+                        "• You must enable it manually in Android Settings. Smart Focus AI never activates it secretly and will not start blocking until enabled.",
+                    color = mutedColor,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                )
+
+                if (warningText.isNotBlank()) {
+                    Surface(
+                        color = Color(0xFFFF7777).copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFF7777).copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (app != null) {
-                            AppSlotIcon(app.packageName, app.name)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                app.name,
-                                color = textColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        } else {
-                            Text(
-                                "+",
-                                color = accent,
-                                fontSize = 29.sp
-                            )
-                            Text(
-                                "EMPTY SLOT",
-                                color = mutedColor,
-                                fontSize = 10.sp
-                            )
-                        }
-
-                        Spacer(Modifier.height(5.dp))
-
-                        TextButton(
-                            onClick = { onSlotClick(index) },
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Text(
-                                if (app == null) "Add App" else "Remove / Change",
-                                color = accent,
-                                fontSize = 10.sp
-                            )
-                        }
+                        Text(
+                            text = warningText,
+                            color = Color(0xFFFF9999),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
-            }
-        }
 
-        Text(
-            "One slot = one app",
-            modifier = Modifier.fillMaxWidth(),
-            color = mutedColor,
-            fontSize = 11.sp,
-            textAlign = TextAlign.Center
-        )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onOpenPrivacy, modifier = Modifier.weight(1f)) {
+                        Text("Privacy Details", color = accent, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onOpenDisableGuide, modifier = Modifier.weight(1f)) {
+                        Text("How to Disable", color = textColor, fontSize = 12.sp)
+                    }
+                }
 
-        Spacer(Modifier.height(12.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(surface, RoundedCornerShape(16.dp))
-                .border(
-                    1.dp,
-                    accent.copy(alpha = 0.2f),
-                    RoundedCornerShape(16.dp)
-                )
-                .padding(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "SESSION LOGS",
-                    color = mutedColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                TextButton(
-                    onClick = {
-                        val textToCopy = FocusTimerService.formatSessionLogsForCopy(context)
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                            as ClipboardManager
-                        clipboard.setPrimaryClip(
-                            ClipData.newPlainText("Focus Session Logs", textToCopy)
-                        )
-                        Toast.makeText(
-                            context,
-                            "Session logs copied",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                Button(
+                    onClick = onContinueToSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = Color(0xFF061018)
+                    )
                 ) {
-                    Text("Copy", color = accent, fontSize = 11.sp)
+                    Text("Continue to Accessibility Settings", fontWeight = FontWeight.Bold)
                 }
-            }
 
-            if (historyEntries.isEmpty()) {
-                Text(
-                    "No session records yet.",
-                    color = mutedColor,
-                    fontSize = 12.sp
-                )
-            } else {
-                historyEntries.reversed().forEach { (mins, status) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "$mins min",
-                            color = textColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            status,
-                            color = if (status == "Completed") accent else Color(0xFFFF7777),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                OutlinedButton(
+                    onClick = onVerifyNow,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("I Have Enabled It — Start Focus", color = textColor)
+                }
+
+                TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                    Text("Cancel", color = mutedColor)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AccessibilityPrivacyView(
+    accent: Color,
+    surface: Color,
+    cardColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    mutedColor: Color,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Shield, contentDescription = null, tint = ForestEmerald)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Accessibility Privacy & Data",
+                        color = textColor,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Text(
+                    text = "What is NOT collected by Accessibility:\n" +
+                        "• Never collects passwords or typed text (no keylogging).\n" +
+                        "• Never reads messages or notifications for unrelated purposes.\n" +
+                        "• Never captures screenshots or screen contents.\n" +
+                        "• Never sends Accessibility events, installed app lists, usage stats, or blocking logs to any app owner, admin, or remote telemetry server.\n\n" +
+                        "What stays on device:\n" +
+                        "• Foreground app package checks happen only during an active Focus session, and session state/stats stay in local device storage.\n\n" +
+                        "AI Tutor disclosure:\n" +
+                        "• AI Tutor is separate. Messages or documents you send in AI Tutor are transmitted to your chosen AI provider (Gemini, OpenAI, Groq, OpenRouter, or Custom endpoint) to generate responses, not to any app owner server.",
+                    color = mutedColor,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                )
+
+                Button(
+                    onClick = onBack,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = Color(0xFF061018)
+                    )
+                ) {
+                    Text("Back", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessibilityDisableGuideView(
+    accent: Color,
+    surface: Color,
+    cardColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    mutedColor: Color,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Disable Accessibility Manually",
+                    color = textColor,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "When a Focus session ends, blocking stops immediately while your Android Accessibility setting remains under your manual control.\n\n" +
+                        "To turn it off anytime:\n" +
+                        "1. Open Android Settings > Accessibility.\n" +
+                        "2. Select Smart Focus AI.\n" +
+                        "3. Switch Use Smart Focus AI off.",
+                    color = mutedColor,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                )
+
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = Color(0xFF061018)
+                    )
+                ) {
+                    Text("Open Android Accessibility Settings", fontWeight = FontWeight.Bold)
+                }
+
+                TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                    Text("Back to Focus", color = mutedColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusCompletionView(
+    completedMinutes: Int,
+    blockedAppsCount: Int,
+    todayFocusSeconds: Int,
+    todayCompletedSessions: Int,
+    accent: Color,
+    surface: Color,
+    cardColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    mutedColor: Color,
+    onDone: () -> Unit,
+    onStartAnother: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            color = surface,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, ForestEmerald.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = ForestEmerald,
+                    modifier = Modifier.size(52.dp)
+                )
+
+                Text(
+                    text = "Excellent Work!",
+                    color = textColor,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = "You completed your focus session. Great job staying committed to your goal.",
+                    color = mutedColor,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                Surface(
+                    color = cardColor,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, borderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompletionStatRow("Completed Duration", "$completedMinutes min", accent)
+                        CompletionStatRow("Status", "Completed", ForestEmerald)
+                        CompletionStatRow("Apps Kept Blocked", "$blockedAppsCount unselected apps", textColor)
+                        CompletionStatRow(
+                            "Today's Total Focus",
+                            DigitalWellbeingUsage.formatDurationShort(todayFocusSeconds * 1000L),
+                            accent
+                        )
+                        CompletionStatRow("Completed Sessions Today", "$todayCompletedSessions", textColor)
+                    }
+                }
+
+                Button(
+                    onClick = onStartAnother,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = Color(0xFF061018)
+                    )
+                ) {
+                    Text("Start Another Session", fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onDone,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Done", color = textColor)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompletionStatRow(label: String, value: String, valueColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, color = TextMuted, fontSize = 12.sp)
+        Text(text = value, color = valueColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -1249,7 +1740,7 @@ fun AppSlotIcon(packageName: String, appName: String) {
         Image(
             bitmap = bitmap,
             contentDescription = appName,
-            modifier = Modifier.size(35.dp)
+            modifier = Modifier.size(34.dp)
         )
     }
 }
@@ -1319,48 +1810,18 @@ fun SplashWelcomeBranding() {
         Image(
             painter = painterResource(id = R.drawable.smart_focus_logo),
             contentDescription = "Smart Focus AI Logo",
-            modifier = Modifier.size(250.dp),
+            modifier = Modifier.size(160.dp),
             contentScale = ContentScale.Fit
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
 
         Text(
-            "WELCOME",
+            text = "SMART FOCUS AI",
             color = Color.White,
-            fontSize = 34.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 3.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "❤️  made with love by Siddharth  ❤️",
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium
-        )
-    }
-}
-
-@Composable
-fun WelcomeBranding(accent: Color) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            "WELCOME",
-            color = accent,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.sp
-        )
-        Text(
-            "❤️ made with love by Siddharth ❤️",
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-            fontSize = 9.sp
+            letterSpacing = 2.sp
         )
     }
 }
@@ -1369,20 +1830,27 @@ fun WelcomeBranding(accent: Color) {
 fun DailyRoutinePage(
     tasks: List<RoutineTask>,
     taskText: String,
+    taskTimeLabel: String,
+    taskDurationMin: Int,
     selectedSection: String,
     accent: Color,
     scheduleHour: String,
     scheduleMinute: String,
     scheduleDuration: Int,
     scheduleEnabled: Boolean,
-    background: Color,
     surface: Color,
+    cardColor: Color,
+    borderColor: Color,
     textColor: Color,
     mutedColor: Color,
     onTaskTextChange: (String) -> Unit,
+    onTaskTimeLabelChange: (String) -> Unit,
+    onTaskDurationChange: (Int) -> Unit,
     onSectionChange: (String) -> Unit,
     onAddTask: () -> Unit,
+    onAddTemplateTask: (String, String, String, Int) -> Unit,
     onTaskChange: (Int, Boolean) -> Unit,
+    onEditTaskTitle: (Int, String, String, Int) -> Unit,
     onDeleteTask: (Int) -> Unit,
     onHourChange: (String) -> Unit,
     onMinuteChange: (String) -> Unit,
@@ -1390,205 +1858,382 @@ fun DailyRoutinePage(
     onSchedule: () -> Unit,
     onCancelSchedule: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        WelcomeBranding(accent)
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editTime by remember { mutableStateOf("") }
+    var editDur by remember { mutableIntStateOf(25) }
 
-        Spacer(Modifier.height(8.dp))
+    val completedCount = tasks.count { it.done }
+    val progressRatio = if (tasks.isNotEmpty()) {
+        completedCount.toFloat() / tasks.size.toFloat()
+    } else {
+        0f
+    }
+    val upcomingTask = tasks.firstOrNull { !it.done }
 
-        Text(
-            "DAILY ROUTINE",
-            color = textColor,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold
-        )
+    val sectionTasks = tasks.indices.filter { tasks[it].section == selectedSection }
 
-        Text(
-            "Plan your day, one task at a time.",
-            color = mutedColor,
-            fontSize = 11.sp
-        )
-
-        Spacer(Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            listOf("Morning", "Afternoon", "Evening", "Night").forEach {
-                section ->
-                TextButton(
-                    onClick = { onSectionChange(section) },
-                    contentPadding = PaddingValues(horizontal = 2.dp)
-                ) {
-                    Text(
-                        section,
-                        color = if (selectedSection == section) accent else mutedColor,
-                        fontSize = 10.sp
+    if (editingIndex != null && editingIndex in tasks.indices) {
+        AlertDialog(
+            onDismissRequest = { editingIndex = null },
+            containerColor = surface,
+            title = { Text("Edit Routine Task", color = textColor) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        label = { Text("Task title") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = editTime,
+                        onValueChange = { editTime = it },
+                        label = { Text("Time (optional, e.g. 08:30 AM)") },
+                        singleLine = true
                     )
                 }
-            }
-        }
-
-        OutlinedTextField(
-            value = taskText,
-            onValueChange = onTaskTextChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Write a new task") },
-            singleLine = true
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        Button(
-            onClick = onAddTask,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = accent,
-                contentColor = Color.Black
-            )
-        ) {
-            Text("+ ADD TASK", fontWeight = FontWeight.Bold)
-        }
-
-        Spacer(Modifier.height(7.dp))
-
-        Text(
-            "DAILY FOCUS TIMER SCHEDULE",
-            color = accent,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            OutlinedTextField(
-                value = scheduleHour,
-                onValueChange = onHourChange,
-                modifier = Modifier.weight(1f),
-                label = { Text("Hour 0-23") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number
-                )
-            )
-
-            Text(":", color = textColor)
-
-            OutlinedTextField(
-                value = scheduleMinute,
-                onValueChange = onMinuteChange,
-                modifier = Modifier.weight(1f),
-                label = { Text("Minute") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number
-                )
-            )
-        }
-
-        Text(
-            "Timer duration",
-            color = textColor,
-            fontSize = 11.sp
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            listOf(5, 15, 25, 30, 45, 60).forEach { minutes ->
+            },
+            confirmButton = {
                 TextButton(
-                    onClick = { onDurationChange(minutes) },
-                    contentPadding = PaddingValues(horizontal = 2.dp)
+                    onClick = {
+                        val idx = editingIndex
+                        if (idx != null && idx in tasks.indices) {
+                            onEditTaskTitle(idx, editTitle, editTime, editDur)
+                        }
+                        editingIndex = null
+                    }
                 ) {
-                    Text(
-                        if (scheduleDuration == minutes) "✓ $minutes" else "$minutes",
+                    Text("Save", color = accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingIndex = null }) {
+                    Text("Cancel", color = mutedColor)
+                }
+            }
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 18.dp)
+    ) {
+        item {
+            Surface(
+                color = surface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Routine Progress",
+                            color = textColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$completedCount / ${tasks.size} done",
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { progressRatio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(99.dp)),
                         color = accent,
-                        fontSize = 10.sp
+                        trackColor = cardColor
                     )
+
+                    if (upcomingTask != null) {
+                        Text(
+                            text = "Upcoming: ${upcomingTask.title}" +
+                                if (upcomingTask.timeLabel.isNotBlank()) " • ${upcomingTask.timeLabel}" else " • ${upcomingTask.durationMinutes}m",
+                            color = mutedColor,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
-        Button(
-            onClick = onSchedule,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = accent,
-                contentColor = Color.Black
-            )
-        ) {
-            Text(
-                if (scheduleEnabled) "UPDATE DAILY SCHEDULE"
-                else "SET DAILY SCHEDULE"
-            )
-        }
-
-        if (scheduleEnabled) {
-            Text(
-                "Daily reminder is scheduled. Timer will not start automatically.",
-                color = mutedColor,
-                fontSize = 10.sp
-            )
-
-            TextButton(onClick = onCancelSchedule) {
-                Text("Cancel schedule", color = Color(0xFFFF7777))
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(surface, RoundedCornerShape(14.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf("Morning", "Afternoon", "Evening", "Night").forEach { section ->
+                    val active = selectedSection == section
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) accent.copy(alpha = 0.2f) else Color.Transparent)
+                            .clickable { onSectionChange(section) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = section,
+                            color = if (active) accent else mutedColor,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
             }
         }
 
-        val sectionTasks = tasks.indices.filter {
-            tasks[it].section == selectedSection
-        }
+        item {
+            Surface(
+                color = surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = taskText,
+                        onValueChange = onTaskTextChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("New task") },
+                        singleLine = true
+                    )
 
-        Text(
-            "$selectedSection Tasks (${sectionTasks.size})",
-            color = textColor,
-            fontWeight = FontWeight.Bold
-        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = taskTimeLabel,
+                            onValueChange = onTaskTimeLabelChange,
+                            modifier = Modifier.weight(1f),
+                            label = { Text("Time (e.g. 07:00)") },
+                            singleLine = true
+                        )
+
+                        listOf(15, 25, 45).forEach { dur ->
+                            FilterChip(
+                                selected = taskDurationMin == dur,
+                                onClick = { onTaskDurationChange(dur) },
+                                label = { Text("${dur}m", fontSize = 11.sp) }
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onAddTask,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = Color(0xFF061018)
+                        )
+                    ) {
+                        Text("Add Task", fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onAddTemplateTask("Morning", "Deep Study Block", "07:30", 45) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Text("+ Study Template", color = accent, fontSize = 10.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onAddTemplateTask("Evening", "Review & Notes", "18:30", 25) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Text("+ Review Template", color = accent, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
 
         if (sectionTasks.isEmpty()) {
-            Text(
-                "No tasks yet. Add your first task!",
-                color = mutedColor,
-                fontSize = 12.sp
-            )
+            item {
+                Surface(
+                    color = surface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, borderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No tasks in $selectedSection.",
+                        color = mutedColor,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(sectionTasks, key = { it }) { index ->
+                val task = tasks[index]
+                Surface(
+                    color = cardColor,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, borderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = task.done,
+                            onCheckedChange = { onTaskChange(index, it) },
+                            colors = CheckboxDefaults.colors(checkedColor = accent)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = task.title,
+                                color = if (task.done) mutedColor else textColor,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = buildString {
+                                    if (task.timeLabel.isNotBlank()) append(task.timeLabel)
+                                    if (task.timeLabel.isNotBlank()) append(" • ")
+                                    append("${task.durationMinutes} min")
+                                },
+                                color = mutedColor,
+                                fontSize = 11.sp
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                editingIndex = index
+                                editTitle = task.title
+                                editTime = task.timeLabel
+                                editDur = task.durationMinutes
+                            }
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit", tint = mutedColor, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { onDeleteTask(index) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFFF7777), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
         }
 
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            items(sectionTasks) { index ->
-                val task = tasks[index]
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .background(surface, RoundedCornerShape(12.dp))
-                        .padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        item {
+            Surface(
+                color = surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Checkbox(
-                        checked = task.done,
-                        onCheckedChange = {
-                            onTaskChange(index, it)
-                        },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = accent
-                        )
-                    )
-
                     Text(
-                        task.title,
-                        modifier = Modifier.weight(1f),
-                        color = if (task.done) mutedColor else textColor
+                        text = "Daily Reminder Schedule",
+                        color = accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     )
 
-                    TextButton(onClick = { onDeleteTask(index) }) {
-                        Text("Delete", color = Color(0xFFFF7777))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = scheduleHour,
+                            onValueChange = onHourChange,
+                            modifier = Modifier.weight(1f),
+                            label = { Text("Hour (0-23)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        Text(":", color = textColor)
+                        OutlinedTextField(
+                            value = scheduleMinute,
+                            onValueChange = onMinuteChange,
+                            modifier = Modifier.weight(1f),
+                            label = { Text("Minute (0-59)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        listOf(5, 15, 25, 30, 45, 60).forEach { minutes ->
+                            TextButton(
+                                onClick = { onDurationChange(minutes) },
+                                contentPadding = PaddingValues(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (scheduleDuration == minutes) "${minutes}m ✓" else "${minutes}m",
+                                    color = if (scheduleDuration == minutes) accent else mutedColor,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onSchedule,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = Color(0xFF061018)
+                        )
+                    ) {
+                        Text(
+                            if (scheduleEnabled) "Update Daily Schedule" else "Set Daily Schedule",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (scheduleEnabled) {
+                        Text(
+                            text = "Daily reminder scheduled. Timer will not start automatically.",
+                            color = mutedColor,
+                            fontSize = 11.sp
+                        )
+                        TextButton(onClick = onCancelSchedule) {
+                            Text("Cancel Schedule", color = Color(0xFFFF7777), fontSize = 12.sp)
+                        }
                     }
                 }
             }
