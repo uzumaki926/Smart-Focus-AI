@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_description">Smart Focus AI restricted apps ko block karne mein madad karta hai.</string>
+    <string name="accessibility_service_description">Identifies the active foreground app during a Smart Focus session so unselected ordinary apps can be blocked on device.</string>
 </resources>
