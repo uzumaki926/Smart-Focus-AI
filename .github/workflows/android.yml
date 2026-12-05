@@ -54,7 +54,7 @@ jobs:
               if m:
                   print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)}")
                   emitted += 1
-              elif any(k in line for k in ('FAILED', 'e: ', 'FAILURE:', '> ')):
+              elif not line.startswith('> Task ') and any(k in line for k in ('FAILED', 'e: ', 'FAILURE:', 'AssertionError', 'Exception:')):
                   clean = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
                   if len(clean.strip()) > 3:
                       print(f"::error::{clean[:300]}")
@@ -133,11 +133,42 @@ jobs:
         run: |
           set -o pipefail
           gradle assembleRelease 2>&1 | tee "$RUNNER_TEMP/release.log" || {
-            tail -n 60 "$RUNNER_TEMP/release.log" | grep -E 'ERROR:|Missing class|FAILURE|> |Exception' | head -n 10 | while IFS= read -r line; do
+            grep -v '^> Task ' "$RUNNER_TEMP/release.log" | grep -E 'ERROR:|Missing class|FAILURE:|e: |Exception' | head -n 10 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1
           }
+
+      - name: Emit build summary notice
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          tests = fails = errs = 0
+          for p in glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"):
+              r = ET.parse(p).getroot()
+              tests += int(r.attrib.get("tests", 0))
+              fails += int(r.attrib.get("failures", 0))
+              errs += int(r.attrib.get("errors", 0))
+          lint_warns = lint_errs = 0
+          warn_ids = {}
+          lp = "app/build/reports/lint-results-debug.xml"
+          if os.path.exists(lp):
+              for issue in ET.parse(lp).getroot().findall("issue"):
+                  sev = issue.attrib.get("severity", "")
+                  if sev in ("Error", "Fatal"):
+                      lint_errs += 1
+                  elif sev == "Warning":
+                      lint_warns += 1
+                      iid = issue.attrib.get("id", "?")
+                      warn_ids[iid] = warn_ids.get(iid, 0) + 1
+          top_w = ", ".join(f"{k}:{v}" for k, v in sorted(warn_ids.items(), key=lambda x: -x[1])[:8])
+          def mb(p): return f"{os.path.getsize(p)/1048576:.2f}MB" if os.path.exists(p) else "n/a"
+          dbg = mb("app/build/outputs/apk/debug/app-debug.apk")
+          rel = mb("app/build/outputs/apk/release/app-release.apk")
+          urel = mb("app/build/outputs/apk/release/app-release-unsigned.apk")
+          rel_s = f"signed={rel}" if rel != "n/a" else f"unsigned={urel}"
+          print(f"::notice::Tests: {tests} passed ({fails} failed, {errs} errors) | Lint: {lint_errs} errors, {lint_warns} warnings [{top_w}] | APKs: debug={dbg}, release({rel_s})")
+          PY
 
       - name: Upload test & lint reports
         if: always()

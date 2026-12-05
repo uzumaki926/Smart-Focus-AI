@@ -2024,7 +2024,7 @@ private fun AsyncChatThumbnail(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = FocusPalette.AccentCyan
+                    color = FocusPalette.Cyan
                 )
             }
         }
