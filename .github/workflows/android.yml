@@ -41,8 +41,73 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run unit tests, lint, and debug build
-        run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --continue 2>&1 | tee "$RUNNER_TEMP/test.log" || {
+            python3 - "$RUNNER_TEMP/test.log" <<'PY'
+          import re, sys
+          log = open(sys.argv[1], errors='replace').read().splitlines()
+          emitted = 0
+          for line in log:
+              m = re.match(r'^e:\s+file://.*?/(app/[^:]+):(\d+):(\d+)\s+(.*)', line)
+              if m:
+                  print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)}")
+                  emitted += 1
+              elif any(k in line for k in ('FAILED', 'e: ', 'FAILURE:', '> ')):
+                  clean = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  if len(clean.strip()) > 3:
+                      print(f"::error::{clean[:300]}")
+                      emitted += 1
+              if emitted >= 10:
+                  break
+          PY
+            exit 1
+          }
+
+      - name: Run Android Lint
+        run: |
+          set -o pipefail
+          gradle lintDebug 2>&1 | tee "$RUNNER_TEMP/lint.log" || {
+            python3 - "$RUNNER_TEMP/lint.log" <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+          emitted = 0
+          xml_path = "app/build/reports/lint-results-debug.xml"
+          if os.path.exists(xml_path):
+              root = ET.parse(xml_path).getroot()
+              for issue in root.findall('issue'):
+                  sev = issue.attrib.get('severity', '')
+                  if sev in ('Error', 'Fatal'):
+                      loc = issue.find('location')
+                      f = (loc.attrib.get('file', '') if loc is not None else '')
+                      ln = (loc.attrib.get('line', '1') if loc is not None else '1')
+                      idx = f.find('app/')
+                      rel = f[idx:] if idx >= 0 else f
+                      msg = f"[{issue.attrib.get('id')}] {issue.attrib.get('message', '')}".replace('\n', ' ')
+                      print(f"::error file={rel},line={ln}::{msg[:300]}")
+                      emitted += 1
+                      if emitted >= 10:
+                          break
+          if emitted == 0:
+              for line in open(sys.argv[1], errors='replace').read().splitlines():
+                  if any(k in line for k in ('Error:', 'FAILURE:', '> ', 'e: ')):
+                      print(f"::error::{line[:300]}")
+                      emitted += 1
+                      if emitted >= 10:
+                          break
+          PY
+            exit 1
+          }
+
+      - name: Build debug APK
+        run: |
+          set -o pipefail
+          gradle assembleDebug 2>&1 | tee "$RUNNER_TEMP/debug.log" || {
+            tail -n 30 "$RUNNER_TEMP/debug.log" | grep -E 'e: |Error|FAILURE|>' | head -n 10 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
 
       - name: Decode release signing key (if configured)
         id: signing
@@ -65,7 +130,14 @@ jobs:
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.signed == 'true' && format('{0}/smart-focus-upload.jks', runner.temp) || '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: gradle assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleRelease 2>&1 | tee "$RUNNER_TEMP/release.log" || {
+            tail -n 60 "$RUNNER_TEMP/release.log" | grep -E 'ERROR:|Missing class|FAILURE|> |Exception' | head -n 10 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
 
       - name: Upload test & lint reports
         if: always()

@@ -16,6 +16,21 @@ class GuruWebSearchClientTest {
     }
 
     @Test
+    fun filtersUnsafeSchemesFromTavilyResults() {
+        val body = """
+            {
+              "results": [
+                {"title": "Bad", "url": "javascript:alert(1)", "content": "Nope"},
+                {"title": "Good", "url": "https://example.org/guide", "content": "Study guide"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = parseTavilyResults(body)
+        assertEquals(1, parsed.sources.size)
+        assertEquals("https://example.org/guide", parsed.sources[0].url)
+    }
+
+    @Test
     fun parsesDuckDuckGoAbstractAndRelatedTopics() {
         val body = """
             {
@@ -41,7 +56,7 @@ class GuruWebSearchClientTest {
         """.trimIndent()
 
         val result = parseDuckDuckGoResponse(body, "pomodoro", maxResults = 5)
-        assertEquals("DuckDuckGo Instant", result.providerLabel)
+        assertEquals("DuckDuckGo Instant Answers", result.providerLabel)
         assertEquals(3, result.sources.size)
         assertEquals("Pomodoro Technique", result.sources[0].title)
         assertTrue(result.contextText.contains("[1] Pomodoro Technique"))

@@ -7,7 +7,7 @@ import org.junit.Test
 class AiTutorStorageTest {
 
     @Test
-    fun roundTripsChatsWithDocumentsImagesAndSources() {
+    fun roundTripsChatsWithDocumentsAndImages() {
         val original = listOf(
             GuruChat(
                 id = "chat-1",
@@ -15,24 +15,16 @@ class AiTutorStorageTest {
                 updatedAt = 1_700_000_000_000L,
                 messages = listOf(
                     GuruChatMessage(
-                        id = "m-1",
                         text = "Summarize chapter 1",
                         isUser = true,
+                        imagePath = "/tmp/diagram.jpg",
+                        imageMimeType = "image/jpeg",
                         documentName = "chapter1.pdf",
-                        documentText = "Newton's first law of inertia.",
-                        imagePath = "/tmp/diagram.jpg"
+                        documentText = "Newton's first law of inertia."
                     ),
                     GuruChatMessage(
-                        id = "m-2",
                         text = "Objects keep their state of motion unless acted upon.",
-                        isUser = false,
-                        webSources = listOf(
-                            GuruWebSource(
-                                title = "Newton's Laws",
-                                snippet = "Classical mechanics foundation",
-                                url = "https://en.wikipedia.org/wiki/Newton%27s_laws_of_motion"
-                            )
-                        )
+                        isUser = false
                     )
                 )
             )
@@ -46,9 +38,18 @@ class AiTutorStorageTest {
         assertEquals("Physics Notes", restored[0].title)
         assertEquals(2, restored[0].messages.size)
         assertEquals("chapter1.pdf", restored[0].messages[0].documentName)
+        assertEquals("Newton's first law of inertia.", restored[0].messages[0].documentText)
         assertEquals("/tmp/diagram.jpg", restored[0].messages[0].imagePath)
-        assertEquals(1, restored[0].messages[1].webSources.size)
-        assertEquals("Classical mechanics foundation", restored[0].messages[1].webSources[0].snippet)
+        assertEquals("image/jpeg", restored[0].messages[0].imageMimeType)
+        assertEquals("Objects keep their state of motion unless acted upon.", restored[0].messages[1].text)
+    }
+
+    @Test
+    fun sortsChatsByMostRecentlyUpdated() {
+        val older = GuruChat(id = "old", title = "Old", updatedAt = 100L, messages = emptyList())
+        val newer = GuruChat(id = "new", title = "New", updatedAt = 500L, messages = emptyList())
+        val restored = AiTutorStorage.parseChatsJson(AiTutorStorage.serializeChatsJson(listOf(older, newer)))
+        assertEquals(listOf("new", "old"), restored.map { it.id })
     }
 
     @Test

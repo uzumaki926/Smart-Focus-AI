@@ -104,7 +104,7 @@ internal fun parseTavilyResults(responseBody: String): GuruWebSearchResponse {
     for (i in 0 until resultsArray.length()) {
         val item = resultsArray.optJSONObject(i) ?: continue
         val url = item.optString("url").trim()
-        if (url.isBlank() || !seenUrls.add(url)) continue
+        if (url.isBlank() || !isSafeExternalWebUrl(url) || !seenUrls.add(url)) continue
 
         val title = item.optString("title").trim().ifBlank { url }
         val snippet = item.optString("content")
@@ -152,7 +152,8 @@ internal fun parseDuckDuckGoResponse(
     val heading = json.optString("Heading").trim().ifBlank { query }
 
     if (abstractText.isNotBlank()) {
-        val resolvedUrl = abstractUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" }
+        val fallbackUrl = "https://duckduckgo.com/?q=$encoded"
+        val resolvedUrl = abstractUrl.takeIf { isSafeExternalWebUrl(it) } ?: fallbackUrl
         val snippet = abstractText.take(TAVILY_MAX_SNIPPET_CHARS)
         seenUrls.add(resolvedUrl)
         sources.add(GuruWebSource(title = heading, snippet = snippet, url = resolvedUrl))
@@ -170,7 +171,8 @@ internal fun parseDuckDuckGoResponse(
                 val text = item.optString("Text").trim()
                 val firstUrl = item.optString("FirstURL").trim()
                 if (text.isBlank()) continue
-                val resolvedUrl = firstUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" }
+                val fallbackUrl = "https://duckduckgo.com/?q=$encoded"
+                val resolvedUrl = firstUrl.takeIf { isSafeExternalWebUrl(it) } ?: fallbackUrl
                 if (!seenUrls.add(resolvedUrl)) continue
 
                 val title = text.substringBefore(" - ").trim().ifBlank { text }
