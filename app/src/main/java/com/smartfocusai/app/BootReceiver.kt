@@ -25,16 +25,17 @@ class BootReceiver : BroadcastReceiver() {
             scheduleDailyNotification(context, hour, minute)
         }
 
-        val expiredSummary = FocusSessionStore.reconcileIfExpired(context)
+        val expiredSummary = if (action == Intent.ACTION_BOOT_COMPLETED) {
+            FocusSessionStore.reanchorAfterReboot(context)
+        } else {
+            FocusSessionStore.reconcileIfExpired(context)
+        }
         if (expiredSummary != null) {
             FocusTimerService.showCompletionNotification(context, expiredSummary)
         } else {
             val snapshot = FocusSessionStore.getSnapshot(context)
             if (snapshot.isActive && !snapshot.isPaused && snapshot.remainingMs > 0L) {
-                FocusTimerService.scheduleCompletionAlarm(
-                    context,
-                    System.currentTimeMillis() + snapshot.remainingMs
-                )
+                FocusTimerService.scheduleCompletionAlarm(context, snapshot.remainingMs)
             }
         }
     }

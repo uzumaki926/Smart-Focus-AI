@@ -612,6 +612,44 @@ object FocusSessionStore {
         null
     }
 
+    /**
+     * Re-anchors monotonic elapsedRealtime deadlines from the persisted wall-clock end time
+     * immediately after ACTION_BOOT_COMPLETED, since elapsedRealtime resets to 0 on reboot
+     * (and could otherwise happen to exceed a small pre-reboot startRt).
+     */
+    fun reanchorAfterReboot(context: Context): FocusCompletionSummary? = reanchorAfterReboot(
+        prefs = prefs(context),
+        legacyPrefs = legacyPrefs(context),
+        nowWallMs = System.currentTimeMillis(),
+        nowRealtimeMs = SystemClock.elapsedRealtime()
+    )
+
+    internal fun reanchorAfterReboot(
+        prefs: SharedPreferences,
+        legacyPrefs: SharedPreferences? = null,
+        nowWallMs: Long,
+        nowRealtimeMs: Long
+    ): FocusCompletionSummary? = synchronized(lock) {
+        migrateLegacyIfNeeded(prefs, legacyPrefs)
+        if (!prefs.getBoolean(KEY_SESSION_ACTIVE, false)) return null
+        if (prefs.getBoolean(KEY_SESSION_PAUSED, false)) return null
+
+        val plannedSec = prefs.getInt(KEY_PLANNED_SECONDS, 60).coerceAtLeast(1)
+        val endWall = prefs.getLong(KEY_SESSION_END_MS, 0L)
+        val remMs = (endWall - nowWallMs).coerceIn(0L, plannedSec * 1000L)
+        if (remMs <= 0L) {
+            return completeSessionLocked(prefs, nowWallMs)
+        }
+        val remSec = msToRemainingSeconds(remMs)
+        val elapsedSec = (plannedSec - remSec).coerceIn(0, plannedSec)
+        prefs.edit()
+            .putInt(KEY_ACCUMULATED_FOCUSED_SEC, elapsedSec)
+            .putLong(KEY_SEGMENT_START_REALTIME_MS, nowRealtimeMs)
+            .putLong(KEY_END_REALTIME_MS, nowRealtimeMs + remMs)
+            .apply()
+        null
+    }
+
     fun setDailyGoalMinutes(context: Context, minutes: Int) {
         prefs(context).edit()
             .putInt(KEY_DAILY_GOAL_MINUTES, minutes.coerceIn(10, 600))

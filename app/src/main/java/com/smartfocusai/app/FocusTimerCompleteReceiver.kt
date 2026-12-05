@@ -10,10 +10,18 @@ import android.content.Intent
  */
 class FocusTimerCompleteReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val summary = FocusSessionStore.reconcileIfExpired(context) ?: return
-        FocusTimerService.showCompletionNotification(context, summary)
-        context.applicationContext.stopService(
-            Intent(context.applicationContext, FocusTimerService::class.java)
-        )
+        val summary = FocusSessionStore.reconcileIfExpired(context)
+        if (summary != null) {
+            FocusTimerService.showCompletionNotification(context, summary)
+            context.applicationContext.stopService(
+                Intent(context.applicationContext, FocusTimerService::class.java)
+            )
+            return
+        }
+        // If alarm delivered early, re-arm it so completion is never silently missed.
+        val snap = FocusSessionStore.getSnapshot(context)
+        if (snap.isActive && !snap.isPaused && snap.remainingMs > 0L) {
+            FocusTimerService.scheduleCompletionAlarm(context, snap.remainingMs)
+        }
     }
 }

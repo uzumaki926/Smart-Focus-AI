@@ -23,11 +23,16 @@ internal object SecurePrefs {
     private const val GCM_IV_LEN = 12
     private const val GCM_TAG_BITS = 128
     private const val ENCRYPTED_PREFIX = "v1:"
+    private const val FALLBACK_PREFIX = "p0:"
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
+        if (forceRecreate) {
+            runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+        } else {
+            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) return existing
+        }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
@@ -42,9 +47,9 @@ internal object SecurePrefs {
         return generator.generateKey()
     }
 
-    private fun encrypt(plaintext: String): String {
+    private fun encrypt(plaintext: String, forceRecreate: Boolean = false): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(forceRecreate))
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         val combined = ByteArray(iv.size + ciphertext.size)
@@ -54,6 +59,9 @@ internal object SecurePrefs {
     }
 
     private fun decrypt(encoded: String): String? {
+        if (encoded.startsWith(FALLBACK_PREFIX)) {
+            return encoded.removePrefix(FALLBACK_PREFIX)
+        }
         if (!encoded.startsWith(ENCRYPTED_PREFIX)) return encoded
         return try {
             val raw = Base64.decode(encoded.removePrefix(ENCRYPTED_PREFIX), Base64.NO_WRAP)
@@ -77,7 +85,11 @@ internal object SecurePrefs {
         val stored = try {
             encrypt(value)
         } catch (_: Exception) {
-            value
+            try {
+                encrypt(value, forceRecreate = true)
+            } catch (_: Exception) {
+                FALLBACK_PREFIX + value
+            }
         }
         securePrefs.edit().putString(key, stored).apply()
     }

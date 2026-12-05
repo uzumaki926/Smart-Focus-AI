@@ -222,4 +222,53 @@ class FocusSessionStoreTest {
         )
         assertEquals(2, snap.totalCompletedSessions)
     }
+
+    @Test
+    fun reanchorAfterRebootHandlesRemainingAndExpiredEvenWhenNewRealtimeExceedsOldStart() {
+        val prefs = InMemorySharedPreferences()
+        val t0 = wallTime(2026, 12, 5, 10, 0)
+        // Session started 10s after boot #1 for 30 minutes
+        FocusSessionStore.startSession(prefs = prefs, durationMinutes = 30, nowWallMs = t0, nowRealtimeMs = 10_000L)
+
+        // Device reboots 12 minutes later; BOOT_COMPLETED fires 15s into boot #2 (> 10s!)
+        val bootWall = t0 + 12 * 60_000L
+        val bootRt = 15_000L
+        assertNull(FocusSessionStore.reanchorAfterReboot(prefs, nowWallMs = bootWall, nowRealtimeMs = bootRt))
+
+        val snap = FocusSessionStore.getSnapshot(prefs, nowWallMs = bootWall, nowRealtimeMs = bootRt)
+        assertTrue(snap.isActive)
+        assertEquals(18 * 60, snap.remainingSeconds)
+
+        // Advancing wall clock after reboot still cannot bypass the re-anchored monotonic deadline
+        assertTrue(
+            FocusSessionStore.shouldBlockAppsNow(
+                prefs,
+                nowWallMs = bootWall + 60 * 60_000L,
+                nowRealtimeMs = bootRt + 5_000L
+            )
+        )
+
+        // Reboot AFTER the session deadline completes the session automatically
+        val expiredWall = t0 + 45 * 60_000L
+        val summary = FocusSessionStore.reanchorAfterReboot(prefs, nowWallMs = expiredWall, nowRealtimeMs = 20_000L)
+        assertNotNull(summary)
+        assertEquals(30, summary!!.minutes)
+    }
+
+    @Test
+    fun capsLocalSessionLogsAt200Entries() {
+        val prefs = InMemorySharedPreferences()
+        var wall = wallTime(2026, 12, 5, 1, 0)
+        var rt = 1_000L
+        repeat(205) {
+            FocusSessionStore.startSession(prefs = prefs, durationMinutes = 5, nowWallMs = wall, nowRealtimeMs = rt)
+            FocusSessionStore.completeSession(prefs = prefs, nowWallMs = wall + 5 * 60_000L)
+            wall += 6 * 60_000L
+            rt += 6 * 60_000L
+        }
+        val logs = FocusSessionStore.parseSessionLogs(prefs.getString(FocusSessionStore.KEY_LOCAL_SESSION_LOGS, "[]"))
+        assertEquals(200, logs.size)
+        val snap = FocusSessionStore.getSnapshot(prefs, nowWallMs = wall, nowRealtimeMs = rt)
+        assertEquals(205, snap.totalCompletedSessions)
+    }
 }

@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -88,7 +89,7 @@ class FocusTimerService : Service() {
             if (!FocusSessionStore.addExtraSeconds(appCtx, seconds)) return
             val snapshot = FocusSessionStore.getSnapshot(appCtx)
             if (snapshot.isActive && !snapshot.isPaused) {
-                scheduleCompletionAlarm(appCtx, System.currentTimeMillis() + snapshot.remainingMs)
+                scheduleCompletionAlarm(appCtx, snapshot.remainingMs)
                 if (isServiceRunning) {
                     try {
                         appCtx.startService(
@@ -213,13 +214,14 @@ class FocusTimerService : Service() {
             manager.cancel(NOTIFICATION_ID)
         }
 
-        fun scheduleCompletionAlarm(context: Context, triggerAtWallMs: Long) {
+        fun scheduleCompletionAlarm(context: Context, delayMs: Long) {
             try {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val pi = buildCompletionAlarmPendingIntent(context)
+                val triggerAtRealtime = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1000L)
                 alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    maxOf(triggerAtWallMs, System.currentTimeMillis() + 1000L),
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAtRealtime,
                     pi
                 )
             } catch (_: Exception) {
@@ -299,7 +301,7 @@ class FocusTimerService : Service() {
                     return START_NOT_STICKY
                 }
                 enterForeground(buildOngoingNotification(snapshot))
-                scheduleCompletionAlarm(this, System.currentTimeMillis() + snapshot.remainingMs)
+                scheduleCompletionAlarm(this, snapshot.remainingMs)
                 handler.removeCallbacks(timerRunnable)
                 handler.postDelayed(timerRunnable, 1000L)
             }
@@ -316,7 +318,7 @@ class FocusTimerService : Service() {
                 if (FocusSessionStore.addExtraSeconds(this, extraSec)) {
                     val snapshot = FocusSessionStore.getSnapshot(this)
                     if (snapshot.isActive && !snapshot.isPaused) {
-                        scheduleCompletionAlarm(this, System.currentTimeMillis() + snapshot.remainingMs)
+                        scheduleCompletionAlarm(this, snapshot.remainingMs)
                         if (canPostNotifications(this)) {
                             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                             manager.notify(NOTIFICATION_ID, buildOngoingNotification(snapshot))

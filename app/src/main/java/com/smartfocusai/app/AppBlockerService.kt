@@ -48,6 +48,11 @@ class AppBlockerService : AccessibilityService() {
 
         val blockMode = FocusSessionStore.getCurrentBlockMode(this)
         if (AccessibilityHelper.isPackageAllowedDuringFocus(this, packageName, blockMode)) {
+            // Reset debounce when user leaves for Home or an allowed app so bouncing right
+            // back to a blocked app triggers the shield immediately without a 1.4s loophole.
+            if (packageName != this.packageName) {
+                lastBlockedPackage = null
+            }
             return
         }
 

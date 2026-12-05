@@ -87,4 +87,24 @@ class AiProviderClientTest {
         assertTrue(parsed.contextText.contains("[2] Beta"))
         assertFalse(parsed.contextText.contains("Alpha Duplicate"))
     }
+
+    @Test
+    fun normalizesSecretKeysAndBuildsOmittedOrTruncatedDocPrompts() {
+        assertEquals("sk-abc123", normalizeSecretKey("  \"sk-abc\r\n123\"  "))
+
+        val msg = GuruChatMessage(
+            text = "",
+            isUser = true,
+            documentName = "notes.pdf",
+            documentText = "0123456789ABCDEF"
+        )
+        val omitted = buildPromptTextForAi(msg, includeDocumentBody = false)
+        assertTrue(omitted.contains("notes.pdf"))
+        assertTrue(omitted.contains("omitted"))
+        assertFalse(omitted.contains("0123456789"))
+
+        val truncated = buildPromptTextForAi(msg, includeDocumentBody = true, docCharBudget = 8)
+        assertTrue(truncated.contains("01234567"))
+        assertTrue(truncated.contains("truncated for context window"))
+    }
 }

@@ -73,4 +73,37 @@ class GuruDocumentReaderTest {
     fun throwsOnBlankExtractedText() {
         finalizeExtractedText("   \u0000 \n\n  ")
     }
+
+    @Test
+    fun ignoresDocxFieldCodesOutsideTextTags() {
+        val xml = """
+            <w:document>
+              <w:body>
+                <w:p>
+                  <w:r><w:instrText>HYPERLINK "https://example.com"</w:instrText></w:r>
+                  <w:r><w:t>Visible heading</w:t></w:r>
+                </w:p>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+        val (raw, truncated) = extractDocxTextFromStream(
+            inputStream = ByteArrayInputStream(buildDocxBytes(xml)),
+            parserFactory = { KXmlParser() }
+        )
+        assertFalse(truncated)
+        assertEquals("Visible heading", finalizeExtractedText(raw, truncated))
+    }
+
+    @Test
+    fun extractsBoundedPlainTextWithExactTruncation() {
+        val tmp = java.io.File.createTempFile("guru-txt-test", ".txt")
+        try {
+            tmp.writeText("HelloWorld".repeat(20), Charsets.UTF_8)
+            val (text, truncated) = extractBoundedPlainText(tmp, maxChars = 42)
+            assertTrue(truncated)
+            assertEquals(42, text.length)
+        } finally {
+            tmp.delete()
+        }
+    }
 }
