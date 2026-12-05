@@ -289,7 +289,7 @@ object AiDelegationOverlayManager {
                         layoutInDisplayCutoutMode =
                             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     }
-                    title = "SmartFocusAiSeamlessCover"
+                    this.title = "SmartFocusAiSeamlessCover"
                 }
 
                 wm.addView(container, params)
