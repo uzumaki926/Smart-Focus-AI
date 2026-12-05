@@ -9,17 +9,24 @@ class AppBlockerService : AccessibilityService() {
 
     private var lastBlockedPackage: String? = null
     private var lastBlockedRealtimeMs: Long = 0L
+    private var lastTimerSnapRealtimeMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         AccessibilityHelper.invalidateAllowlistCache()
         lastBlockedPackage = null
         lastBlockedRealtimeMs = 0L
+        lastTimerSnapRealtimeMs = 0L
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            return
+        }
 
         val packageName = event.packageName?.toString()?.trim().orEmpty()
         if (packageName.isEmpty()) return
@@ -28,7 +35,8 @@ class AppBlockerService : AccessibilityService() {
         val className = event.className?.toString().orEmpty()
         if (className.endsWith("Toast\$TN") ||
             className.contains("InputMethod", ignoreCase = true) ||
-            className.endsWith("PopupWindow\$PopupDecorView")
+            className.endsWith("PopupWindow\$PopupDecorView") ||
+            className.contains("VolumeDialog", ignoreCase = true)
         ) {
             return
         }
@@ -47,38 +55,42 @@ class AppBlockerService : AccessibilityService() {
         }
 
         val blockMode = FocusSessionStore.getCurrentBlockMode(this)
-        if (AccessibilityHelper.isPackageAllowedDuringFocus(this, packageName, blockMode)) {
-            // Reset debounce when user leaves for Home or an allowed app so bouncing right
-            // back to a blocked app triggers the shield immediately without a 1.4s loophole.
-            if (packageName != this.packageName) {
-                lastBlockedPackage = null
-            }
-            return
-        }
+        val action = AccessibilityHelper.evaluatePackageDuringFocus(
+            context = this,
+            packageName = packageName,
+            className = className,
+            blockMode = blockMode
+        )
 
         val nowRt = SystemClock.elapsedRealtime()
-        if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 1400L) {
-            return
-        }
+        when (action) {
+            PackageLockAction.ALLOW -> {
+                // Reset debounce when user enters our app or an allowed app (Phone/SMS/Contacts/Slot)
+                // so bouncing right back to a blocked app triggers immediately without a loophole.
+                if (packageName != "com.android.systemui" && packageName != "android") {
+                    lastBlockedPackage = null
+                }
+            }
 
-        lastBlockedPackage = packageName
-        lastBlockedRealtimeMs = nowRt
+            PackageLockAction.RETURN_TO_TIMER -> {
+                // User pressed Home or opened Recents/Overview — snap directly back to Focus Timer!
+                lastBlockedPackage = null
+                if ((nowRt - lastTimerSnapRealtimeMs) < 350L) return
+                lastTimerSnapRealtimeMs = nowRt
+                FocusTimerService.bringFocusTimerToFront(this)
+            }
 
-        val attemptCount = FocusSessionStore.recordBlockedAttempt(this, packageName)
-        FocusTimerService.refreshNotificationIfRunning(this)
+            PackageLockAction.BLOCK_WITH_SHIELD -> {
+                if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 900L) {
+                    return
+                }
+                lastBlockedPackage = packageName
+                lastBlockedRealtimeMs = nowRt
 
-        val blockIntent = Intent(this, FocusBlockActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-            )
-            putExtra(FocusBlockActivity.EXTRA_BLOCKED_PACKAGE, packageName)
-            putExtra(FocusBlockActivity.EXTRA_ATTEMPT_COUNT, attemptCount)
-        }
-        try {
-            startActivity(blockIntent)
-        } catch (_: Exception) {
+                val attemptCount = FocusSessionStore.recordBlockedAttempt(this, packageName)
+                FocusTimerService.refreshNotificationIfRunning(this)
+                FocusTimerService.launchBlockShield(this, packageName, attemptCount)
+            }
         }
     }
 

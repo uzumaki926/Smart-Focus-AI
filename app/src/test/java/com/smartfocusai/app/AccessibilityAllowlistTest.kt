@@ -1,5 +1,6 @@
 package com.smartfocusai.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,65 +10,155 @@ class AccessibilityAllowlistTest {
     private val selfPkg = "com.smartfocusai.app"
     private val slots = setOf("com.notion.id", "com.anki.droid")
     private val dynamicEssentials = setOf(
-        "com.custom.oem.launcher",
         "com.custom.keyboard.ime",
-        "com.custom.oem.dialer"
+        "com.custom.oem.dialer",
+        "com.custom.oem.sms",
+        "com.custom.oem.contacts"
+    )
+    private val dynamicLaunchers = setOf(
+        "com.custom.oem.launcher"
     )
 
     @Test
-    fun alwaysAllowsSelfSystemLaunchersKeyboardsAndDialers() {
+    fun alwaysAllowsSelfDialerSmsContactsEmergencyKeyboardsAndPickers() {
         val safePackages = listOf(
             selfPkg,
             "com.android.systemui",
-            "com.android.settings",
             "com.google.android.permissioncontroller",
-            "com.google.android.apps.nexuslauncher",
-            "com.sec.android.app.launcher",
+            "com.google.android.documentsui",
+            "com.google.android.providers.media.module",
             "com.google.android.inputmethod.latin",
             "com.samsung.android.honeyboard",
             "com.samsung.android.dialer",
+            "com.google.android.dialer",
+            "com.android.incallui",
             "com.android.emergency",
-            "com.custom.oem.launcher",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.miui.mms",
+            "com.google.android.contacts",
+            "com.samsung.android.app.contacts",
+            "com.miui.contacts",
+            "com.android.contacts",
             "com.custom.keyboard.ime",
-            "com.custom.oem.dialer"
+            "com.custom.oem.dialer",
+            "com.custom.oem.sms",
+            "com.custom.oem.contacts"
         )
 
         safePackages.forEach { pkg ->
-            assertTrue(
-                "Expected $pkg to be allowed in ALLOWLIST_SLOTS",
-                PackageAllowlistPolicy.isAllowed(pkg, selfPkg, FocusBlockMode.ALLOWLIST_SLOTS, slots, dynamicEssentials)
+            assertEquals(
+                "Expected $pkg to be ALLOW in ALLOWLIST_SLOTS",
+                PackageLockAction.ALLOW,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.ALLOWLIST_SLOTS,
+                    slotPackages = slots,
+                    dynamicEssentialPackages = dynamicEssentials,
+                    launcherPackages = dynamicLaunchers
+                )
             )
-            assertTrue(
-                "Expected $pkg to be allowed in DEEP_LOCK",
-                PackageAllowlistPolicy.isAllowed(pkg, selfPkg, FocusBlockMode.DEEP_LOCK, slots, dynamicEssentials)
+            assertEquals(
+                "Expected $pkg to be ALLOW in DEEP_LOCK",
+                PackageLockAction.ALLOW,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.DEEP_LOCK,
+                    slotPackages = slots,
+                    dynamicEssentialPackages = dynamicEssentials,
+                    launcherPackages = dynamicLaunchers
+                )
             )
         }
     }
 
     @Test
-    fun slotAppsAllowedOnlyInAllowlistModeNotDeepLock() {
-        assertTrue(
-            PackageAllowlistPolicy.isAllowed("com.notion.id", selfPkg, FocusBlockMode.ALLOWLIST_SLOTS, slots, dynamicEssentials)
+    fun snapsHomeLaunchersAndRecentsBackToFocusTimer() {
+        val launchers = listOf(
+            "com.google.android.apps.nexuslauncher",
+            "com.sec.android.app.launcher",
+            "com.miui.home",
+            "com.realme.launcher",
+            "com.bbk.launcher2",
+            "com.custom.oem.launcher"
         )
-        assertFalse(
-            PackageAllowlistPolicy.isAllowed("com.notion.id", selfPkg, FocusBlockMode.DEEP_LOCK, slots, dynamicEssentials)
+        launchers.forEach { pkg ->
+            assertEquals(
+                "Expected launcher $pkg to RETURN_TO_TIMER",
+                PackageLockAction.RETURN_TO_TIMER,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.ALLOWLIST_SLOTS,
+                    slotPackages = slots,
+                    dynamicEssentialPackages = dynamicEssentials,
+                    launcherPackages = dynamicLaunchers
+                )
+            )
+        }
+
+        // SystemUI Recents / Overview window must also snap back to timer
+        assertEquals(
+            PackageLockAction.RETURN_TO_TIMER,
+            PackageAllowlistPolicy.evaluate(
+                packageName = "com.android.systemui",
+                className = "com.android.systemui.recents.RecentsActivity",
+                selfPackage = selfPkg,
+                blockMode = FocusBlockMode.ALLOWLIST_SLOTS,
+                slotPackages = slots,
+                dynamicEssentialPackages = dynamicEssentials,
+                launcherPackages = dynamicLaunchers
+            )
         )
     }
 
     @Test
-    fun blocksUnselectedDistractingAppsInBothModes() {
+    fun slotAppsAllowedOnlyInAllowlistModeNotDeepLock() {
+        assertTrue(
+            PackageAllowlistPolicy.isAllowed(
+                "com.notion.id", selfPkg, FocusBlockMode.ALLOWLIST_SLOTS, slots, dynamicEssentials, dynamicLaunchers
+            )
+        )
+        assertFalse(
+            PackageAllowlistPolicy.isAllowed(
+                "com.notion.id", selfPkg, FocusBlockMode.DEEP_LOCK, slots, dynamicEssentials, dynamicLaunchers
+            )
+        )
+    }
+
+    @Test
+    fun blocksDistractingAppsAndSettingsInBothModes() {
         val blocked = listOf(
             "com.instagram.android",
             "com.google.android.youtube",
             "com.facebook.katana",
-            "com.reddit.frontpage"
+            "com.reddit.frontpage",
+            "com.android.settings"
         )
         blocked.forEach { pkg ->
-            assertFalse(
-                PackageAllowlistPolicy.isAllowed(pkg, selfPkg, FocusBlockMode.ALLOWLIST_SLOTS, slots, dynamicEssentials)
+            assertEquals(
+                PackageLockAction.BLOCK_WITH_SHIELD,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.ALLOWLIST_SLOTS,
+                    slotPackages = slots,
+                    dynamicEssentialPackages = dynamicEssentials,
+                    launcherPackages = dynamicLaunchers
+                )
             )
-            assertFalse(
-                PackageAllowlistPolicy.isAllowed(pkg, selfPkg, FocusBlockMode.DEEP_LOCK, slots, dynamicEssentials)
+            assertEquals(
+                PackageLockAction.BLOCK_WITH_SHIELD,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.DEEP_LOCK,
+                    slotPackages = slots,
+                    dynamicEssentialPackages = dynamicEssentials,
+                    launcherPackages = dynamicLaunchers
+                )
             )
         }
     }

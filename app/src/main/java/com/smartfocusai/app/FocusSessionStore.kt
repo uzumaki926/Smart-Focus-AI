@@ -671,6 +671,38 @@ object FocusSessionStore {
             .apply()
     }
 
+    @Volatile
+    private var lastAllowedLaunchRealtimeMs: Long = 0L
+
+    /**
+     * Marks an intentional launch of an allowed external app (Dialer, SMS, Contacts, or a Study Slot)
+     * so MainActivity does not immediately pull the user back when onUserLeaveHint fires.
+     */
+    fun markAllowedExternalLaunch(nowRealtimeMs: Long = SystemClock.elapsedRealtime()) {
+        lastAllowedLaunchRealtimeMs = nowRealtimeMs
+    }
+
+    fun consumeAllowedExternalLaunch(
+        windowMs: Long = 3_500L,
+        nowRealtimeMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        val ts = lastAllowedLaunchRealtimeMs
+        if (ts <= 0L) return false
+        val valid = (nowRealtimeMs - ts) in 0L..windowMs
+        lastAllowedLaunchRealtimeMs = 0L
+        return valid
+    }
+
+    fun enableBlockingForActiveSession(context: Context, blockedAppsCount: Int = 0) {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_SESSION_ACTIVE, false)) return
+        val editor = p.edit().putBoolean(KEY_BLOCKING_ENABLED, true)
+        if (blockedAppsCount > 0) {
+            editor.putInt(KEY_SESSION_BLOCKED_APPS_COUNT, blockedAppsCount)
+        }
+        editor.apply()
+    }
+
     fun clearCompletedBanner(context: Context) {
         prefs(context).edit()
             .putBoolean(KEY_COMPLETED_BANNER_PENDING, false)

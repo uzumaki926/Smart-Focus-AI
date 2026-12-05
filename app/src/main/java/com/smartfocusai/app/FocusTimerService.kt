@@ -7,6 +7,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -245,10 +247,121 @@ class FocusTimerService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
+
+        /**
+         * Snaps the Focus Timer screen (MainActivity) back to the foreground when the user tries
+         * to leave to Home or Recents during an active locked Focus session.
+         */
+        fun bringFocusTimerToFront(context: Context) {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+                putExtra("open_tab", "Focus")
+            }
+            try {
+                appCtx.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    PendingIntent.getActivity(
+                        appCtx,
+                        9101,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    ).send()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        /**
+         * Displays the FocusBlockActivity lock shield immediately over a non-allowed app.
+         */
+        fun launchBlockShield(context: Context, packageName: String, attemptCount: Int) {
+            val appCtx = context.applicationContext
+            val blockIntent = Intent(appCtx, FocusBlockActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+                putExtra(FocusBlockActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+                putExtra(FocusBlockActivity.EXTRA_ATTEMPT_COUNT, attemptCount)
+            }
+            try {
+                appCtx.startActivity(blockIntent)
+            } catch (_: Exception) {
+                bringFocusTimerToFront(appCtx)
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var inForeground = false
+    private var lastWatchdogPkg: String? = null
+    private var lastWatchdogActionRt: Long = 0L
+
+    private fun enforceForegroundWatchdog(snapshot: FocusSessionSnapshot) {
+        if (!snapshot.blockingEnabled) return
+        if (!DigitalWellbeingUsage.hasUsagePermission(this)) return
+        try {
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
+            val now = System.currentTimeMillis()
+            val events = usm.queryEvents(now - 2_500L, now) ?: return
+            val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            val event = UsageEvents.Event()
+            var latestPkg: String? = null
+            var latestCls = ""
+            var latestTs = 0L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == resumedType && event.timeStamp >= latestTs) {
+                    latestTs = event.timeStamp
+                    latestPkg = event.packageName
+                    latestCls = event.className.orEmpty()
+                }
+            }
+            val pkg = latestPkg?.trim().orEmpty()
+            if (pkg.isEmpty()) return
+            val action = AccessibilityHelper.evaluatePackageDuringFocus(
+                context = this,
+                packageName = pkg,
+                className = latestCls,
+                blockMode = snapshot.blockMode
+            )
+            val nowRt = SystemClock.elapsedRealtime()
+            when (action) {
+                PackageLockAction.ALLOW -> {
+                    lastWatchdogPkg = null
+                }
+                PackageLockAction.RETURN_TO_TIMER -> {
+                    if (nowRt - lastWatchdogActionRt >= 900L) {
+                        lastWatchdogActionRt = nowRt
+                        lastWatchdogPkg = pkg
+                        bringFocusTimerToFront(this)
+                    }
+                }
+                PackageLockAction.BLOCK_WITH_SHIELD -> {
+                    if (lastWatchdogPkg != pkg || (nowRt - lastWatchdogActionRt) >= 1_800L) {
+                        lastWatchdogActionRt = nowRt
+                        lastWatchdogPkg = pkg
+                        launchBlockShield(this, pkg, snapshot.sessionBlockedAttempts.coerceAtLeast(1))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     private val timerRunnable = object : Runnable {
         override fun run() {
@@ -268,6 +381,8 @@ class FocusTimerService : Service() {
                 stopForegroundAndSelf()
                 return
             }
+
+            enforceForegroundWatchdog(snapshot)
 
             if (canPostNotifications(this@FocusTimerService)) {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -1,0 +1,1595 @@
+package com.smartfocusai.app
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal sealed class GuruMdBlock {
+    data class Heading(val level: Int, val text: String) : GuruMdBlock()
+    data class Paragraph(val text: String) : GuruMdBlock()
+    data class BulletItem(val text: String, val indentLevel: Int = 0) : GuruMdBlock()
+    data class NumberedItem(val number: String, val text: String, val indentLevel: Int = 0) : GuruMdBlock()
+    data class CodeBlock(val language: String, val code: String) : GuruMdBlock()
+    data class MathBlock(val raw: String, val formattedLines: List<String>) : GuruMdBlock()
+    data class BlockQuote(val text: String) : GuruMdBlock()
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : GuruMdBlock()
+    data object Divider : GuruMdBlock()
+}
+
+internal data class StackedFraction(
+    val prefix: String,
+    val numerator: String,
+    val denominator: String,
+    val suffix: String
+)
+
+internal object GuruMathAndMarkdown {
+
+    private val superscriptMap = mapOf(
+        '0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴',
+        '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹',
+        '+' to '⁺', '-' to '⁻', '−' to '⁻', '=' to '⁼', '(' to '⁽', ')' to '⁾',
+        'n' to 'ⁿ', 'i' to 'ⁱ',
+        'a' to 'ᵃ', 'b' to 'ᵇ', 'c' to 'ᶜ', 'd' to 'ᵈ', 'e' to 'ᵉ',
+        'f' to 'ᶠ', 'g' to 'ᵍ', 'h' to 'ʰ', 'j' to 'ʲ', 'k' to 'ᵏ',
+        'l' to 'ˡ', 'm' to 'ᵐ', 'o' to 'ᵒ', 'p' to 'ᵖ', 'r' to 'ʳ',
+        's' to 'ˢ', 't' to 'ᵗ', 'u' to 'ᵘ', 'v' to 'ᵛ', 'w' to 'ʷ',
+        'x' to 'ˣ', 'y' to 'ʸ', 'z' to 'ᶻ'
+    )
+
+    private val subscriptMap = mapOf(
+        '0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄',
+        '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉',
+        '+' to '₊', '-' to '₋', '−' to '₋', '=' to '₌', '(' to '₍', ')' to '₎',
+        'a' to 'ₐ', 'e' to 'ₑ', 'h' to 'ₕ', 'i' to 'ᵢ', 'j' to 'ⱼ',
+        'k' to 'ₖ', 'l' to 'ₗ', 'm' to 'ₘ', 'n' to 'ₙ', 'o' to 'ₒ',
+        'p' to 'ₚ', 'r' to 'ᵣ', 's' to 'ₛ', 't' to 'ₜ', 'u' to 'ᵤ',
+        'v' to 'ᵥ', 'x' to 'ₓ'
+    )
+
+    private val commonFractions = mapOf(
+        ("1" to "2") to "½",
+        ("1" to "3") to "⅓",
+        ("2" to "3") to "⅔",
+        ("1" to "4") to "¼",
+        ("3" to "4") to "¾",
+        ("1" to "5") to "⅕",
+        ("2" to "5") to "⅖",
+        ("3" to "5") to "⅗",
+        ("4" to "5") to "⅘",
+        ("1" to "6") to "⅙",
+        ("5" to "6") to "⅚",
+        ("1" to "8") to "⅛",
+        ("3" to "8") to "⅜",
+        ("5" to "8") to "⅝",
+        ("7" to "8") to "⅞"
+    )
+
+    private val latexSymbols = linkedMapOf(
+        // Multi-letter arrows & relations first (longest match safety)
+        "\\Longleftrightarrow" to "⟺",
+        "\\Longrightarrow" to "⟹",
+        "\\Longleftarrow" to "⟸",
+        "\\leftrightarrow" to "↔",
+        "\\Leftrightarrow" to "⇔",
+        "\\longrightarrow" to "→",
+        "\\longleftarrow" to "←",
+        "\\rightarrow" to "→",
+        "\\leftarrow" to "←",
+        "\\Rightarrow" to "⇒",
+        "\\Leftarrow" to "⇐",
+        "\\implies" to "⇒",
+        "\\iff" to "⇔",
+        "\\uparrow" to "↑",
+        "\\downarrow" to "↓",
+        "\\to" to "→",
+        "\\mapsto" to "↦",
+        // Logic & sets
+        "\\therefore" to "∴",
+        "\\because" to "∵",
+        "\\subseteq" to "⊆",
+        "\\supseteq" to "⊇",
+        "\\emptyset" to "∅",
+        "\\varnothing" to "∅",
+        "\\subset" to "⊂",
+        "\\supset" to "⊃",
+        "\\notin" to "∉",
+        "\\forall" to "∀",
+        "\\exists" to "∃",
+        "\\in" to "∈",
+        "\\cup" to "∪",
+        "\\cap" to "∩",
+        "\\neg" to "¬",
+        "\\land" to "∧",
+        "\\lor" to "∨",
+        // Relations & operators
+        "\\parallel" to "∥",
+        "\\triangle" to "△",
+        "\\propto" to "∝",
+        "\\approx" to "≈",
+        "\\equiv" to "≡",
+        "\\simeq" to "≃",
+        "\\cong" to "≅",
+        "\\infty" to "∞",
+        "\\times" to "×",
+        "\\cdot" to "·",
+        "\\bullet" to "•",
+        "\\star" to "⋆",
+        "\\circ" to "°",
+        "\\degree" to "°",
+        "\\angle" to "∠",
+        "\\perp" to "⊥",
+        "\\prime" to "′",
+        "\\div" to "÷",
+        "\\pm" to "±",
+        "\\mp" to "∓",
+        "\\leq" to "≤",
+        "\\geq" to "≥",
+        "\\neq" to "≠",
+        "\\le" to "≤",
+        "\\ge" to "≥",
+        "\\ne" to "≠",
+        "\\ll" to "≪",
+        "\\gg" to "≫",
+        "\\sim" to "∼",
+        // Calculus & big operators
+        "\\partial" to "∂",
+        "\\nabla" to "∇",
+        "\\iiint" to "∭",
+        "\\iint" to "∬",
+        "\\oint" to "∮",
+        "\\prod" to "∏",
+        "\\sum" to "∑",
+        "\\int" to "∫",
+        // Dots & punctuation
+        "\\cdots" to "⋯",
+        "\\ldots" to "…",
+        "\\vdots" to "⋮",
+        "\\ddots" to "⋱",
+        "\\dots" to "…",
+        "\\quad" to "  ",
+        "\\qquad" to "    ",
+        // Greek uppercase
+        "\\Upsilon" to "Υ",
+        "\\Epsilon" to "Ε",
+        "\\Omicron" to "Ο",
+        "\\Lambda" to "Λ",
+        "\\Gamma" to "Γ",
+        "\\Delta" to "Δ",
+        "\\Theta" to "Θ",
+        "\\Sigma" to "Σ",
+        "\\Omega" to "Ω",
+        "\\Alpha" to "Α",
+        "\\Beta" to "Β",
+        "\\Zeta" to "Ζ",
+        "\\Iota" to "Ι",
+        "\\Kappa" to "Κ",
+        "\\Phi" to "Φ",
+        "\\Psi" to "Ψ",
+        "\\Eta" to "Η",
+        "\\Rho" to "Ρ",
+        "\\Tau" to "Τ",
+        "\\Chi" to "Χ",
+        "\\Pi" to "Π",
+        "\\Xi" to "Ξ",
+        "\\Mu" to "Μ",
+        "\\Nu" to "Ν",
+        // Greek lowercase
+        "\\varepsilon" to "ε",
+        "\\vartheta" to "θ",
+        "\\varphi" to "φ",
+        "\\varrho" to "ρ",
+        "\\varsigma" to "ς",
+        "\\varpi" to "ϖ",
+        "\\upsilon" to "υ",
+        "\\epsilon" to "ε",
+        "\\omicron" to "ο",
+        "\\lambda" to "λ",
+        "\\alpha" to "α",
+        "\\gamma" to "γ",
+        "\\delta" to "δ",
+        "\\theta" to "θ",
+        "\\kappa" to "κ",
+        "\\sigma" to "σ",
+        "\\omega" to "ω",
+        "\\beta" to "β",
+        "\\zeta" to "ζ",
+        "\\iota" to "ι",
+        "\\eta" to "η",
+        "\\rho" to "ρ",
+        "\\tau" to "τ",
+        "\\phi" to "φ",
+        "\\chi" to "χ",
+        "\\psi" to "ψ",
+        "\\pi" to "π",
+        "\\mu" to "μ",
+        "\\nu" to "ν",
+        "\\xi" to "ξ",
+        // Number sets & special
+        "\\hbar" to "ℏ",
+        "\\ell" to "ℓ",
+        "\\Re" to "ℝ",
+        "\\Im" to "ℑ",
+        // Common math functions
+        "\\arcsin" to "arcsin",
+        "\\arccos" to "arccos",
+        "\\arctan" to "arctan",
+        "\\sinh" to "sinh",
+        "\\cosh" to "cosh",
+        "\\tanh" to "tanh",
+        "\\cosec" to "cosec",
+        "\\sin" to "sin",
+        "\\cos" to "cos",
+        "\\tan" to "tan",
+        "\\cot" to "cot",
+        "\\sec" to "sec",
+        "\\csc" to "csc",
+        "\\log" to "log",
+        "\\lim" to "lim",
+        "\\exp" to "exp",
+        "\\max" to "max",
+        "\\min" to "min",
+        "\\det" to "det",
+        "\\gcd" to "gcd",
+        "\\mod" to "mod",
+        "\\ln" to "ln"
+    )
+
+    private val decorativeSpamRegex = Regex("""^[=~*_─━]{4,}\s*$""")
+    private val hrRegex = Regex("""^(\s*[-*_]\s*){3,}$""")
+    private val headingRegex = Regex("""^(#{1,6})\s+(.*)$""")
+    private val bulletRegex = Regex("""^(\s*)[-*•+]\s+(.*)$""")
+    private val numberedRegex = Regex("""^(\s*)(\d{1,3}[.)])\s+(.*)$""")
+    private val tableSepRegex = Regex("""^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$""")
+
+    /** Reads a balanced `{...}` group starting at [openBraceIdx]; returns (inner, nextIdxAfterClose). */
+    private fun readBraceGroup(s: String, openBraceIdx: Int): Pair<String, Int>? {
+        if (openBraceIdx >= s.length || s[openBraceIdx] != '{') return null
+        var depth = 0
+        var i = openBraceIdx
+        while (i < s.length) {
+            when (s[i]) {
+                '\\' -> i += 2
+                '{' -> {
+                    depth++
+                    i++
+                }
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        return s.substring(openBraceIdx + 1, i) to (i + 1)
+                    }
+                    i++
+                }
+                else -> i++
+            }
+        }
+        return s.substring(openBraceIdx + 1) to s.length
+    }
+
+    private fun skipSpaces(s: String, start: Int): Int {
+        var i = start
+        while (i < s.length && s[i] == ' ') i++
+        return i
+    }
+
+    /**
+     * Tries to parse a standalone formula line containing a single top-level `\frac{num}{den}`
+     * (e.g., `x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`) into a clean visual stacked fraction.
+     */
+    fun tryExtractStackedFraction(rawLine: String): StackedFraction? {
+        val trimmed = rawLine.trim()
+            .removePrefix("$$").removeSuffix("$$")
+            .removePrefix("\\[").removeSuffix("\\]")
+            .trim()
+        val match = Regex("""\\d?t?frac\b""").find(trimmed) ?: return null
+        // Only stack when there's a single main fraction or top-level fraction without unbalanced prefix
+        val prefixRaw = trimmed.substring(0, match.range.first)
+        if (prefixRaw.count { it == '{' } != prefixRaw.count { it == '}' }) return null
+        val numStart = skipSpaces(trimmed, match.range.last + 1)
+        val (numRaw, afterNum) = readBraceGroup(trimmed, numStart) ?: return null
+        val denStart = skipSpaces(trimmed, afterNum)
+        val (denRaw, afterDen) = readBraceGroup(trimmed, denStart) ?: return null
+        val suffixRaw = trimmed.substring(afterDen)
+
+        // Skip stacking tiny common fractions like 1/2
+        if (commonFractions.containsKey(numRaw.trim() to denRaw.trim()) && prefixRaw.isBlank() && suffixRaw.isBlank()) {
+            return null
+        }
+        // Avoid stacking if suffix also contains another top-level \frac (inline reads better)
+        if (Regex("""\\d?t?frac\b""").containsMatchIn(suffixRaw)) return null
+
+        val numFormatted = formatMathExpression(numRaw)
+        val denFormatted = formatMathExpression(denRaw)
+        if (numFormatted.isBlank() || denFormatted.isBlank()) return null
+
+        return StackedFraction(
+            prefix = formatMathExpression(prefixRaw),
+            numerator = numFormatted,
+            denominator = denFormatted,
+            suffix = formatMathExpression(suffixRaw)
+        )
+    }
+
+    private fun toUnicodeSuperscript(text: String): String? {
+        if (text.isEmpty()) return ""
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            if (ch == ' ') continue
+            val mapped = superscriptMap[ch] ?: return null
+            sb.append(mapped)
+        }
+        return sb.toString()
+    }
+
+    private fun toUnicodeSubscript(text: String): String? {
+        if (text.isEmpty()) return ""
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            if (ch == ' ') continue
+            val mapped = subscriptMap[ch] ?: return null
+            sb.append(mapped)
+        }
+        return sb.toString()
+    }
+
+    private fun wrapIfCompound(expr: String): String {
+        val t = expr.trim()
+        if (t.length <= 1) return t
+        val hasOuterParens = t.startsWith('(') && t.endsWith(')')
+        if (hasOuterParens) return t
+        val needsParens = t.any { it == '+' || it == '-' || it == '−' || it == '±' || it == ' ' || it == '/' || it == '÷' }
+        return if (needsParens) "($t)" else t
+    }
+
+    /**
+     * Converts raw LaTeX / messy formula expressions into crisp, readable Unicode math.
+     */
+    fun formatMathExpression(raw: String): String {
+        var s = raw.trim()
+        if (s.isEmpty()) return ""
+
+        // Strip enclosing environments like \begin{aligned}...\end{aligned}
+        s = s.replace(Regex("""\\begin\{[^}]*\}"""), "")
+            .replace(Regex("""\\end\{[^}]*\}"""), "")
+            .replace("\\\\", "\n")
+            .replace("&=", " = ")
+            .replace("&", "  ")
+
+        // Remove spacing/sizing directives
+        s = s.replace(Regex("""\\(left|right|big|Big|bigg|Bigg|displaystyle|textstyle|scriptstyle|limits|nolimits)\b"""), "")
+            .replace("\\,", " ")
+            .replace("\\;", " ")
+            .replace("\\:", " ")
+            .replace("\\!", "")
+            .replace("\\ ", " ")
+            .replace("~", " ")
+            .replace("\\%", "%")
+            .replace("\\$", "$")
+            .replace("\\{", "{")
+            .replace("\\}", "}")
+            .replace("\\_", "_")
+
+        // Unwrap text/font commands recursively (\text{...}, \mathrm{...}, \mathbf{...}, etc.)
+        val unwrapCmd = Regex("""\\(text|textbf|textit|textrm|mathrm|mathbf|mathit|mathsf|mathtt|mathcal|mathbb|operatorname|boldsymbol|boxed)\s*\{""")
+        var guard = 0
+        while (guard++ < 25) {
+            val m = unwrapCmd.find(s) ?: break
+            val braceIdx = m.range.last
+            val group = readBraceGroup(s, braceIdx) ?: break
+            val cmd = m.groupValues[1]
+            val inner = if (cmd == "mathbb") {
+                when (group.first.trim()) {
+                    "R" -> "ℝ"
+                    "N" -> "ℕ"
+                    "Z" -> "ℤ"
+                    "Q" -> "ℚ"
+                    "C" -> "ℂ"
+                    else -> group.first
+                }
+            } else {
+                group.first
+            }
+            s = s.substring(0, m.range.first) + inner + s.substring(group.second)
+        }
+
+        // Convert accents (\vec{x}, \hat{i}, \bar{x}, \overline{AB})
+        val accentCmd = Regex("""\\(vec|hat|bar|overline|tilde|dot)\s*\{""")
+        guard = 0
+        while (guard++ < 20) {
+            val m = accentCmd.find(s) ?: break
+            val group = readBraceGroup(s, m.range.last) ?: break
+            val inner = formatMathExpression(group.first)
+            val decorated = when (m.groupValues[1]) {
+                "vec" -> if (inner.length == 1) "${inner}\u20D7" else "vec($inner)"
+                "hat" -> "${inner}\u0302"
+                "bar", "overline" -> if (inner.length == 1) "${inner}\u0304" else "(${inner})\u0304"
+                "tilde" -> if (inner.length == 1) "${inner}\u0303" else "~$inner"
+                "dot" -> if (inner.length == 1) "${inner}\u0307" else inner
+                else -> inner
+            }
+            s = s.substring(0, m.range.first) + decorated + s.substring(group.second)
+        }
+
+        // Replace \frac{a}{b} / \dfrac{a}{b} / \tfrac{a}{b}
+        val fracCmd = Regex("""\\d?t?frac\b""")
+        guard = 0
+        while (guard++ < 30) {
+            val m = fracCmd.find(s) ?: break
+            val numStart = skipSpaces(s, m.range.last + 1)
+            val numGroup = readBraceGroup(s, numStart) ?: break
+            val denStart = skipSpaces(s, numGroup.second)
+            val denGroup = readBraceGroup(s, denStart) ?: break
+
+            val num = formatMathExpression(numGroup.first)
+            val den = formatMathExpression(denGroup.first)
+            val replacement = commonFractions[num to den]
+                ?: "${wrapIfCompound(num)} / ${wrapIfCompound(den)}"
+            s = s.substring(0, m.range.first) + replacement + s.substring(denGroup.second)
+        }
+
+        // Replace \sqrt[n]{x} and \sqrt{x}
+        val sqrtCmd = Regex("""\\sqrt\b""")
+        guard = 0
+        while (guard++ < 25) {
+            val m = sqrtCmd.find(s) ?: break
+            var cursor = skipSpaces(s, m.range.last + 1)
+            var rootPrefix = "√"
+            if (cursor < s.length && s[cursor] == '[') {
+                val close = s.indexOf(']', cursor + 1)
+                if (close > cursor) {
+                    val rootIndex = formatMathExpression(s.substring(cursor + 1, close)).trim()
+                    rootPrefix = when (rootIndex) {
+                        "2" -> "√"
+                        "3" -> "∛"
+                        "4" -> "∜"
+                        else -> (toUnicodeSuperscript(rootIndex) ?: rootIndex) + "√"
+                    }
+                    cursor = skipSpaces(s, close + 1)
+                }
+            }
+            val bodyGroup = readBraceGroup(s, cursor)
+            if (bodyGroup != null) {
+                val inner = formatMathExpression(bodyGroup.first)
+                val formatted = if (inner.length == 1 && inner[0].isLetterOrDigit()) {
+                    "$rootPrefix$inner"
+                } else {
+                    "$rootPrefix($inner)"
+                }
+                s = s.substring(0, m.range.first) + formatted + s.substring(bodyGroup.second)
+            } else {
+                s = s.substring(0, m.range.first) + rootPrefix + s.substring(m.range.last + 1)
+            }
+        }
+
+        // Replace common `^\circ` / `^{\circ}` directly with degree symbol before symbol pass
+        s = s.replace("^{\\circ}", "°")
+            .replace("^\\circ", "°")
+            .replace("^{\\degree}", "°")
+            .replace("^\\degree", "°")
+
+        // Replace LaTeX symbol commands on word boundaries (avoid corrupting longer words)
+        for ((cmd, uni) in latexSymbols) {
+            val escaped = Regex.escape(cmd)
+            s = s.replace(Regex("$escaped(?![A-Za-z])"), uni)
+        }
+
+        // Convert superscripts ^{...} and ^x
+        s = replaceScriptGroups(s, '^', ::toUnicodeSuperscript)
+        // Convert subscripts _{...} and _x
+        s = replaceScriptGroups(s, '_', ::toUnicodeSubscript)
+
+        // Clean leftover standalone braces used purely for LaTeX grouping
+        s = s.replace("{", "").replace("}", "")
+
+        // Drop any unknown leftover \command backslash prefix gently (keep word readable)
+        s = s.replace(Regex("""\\([A-Za-z]+)"""), "$1")
+
+        // Tidy spacing & ASCII minus next to spaces
+        return s.lines().joinToString("\n") { line ->
+            line.replace(" - ", " − ")
+                .replace(Regex("""[ \t]{2,}"""), " ")
+                .trim()
+        }.trim()
+    }
+
+    private fun replaceScriptGroups(
+        input: String,
+        marker: Char,
+        mapper: (String) -> String?
+    ): String {
+        val out = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == marker && i + 1 < input.length) {
+                val next = input[i + 1]
+                if (next == '{') {
+                    val group = readBraceGroup(input, i + 1)
+                    if (group != null) {
+                        val inner = formatMathExpression(group.first)
+                        val mapped = mapper(inner)
+                        if (mapped != null) {
+                            out.append(mapped)
+                        } else {
+                            out.append(marker).append('(').append(inner).append(')')
+                        }
+                        i = group.second
+                        continue
+                    }
+                } else if (next.isLetterOrDigit() || next == '+' || next == '-' || next == '−') {
+                    // Handle signed 1-2 char simple exponents like ^-2 or ^2
+                    if ((next == '-' || next == '+' || next == '−') &&
+                        i + 2 < input.length && input[i + 2].isDigit()
+                    ) {
+                        val token = input.substring(i + 1, i + 3)
+                        val mapped = mapper(token)
+                        if (mapped != null) {
+                            out.append(mapped)
+                            i += 3
+                            continue
+                        }
+                    }
+                    val mapped = mapper(next.toString())
+                    if (mapped != null) {
+                        out.append(mapped)
+                        i += 2
+                        continue
+                    }
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
+    }
+
+    /**
+     * Converts a raw AI response into clean, readable plain text for Clipboard copying
+     * (converts LaTeX formulas to crisp Unicode and removes noisy markdown tokens).
+     */
+    fun toCleanPlainText(raw: String): String {
+        val blocks = parseBlocks(raw)
+        return blocks.joinToString("\n\n") { block ->
+            when (block) {
+                is GuruMdBlock.Heading -> stripInlineMarkdown(block.text)
+                is GuruMdBlock.Paragraph -> stripInlineMarkdown(block.text)
+                is GuruMdBlock.BulletItem -> "• ${stripInlineMarkdown(block.text)}"
+                is GuruMdBlock.NumberedItem -> "${block.number} ${stripInlineMarkdown(block.text)}"
+                is GuruMdBlock.CodeBlock -> block.code
+                is GuruMdBlock.MathBlock -> block.formattedLines.joinToString("\n")
+                is GuruMdBlock.BlockQuote -> stripInlineMarkdown(block.text)
+                is GuruMdBlock.Table -> buildString {
+                    append(block.headers.joinToString(" | ") { stripInlineMarkdown(it) })
+                    block.rows.forEach { r ->
+                        append("\n")
+                        append(r.joinToString(" | ") { stripInlineMarkdown(it) })
+                    }
+                }
+                GuruMdBlock.Divider -> "────────"
+            }
+        }.trim()
+    }
+
+    internal fun stripInlineMarkdown(text: String): String {
+        var s = convertInlineMathInText(text)
+        s = s.replace(Regex("""\[([^\]]+)\]\((https?://[^)]+)\)"""), "$1 ($2)")
+        s = s.replace(Regex("""\*\*\*(.+?)\*\*\*"""), "$1")
+        s = s.replace(Regex("""\*\*(.+?)\*\*"""), "$1")
+        s = s.replace(Regex("""__(.+?)__"""), "$1")
+        s = s.replace(Regex("""~~(.+?)~~"""), "$1")
+        s = s.replace(Regex("""`([^`]+)`"""), "$1")
+        s = s.replace(Regex("""(?<!\w)\*([^*\n]+)\*(?!\w)"""), "$1")
+        s = s.replace("**", "")
+        return s.trim()
+    }
+
+    /** Replaces inline `\(...\)` and `$...$` math (while protecting currency like `$50`). */
+    internal fun convertInlineMathInText(text: String): String {
+        var s = text
+        // Replace \( ... \)
+        s = s.replace(Regex("""\\\((.+?)\\\)""")) { m ->
+            formatMathExpression(m.groupValues[1])
+        }
+        // Replace single-dollar inline math $...$ (skip if preceded by digit or currency like "$50 and $60")
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            if (s[i] == '$' && (i == 0 || s[i - 1] != '\\') && (i + 1 < s.length && s[i + 1] != '$')) {
+                val close = findClosingInlineDollar(s, i + 1)
+                if (close > i + 1) {
+                    val expr = s.substring(i + 1, close)
+                    if (looksLikeMath(expr)) {
+                        sb.append(formatMathExpression(expr))
+                        i = close + 1
+                        continue
+                    }
+                }
+            }
+            sb.append(s[i])
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun findClosingInlineDollar(s: String, start: Int): Int {
+        var i = start
+        while (i < s.length) {
+            if (s[i] == '\n') return -1
+            if (s[i] == '$' && s[i - 1] != '\\') {
+                // Reject "$50 ... $60" where closing $ is immediately followed by a digit
+                if (i + 1 < s.length && s[i + 1].isDigit()) return -1
+                // Reject space right after opening or right before closing
+                if (s[start] == ' ' || s[i - 1] == ' ') return -1
+                return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun looksLikeMath(expr: String): Boolean {
+        val t = expr.trim()
+        if (t.isEmpty()) return false
+        // Plain currency number like "50" or "12.99" is not a formula
+        if (Regex("""^\d[\d,.]*$""").matches(t)) return false
+        return t.any { it in "\\^_=+-*/<>()[]{}" } ||
+            Regex("""^[A-Za-z](\d)?$""").matches(t)
+    }
+
+    /**
+     * Parses raw Markdown + LaTeX math text into clean UI blocks for Compose rendering.
+     */
+    fun parseBlocks(rawInput: String): List<GuruMdBlock> {
+        val normalized = rawInput
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+        if (normalized.isEmpty()) return emptyList()
+
+        val lines = normalized.lines()
+        val blocks = mutableListOf<GuruMdBlock>()
+        var i = 0
+
+        while (i < lines.size) {
+            val line = lines[i]
+            val trimmed = line.trim()
+
+            if (trimmed.isEmpty()) {
+                i++
+                continue
+            }
+
+            // Skip noisy ASCII separator spam like "==========" or "~~~~~~~~"
+            if (decorativeSpamRegex.matches(trimmed) && !hrRegex.matches(trimmed)) {
+                i++
+                continue
+            }
+
+            // Fenced code blocks ```lang ... ```
+            if (trimmed.startsWith("```")) {
+                val lang = trimmed.removePrefix("```").trim().lowercase()
+                val buf = StringBuilder()
+                i++
+                while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                    if (buf.isNotEmpty()) buf.append('\n')
+                    buf.append(lines[i])
+                    i++
+                }
+                if (i < lines.size) i++ // consume closing ```
+                val code = buf.toString().trimEnd()
+                if (lang == "math" || lang == "latex" || lang == "tex") {
+                    val formatted = formatMathExpression(code).lines().filter { it.isNotBlank() }
+                    if (formatted.isNotEmpty()) blocks.add(GuruMdBlock.MathBlock(code, formatted))
+                } else if (code.isNotBlank()) {
+                    blocks.add(GuruMdBlock.CodeBlock(lang, code))
+                }
+                continue
+            }
+
+            // Block math: $$ ... $$ (single-line or multi-line)
+            if (trimmed.startsWith("$$")) {
+                val rawMath = if (trimmed.length > 4 && trimmed.endsWith("$$")) {
+                    i++
+                    trimmed.removePrefix("$$").removeSuffix("$$").trim()
+                } else {
+                    val buf = StringBuilder(trimmed.removePrefix("$$").trim())
+                    i++
+                    while (i < lines.size) {
+                        val cur = lines[i].trim()
+                        if (cur.endsWith("$$")) {
+                            val before = cur.removeSuffix("$$").trim()
+                            if (before.isNotEmpty()) {
+                                if (buf.isNotEmpty()) buf.append('\n')
+                                buf.append(before)
+                            }
+                            i++
+                            break
+                        }
+                        if (buf.isNotEmpty()) buf.append('\n')
+                        buf.append(cur)
+                        i++
+                    }
+                    buf.toString().trim()
+                }
+                if (rawMath.isNotBlank()) {
+                    val formatted = rawMath
+                        .replace("\\\\", "\n")
+                        .lines()
+                        .map { formatMathExpression(it) }
+                        .filter { it.isNotBlank() }
+                    blocks.add(GuruMdBlock.MathBlock(rawMath, formatted.ifEmpty { listOf(rawMath) }))
+                }
+                continue
+            }
+
+            // Block math: \[ ... \]
+            if (trimmed.startsWith("\\[")) {
+                val rawMath = if (trimmed.length > 4 && trimmed.endsWith("\\]")) {
+                    i++
+                    trimmed.removePrefix("\\[").removeSuffix("\\]").trim()
+                } else {
+                    val buf = StringBuilder(trimmed.removePrefix("\\[").trim())
+                    i++
+                    while (i < lines.size) {
+                        val cur = lines[i].trim()
+                        if (cur.endsWith("\\]")) {
+                            val before = cur.removeSuffix("\\]").trim()
+                            if (before.isNotEmpty()) {
+                                if (buf.isNotEmpty()) buf.append('\n')
+                                buf.append(before)
+                            }
+                            i++
+                            break
+                        }
+                        if (buf.isNotEmpty()) buf.append('\n')
+                        buf.append(cur)
+                        i++
+                    }
+                    buf.toString().trim()
+                }
+                if (rawMath.isNotBlank()) {
+                    val formatted = rawMath
+                        .replace("\\\\", "\n")
+                        .lines()
+                        .map { formatMathExpression(it) }
+                        .filter { it.isNotBlank() }
+                    blocks.add(GuruMdBlock.MathBlock(rawMath, formatted.ifEmpty { listOf(rawMath) }))
+                }
+                continue
+            }
+
+            // Horizontal divider
+            if (hrRegex.matches(trimmed)) {
+                blocks.add(GuruMdBlock.Divider)
+                i++
+                continue
+            }
+
+            // Headings (# to ######)
+            val headingMatch = headingRegex.matchEntire(trimmed)
+            if (headingMatch != null) {
+                val level = headingMatch.groupValues[1].length
+                val title = headingMatch.groupValues[2].trim().trimEnd('#').trim()
+                if (title.isNotEmpty()) {
+                    blocks.add(GuruMdBlock.Heading(level, title))
+                }
+                i++
+                continue
+            }
+
+            // Markdown table (header line + separator line)
+            if (trimmed.contains('|') && i + 1 < lines.size && tableSepRegex.matches(lines[i + 1].trim())) {
+                val headers = splitTableRow(trimmed)
+                i += 2
+                val rows = mutableListOf<List<String>>()
+                while (i < lines.size && lines[i].trim().contains('|') && lines[i].trim().isNotEmpty()) {
+                    rows.add(splitTableRow(lines[i].trim()))
+                    i++
+                }
+                if (headers.isNotEmpty()) {
+                    blocks.add(GuruMdBlock.Table(headers, rows))
+                }
+                continue
+            }
+
+            // Blockquote
+            if (trimmed.startsWith(">")) {
+                val qBuf = StringBuilder()
+                while (i < lines.size && lines[i].trim().startsWith(">")) {
+                    val text = lines[i].trim().removePrefix(">").trim()
+                    if (qBuf.isNotEmpty()) qBuf.append('\n')
+                    qBuf.append(text)
+                    i++
+                }
+                if (qBuf.isNotBlank()) blocks.add(GuruMdBlock.BlockQuote(qBuf.toString()))
+                continue
+            }
+
+            // Bullet list item
+            val bulletMatch = bulletRegex.matchEntire(line)
+            if (bulletMatch != null) {
+                val indent = (bulletMatch.groupValues[1].length / 2).coerceIn(0, 3)
+                blocks.add(GuruMdBlock.BulletItem(bulletMatch.groupValues[2].trim(), indent))
+                i++
+                continue
+            }
+
+            // Numbered list item
+            val numMatch = numberedRegex.matchEntire(line)
+            if (numMatch != null) {
+                val indent = (numMatch.groupValues[1].length / 2).coerceIn(0, 3)
+                blocks.add(GuruMdBlock.NumberedItem(numMatch.groupValues[2], numMatch.groupValues[3].trim(), indent))
+                i++
+                continue
+            }
+
+            // Standalone raw LaTeX line with \frac / \sqrt / \sum / \int even without $$ delimiters
+            if (trimmed.startsWith("\\") &&
+                (trimmed.contains("\\frac") || trimmed.contains("\\sqrt") || trimmed.contains("\\sum") || trimmed.contains("\\int"))
+            ) {
+                val formatted = formatMathExpression(trimmed).lines().filter { it.isNotBlank() }
+                blocks.add(GuruMdBlock.MathBlock(trimmed, formatted))
+                i++
+                continue
+            }
+
+            // Regular paragraph — coalesce consecutive plain text lines
+            val pBuf = StringBuilder(trimmed)
+            i++
+            while (i < lines.size) {
+                val nextLine = lines[i]
+                val nt = nextLine.trim()
+                if (nt.isEmpty() ||
+                    nt.startsWith("```") ||
+                    nt.startsWith("$$") ||
+                    nt.startsWith("\\[") ||
+                    nt.startsWith(">") ||
+                    headingRegex.matches(nt) ||
+                    bulletRegex.matches(nextLine) ||
+                    numberedRegex.matches(nextLine) ||
+                    hrRegex.matches(nt) ||
+                    decorativeSpamRegex.matches(nt) ||
+                    (nt.contains('|') && i + 1 < lines.size && tableSepRegex.matches(lines[i + 1].trim()))
+                ) {
+                    break
+                }
+                pBuf.append('\n').append(nt)
+                i++
+            }
+            blocks.add(GuruMdBlock.Paragraph(pBuf.toString()))
+        }
+
+        return blocks
+    }
+
+    private fun splitTableRow(row: String): List<String> =
+        row.trim()
+            .removePrefix("|")
+            .removeSuffix("|")
+            .split('|')
+            .map { it.trim() }
+
+    /**
+     * Converts inline Markdown & inline LaTeX formulas into a clean styled [AnnotatedString]
+     * with bold, italic, inline code chips, highlighted math, and zero raw markdown clutter.
+     */
+    fun buildInlineAnnotated(
+        rawText: String,
+        bodyColor: Color,
+        boldColor: Color = Color.White,
+        codeBg: Color = Color(0xFF1E293B),
+        codeColor: Color = Color(0xFF7DD3FC),
+        mathColor: Color = Color(0xFFE0F2FE),
+        linkColor: Color = Color(0xFF38BDF8)
+    ): AnnotatedString = buildAnnotatedString {
+        // Also normalize raw backslashed symbols if a model emitted "\times" or "\frac{a}{b}" outside $...$
+        val hasLooseLatex = rawText.contains("\\frac") || rawText.contains("\\sqrt") ||
+            rawText.contains("\\times") || rawText.contains("\\div") || rawText.contains("\\pm") ||
+            rawText.contains("\\theta") || rawText.contains("\\pi") || rawText.contains("\\alpha") ||
+            rawText.contains("\\beta") || rawText.contains("\\Delta") || rawText.contains("\\rightarrow") ||
+            rawText.contains("\\leq") || rawText.contains("\\geq") || rawText.contains("\\neq") ||
+            rawText.contains("\\approx") || rawText.contains("\\infty") || rawText.contains("\\cdot")
+        val text = if (hasLooseLatex && !rawText.contains('`')) {
+            formatLooseLatexOutsideCode(rawText)
+        } else {
+            rawText
+        }
+
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            // Inline LaTeX \( ... \)
+            if (text.startsWith("\\(", i)) {
+                val close = text.indexOf("\\)", i + 2)
+                if (close > i + 2) {
+                    val math = formatMathExpression(text.substring(i + 2, close))
+                    withStyle(SpanStyle(color = mathColor, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.SansSerif)) {
+                        append(math)
+                    }
+                    i = close + 2
+                    continue
+                }
+            }
+
+            // Inline LaTeX $ ... $
+            if (text[i] == '$' && (i == 0 || text[i - 1] != '\\') && (i + 1 < n && text[i + 1] != '$')) {
+                val close = findClosingInlineDollar(text, i + 1)
+                if (close > i + 1) {
+                    val inner = text.substring(i + 1, close)
+                    if (looksLikeMath(inner)) {
+                        withStyle(SpanStyle(color = mathColor, fontWeight = FontWeight.SemiBold)) {
+                            append(formatMathExpression(inner))
+                        }
+                        i = close + 1
+                        continue
+                    }
+                }
+            }
+
+            // Inline code `...`
+            if (text[i] == '`') {
+                val close = text.indexOf('`', i + 1)
+                if (close > i + 1) {
+                    val code = text.substring(i + 1, close)
+                    withStyle(
+                        SpanStyle(
+                            color = codeColor,
+                            background = codeBg,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.5.sp
+                        )
+                    ) {
+                        append(" $code ")
+                    }
+                    i = close + 1
+                    continue
+                }
+            }
+
+            // Bold + Italic ***...***
+            if (text.startsWith("***", i)) {
+                val close = text.indexOf("***", i + 3)
+                if (close > i + 3) {
+                    withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
+                        append(convertInlineMathInText(text.substring(i + 3, close)))
+                    }
+                    i = close + 3
+                    continue
+                }
+            }
+
+            // Bold **...**
+            if (text.startsWith("**", i)) {
+                val close = text.indexOf("**", i + 2)
+                if (close > i + 2) {
+                    val inner = text.substring(i + 2, close)
+                    withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.Bold)) {
+                        append(convertInlineMathInText(inner).replace("`", ""))
+                    }
+                    i = close + 2
+                    continue
+                } else {
+                    // Strip stray unmatched "**" so raw markdown never leaks onto the screen
+                    i += 2
+                    continue
+                }
+            }
+
+            // Bold __...__
+            if (text.startsWith("__", i)) {
+                val close = text.indexOf("__", i + 2)
+                if (close > i + 2) {
+                    withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.Bold)) {
+                        append(convertInlineMathInText(text.substring(i + 2, close)))
+                    }
+                    i = close + 2
+                    continue
+                }
+            }
+
+            // Strikethrough ~~...~~
+            if (text.startsWith("~~", i)) {
+                val close = text.indexOf("~~", i + 2)
+                if (close > i + 2) {
+                    withStyle(SpanStyle(color = bodyColor.copy(alpha = 0.65f), textDecoration = TextDecoration.LineThrough)) {
+                        append(text.substring(i + 2, close))
+                    }
+                    i = close + 2
+                    continue
+                }
+            }
+
+            // Italic *...* (only when not surrounded by spaces like "3 * 4")
+            if (text[i] == '*' && i + 1 < n && text[i + 1] != ' ' && text[i + 1] != '*') {
+                val close = text.indexOf('*', i + 1)
+                if (close > i + 1 && text[close - 1] != ' ' && (close + 1 >= n || text[close + 1] != '*')) {
+                    withStyle(SpanStyle(color = bodyColor, fontStyle = FontStyle.Italic)) {
+                        append(convertInlineMathInText(text.substring(i + 1, close)))
+                    }
+                    i = close + 1
+                    continue
+                }
+            }
+
+            // Markdown link [label](url)
+            if (text[i] == '[') {
+                val closeBracket = text.indexOf(']', i + 1)
+                if (closeBracket > i + 1 && closeBracket + 1 < n && text[closeBracket + 1] == '(') {
+                    val closeParen = text.indexOf(')', closeBracket + 2)
+                    if (closeParen > closeBracket + 2) {
+                        val label = text.substring(i + 1, closeBracket)
+                        val url = text.substring(closeBracket + 2, closeParen).trim()
+                        if (isSafeExternalWebUrl(url)) {
+                            withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)) {
+                                append(label)
+                            }
+                            i = closeParen + 1
+                            continue
+                        }
+                    }
+                }
+            }
+
+            // Replace stray ASCII multiplication ` * ` between numbers cleanly (keeps * formatting intact)
+            append(text[i])
+            i++
+        }
+    }
+
+    private fun formatLooseLatexOutsideCode(text: String): String {
+        var s = convertInlineMathInText(text)
+        // Only apply symbol/frac/sqrt conversion to remaining backslash commands while keeping **bold** intact
+        val fracCmd = Regex("""\\d?t?frac\b""")
+        var guard = 0
+        while (guard++ < 15) {
+            val m = fracCmd.find(s) ?: break
+            val numStart = skipSpaces(s, m.range.last + 1)
+            val numGroup = readBraceGroup(s, numStart) ?: break
+            val denStart = skipSpaces(s, numGroup.second)
+            val denGroup = readBraceGroup(s, denStart) ?: break
+            val num = formatMathExpression(numGroup.first)
+            val den = formatMathExpression(denGroup.first)
+            val rep = commonFractions[num to den] ?: "${wrapIfCompound(num)} / ${wrapIfCompound(den)}"
+            s = s.substring(0, m.range.first) + rep + s.substring(denGroup.second)
+        }
+        val sqrtCmd = Regex("""\\sqrt\s*\{""")
+        guard = 0
+        while (guard++ < 15) {
+            val m = sqrtCmd.find(s) ?: break
+            val grp = readBraceGroup(s, m.range.last) ?: break
+            val inner = formatMathExpression(grp.first)
+            val rep = if (inner.length == 1) "√$inner" else "√($inner)"
+            s = s.substring(0, m.range.first) + rep + s.substring(grp.second)
+        }
+        for ((cmd, uni) in latexSymbols) {
+            if (s.contains(cmd)) {
+                s = s.replace(Regex(Regex.escape(cmd) + "(?![A-Za-z])"), uni)
+            }
+        }
+        return s
+    }
+}
+
+/**
+ * Clean, ChatGPT-grade rich Markdown & Math Formula renderer for AI Tutor replies.
+ */
+@Composable
+internal fun GuruMarkdownText(
+    text: String,
+    accent: Color = FocusPalette.Cyan,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val blocks = remember(text) { GuruMathAndMarkdown.parseBlocks(text) }
+    val bodyColor = Color(0xFFEDF2F7)
+
+    SelectionContainer {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            blocks.forEach { block ->
+                when (block) {
+                    is GuruMdBlock.Heading -> {
+                        val (fontSize, lineHeight, topPad) = when (block.level) {
+                            1 -> Triple(21.sp, 29.sp, 8.dp)
+                            2 -> Triple(19.sp, 27.sp, 6.dp)
+                            3 -> Triple(17.5.sp, 25.sp, 4.dp)
+                            else -> Triple(16.5.sp, 24.sp, 2.dp)
+                        }
+                        val styled = remember(block.text) {
+                            GuruMathAndMarkdown.buildInlineAnnotated(
+                                rawText = block.text,
+                                bodyColor = Color.White,
+                                boldColor = Color.White
+                            )
+                        }
+                        Column(modifier = Modifier.padding(top = topPad)) {
+                            Text(
+                                text = styled,
+                                color = Color.White,
+                                fontSize = fontSize,
+                                lineHeight = lineHeight,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp
+                            )
+                            if (block.level <= 2) {
+                                Spacer(Modifier.height(4.dp))
+                                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.55f))
+                            }
+                        }
+                    }
+
+                    is GuruMdBlock.Paragraph -> {
+                        val styled = remember(block.text) {
+                            GuruMathAndMarkdown.buildInlineAnnotated(
+                                rawText = block.text,
+                                bodyColor = bodyColor
+                            )
+                        }
+                        Text(
+                            text = styled,
+                            color = bodyColor,
+                            fontSize = 16.sp,
+                            lineHeight = 26.sp,
+                            letterSpacing = 0.12.sp
+                        )
+                    }
+
+                    is GuruMdBlock.BulletItem -> {
+                        val styled = remember(block.text) {
+                            GuruMathAndMarkdown.buildInlineAnnotated(
+                                rawText = block.text,
+                                bodyColor = bodyColor
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = (block.indentLevel * 14).dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .size(if (block.indentLevel == 0) 6.dp else 5.dp)
+                                    .background(
+                                        if (block.indentLevel == 0) accent else FocusPalette.TextSecondary,
+                                        CircleShape
+                                    )
+                            )
+                            Text(
+                                text = styled,
+                                color = bodyColor,
+                                fontSize = 16.sp,
+                                lineHeight = 26.sp,
+                                letterSpacing = 0.1.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    is GuruMdBlock.NumberedItem -> {
+                        val styled = remember(block.text) {
+                            GuruMathAndMarkdown.buildInlineAnnotated(
+                                rawText = block.text,
+                                bodyColor = bodyColor
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = (block.indentLevel * 14).dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = block.number,
+                                color = accent,
+                                fontSize = 15.5.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .widthIn(min = 24.dp)
+                                    .padding(end = 6.dp)
+                            )
+                            Text(
+                                text = styled,
+                                color = bodyColor,
+                                fontSize = 16.sp,
+                                lineHeight = 26.sp,
+                                letterSpacing = 0.1.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    is GuruMdBlock.MathBlock -> {
+                        FormulaCard(
+                            raw = block.raw,
+                            formattedLines = block.formattedLines,
+                            accent = FocusPalette.Cyan,
+                            onCopy = {
+                                copyTextQuick(context, block.formattedLines.joinToString("\n"), "Formula copied")
+                            }
+                        )
+                    }
+
+                    is GuruMdBlock.CodeBlock -> {
+                        CodeSnippetCard(
+                            language = block.language,
+                            code = block.code,
+                            onCopy = { copyTextQuick(context, block.code, "Code copied") }
+                        )
+                    }
+
+                    is GuruMdBlock.BlockQuote -> {
+                        val styled = remember(block.text) {
+                            GuruMathAndMarkdown.buildInlineAnnotated(
+                                rawText = block.text,
+                                bodyColor = FocusPalette.TextSecondary
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(accent.copy(alpha = 0.08f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.5.dp)
+                                    .fillMaxHeight()
+                                    .background(accent)
+                            )
+                            Text(
+                                text = styled,
+                                color = FocusPalette.TextSecondary,
+                                fontSize = 15.sp,
+                                lineHeight = 24.sp,
+                                fontStyle = FontStyle.Italic,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    is GuruMdBlock.Table -> {
+                        MarkdownTableCard(headers = block.headers, rows = block.rows)
+                    }
+
+                    GuruMdBlock.Divider -> {
+                        HorizontalDivider(
+                            color = FocusPalette.Border.copy(alpha = 0.8f),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormulaCard(
+    raw: String,
+    formattedLines: List<String>,
+    accent: Color,
+    onCopy: () -> Unit
+) {
+    val rawLines = remember(raw) {
+        raw.replace("\\\\", "\n").lines().map { it.trim() }.filter { it.isNotEmpty() }
+    }
+    Surface(
+        color = Color(0xFF0C1829),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(accent.copy(alpha = 0.10f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "FORMULA",
+                    color = accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onCopy)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copy formula",
+                        tint = FocusPalette.TextSecondary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text("Copy", color = FocusPalette.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (rawLines.size == formattedLines.size) {
+                    rawLines.forEachIndexed { idx, rLine ->
+                        val stacked = remember(rLine) { GuruMathAndMarkdown.tryExtractStackedFraction(rLine) }
+                        if (stacked != null) {
+                            StackedFractionRow(stacked)
+                        } else {
+                            Text(
+                                text = formattedLines[idx],
+                                color = Color(0xFFF8FAFC),
+                                fontSize = 18.sp,
+                                lineHeight = 27.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.3.sp
+                            )
+                        }
+                    }
+                } else {
+                    formattedLines.forEach { fLine ->
+                        Text(
+                            text = fLine,
+                            color = Color(0xFFF8FAFC),
+                            fontSize = 18.sp,
+                            lineHeight = 27.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StackedFractionRow(frac: StackedFraction) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (frac.prefix.isNotBlank()) {
+            Text(
+                text = frac.prefix,
+                color = Color(0xFFF8FAFC),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Column(
+            modifier = Modifier.width(IntrinsicSize.Max),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = frac.numerator,
+                color = Color(0xFFF8FAFC),
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.6.dp)
+                    .background(FocusPalette.Cyan.copy(alpha = 0.85f))
+            )
+            Text(
+                text = frac.denominator,
+                color = Color(0xFFE2E8F0),
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+        if (frac.suffix.isNotBlank()) {
+            Text(
+                text = frac.suffix,
+                color = Color(0xFFF8FAFC),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun CodeSnippetCard(
+    language: String,
+    code: String,
+    onCopy: () -> Unit
+) {
+    Surface(
+        color = Color(0xFF0A0F1D),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, FocusPalette.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(FocusPalette.Card.copy(alpha = 0.9f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = language.ifBlank { "code" }.uppercase(),
+                    color = FocusPalette.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onCopy)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copy code",
+                        tint = FocusPalette.TextSecondary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text("Copy", color = FocusPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Text(
+                text = code,
+                color = Color(0xFFE2E8F0),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTableCard(
+    headers: List<String>,
+    rows: List<List<String>>
+) {
+    val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0)
+    if (colCount == 0) return
+
+    Surface(
+        color = Color(0xFF0C1322),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, FocusPalette.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            Row(
+                modifier = Modifier
+                    .background(FocusPalette.Card)
+                    .padding(vertical = 8.dp)
+            ) {
+                for (c in 0 until colCount) {
+                    val cell = headers.getOrNull(c).orEmpty()
+                    Text(
+                        text = GuruMathAndMarkdown.stripInlineMarkdown(cell),
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .widthIn(min = 105.dp, max = 190.dp)
+                            .padding(horizontal = 10.dp)
+                    )
+                }
+            }
+            HorizontalDivider(color = FocusPalette.Border)
+            rows.forEachIndexed { rIdx, row ->
+                Row(
+                    modifier = Modifier
+                        .background(if (rIdx % 2 == 1) FocusPalette.Surface.copy(alpha = 0.55f) else Color.Transparent)
+                        .padding(vertical = 8.dp)
+                ) {
+                    for (c in 0 until colCount) {
+                        val cell = row.getOrNull(c).orEmpty()
+                        val styled = remember(cell) {
+                            GuruMathAndMarkdown.buildInlineAnnotated(cell, Color(0xFFE2E8F0))
+                        }
+                        Text(
+                            text = styled,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier
+                                .widthIn(min = 105.dp, max = 190.dp)
+                                .padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+                if (rIdx < rows.lastIndex) {
+                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.45f))
+                }
+            }
+        }
+    }
+}
+
+private fun copyTextQuick(context: Context, text: String, toastLabel: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(toastLabel, text))
+    Toast.makeText(context, toastLabel, Toast.LENGTH_SHORT).show()
+}

@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -44,9 +46,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -168,6 +172,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     val providerTestResults = mutableStateMapOf<String, String>()
     val providerTesting = mutableStateMapOf<String, Boolean>()
+    var tavilyStatusMessage by mutableStateOf("")
 
     init {
         loadSavedProviderConfigs()
@@ -329,10 +334,25 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         return true
     }
 
-    fun saveTavilyKey() {
-        savedTavilyKey = normalizeSecretKey(draftTavilyKey)
-        draftTavilyKey = savedTavilyKey
+    fun saveTavilyKey(showFeedback: Boolean = false) {
+        val cleaned = normalizeSecretKey(draftTavilyKey)
+        if (showFeedback && cleaned.isBlank()) {
+            tavilyStatusMessage = "Please enter or paste a Tavily API key first."
+            return
+        }
+        savedTavilyKey = cleaned
+        draftTavilyKey = cleaned
         persistEncryptedConfigs()
+        if (showFeedback) {
+            tavilyStatusMessage = "Saved securely on device."
+        }
+    }
+
+    fun removeTavilyKey() {
+        savedTavilyKey = ""
+        draftTavilyKey = ""
+        persistEncryptedConfigs()
+        tavilyStatusMessage = "Removed Tavily API key."
     }
 
     fun finishSettings(): Boolean {
@@ -371,7 +391,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             savedModels["custom"] = ""
             draftModels["custom"] = ""
         }
-        providerTestResults.remove(provider.id)
+        providerTestResults[provider.id] = "Removed API key."
         if (selectedProviderId == provider.id) {
             selectedProviderId = availableProviders().firstOrNull()?.id ?: "gemini"
         }
@@ -925,29 +945,130 @@ fun AiTutorPage(
                     contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp)
                 ) {
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Sleek hero header card
+                        Surface(
+                            color = FocusPalette.Surface,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            StatusBadgePill(
-                                label = if (availableProviders.isNotEmpty()) activeProvider.name else "Connect API Key",
-                                dotColor = if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber,
-                                modifier = Modifier.clickable {
-                                    expandAllProviders = false
-                                    vm.statusMessage = ""
-                                    vm.screen = "settings"
-                                }
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Button(
-                                onClick = { vm.createNewChat() },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                accent.copy(alpha = 0.18f),
+                                                FocusPalette.Cyan.copy(alpha = 0.06f),
+                                                FocusPalette.Surface
+                                            )
+                                        )
+                                    )
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("New Chat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .background(accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
+                                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "AI Study Tutor",
+                                            color = Color.White,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = if (availableProviders.isNotEmpty()) {
+                                                "Active: ${activeProvider.name}"
+                                            } else {
+                                                "Connect a free API key to start"
+                                            },
+                                            color = if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            expandAllProviders = false
+                                            vm.statusMessage = ""
+                                            vm.tavilyStatusMessage = ""
+                                            vm.screen = "settings"
+                                        },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .background(FocusPalette.Card.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Settings,
+                                            contentDescription = "API Settings",
+                                            tint = FocusPalette.TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = { vm.createNewChat() },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Start New Study Chat", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                // Quick 1-tap starter prompt pills
+                                val starters = listOf(
+                                    "Solve formula" to "Solve this problem step-by-step with clean formulas: ",
+                                    "Explain simply" to "Explain this topic in simple, clean bullet points: ",
+                                    "Revision notes" to "Make short, bold, exam-ready revision notes on: ",
+                                    "5 MCQs quiz" to "Create 5 practice MCQs with answers and brief explanations on: "
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    starters.forEach { (chipLabel, promptText) ->
+                                        Surface(
+                                            color = FocusPalette.Card.copy(alpha = 0.9f),
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(1.dp, FocusPalette.BorderStrong),
+                                            modifier = Modifier.clickable {
+                                                vm.createNewChat(initialInput = promptText)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = chipLabel,
+                                                color = FocusPalette.TextPrimary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1107,6 +1228,7 @@ fun AiTutorPage(
 
                                 Button(
                                     onClick = {
+                                        FocusSessionStore.markAllowedExternalLaunch()
                                         documentLauncher.launch(
                                             arrayOf(
                                                 "application/pdf",
@@ -1235,15 +1357,44 @@ fun AiTutorPage(
                                     Text(if (vm.webSearching) "Searching..." else "Search", fontWeight = FontWeight.Bold)
                                 }
 
-                                Text(
-                                    text = if (vm.savedTavilyKey.isNotBlank()) {
-                                        "Using Tavily Web Search"
-                                    } else {
-                                        "Using DuckDuckGo Instant Answers (add a Tavily key in Settings for full search)"
-                                    },
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 10.sp
-                                )
+                                if (vm.savedTavilyKey.isNotBlank()) {
+                                    StatusBadgePill(
+                                        label = "Using Tavily Web Search",
+                                        dotColor = FocusPalette.Emerald
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Using free DuckDuckGo Instant Answers. Add a free Tavily API key for full live web search.",
+                                            color = FocusPalette.TextSecondary,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = { openExternalUrl("https://app.tavily.com/home") },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
+                                            ) {
+                                                Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(13.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Get Free Tavily Key", color = FocusPalette.Cyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    vm.tavilyStatusMessage = ""
+                                                    vm.screen = "settings"
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.BorderStrong)
+                                            ) {
+                                                Text("Add in Settings", color = FocusPalette.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1277,8 +1428,8 @@ fun AiTutorPage(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(itemResult.title, color = FocusPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text(itemResult.snippet, color = FocusPalette.TextSecondary, fontSize = 12.sp, lineHeight = 18.sp)
+                                Text(itemResult.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp)
+                                Text(itemResult.snippet, color = FocusPalette.TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1352,48 +1503,164 @@ fun AiTutorPage(
             }
 
             "settings" -> {
+                var providerToRemove by remember { mutableStateOf<GuruProvider?>(null) }
+                var confirmRemoveTavily by remember { mutableStateOf(false) }
+
+                val pendingProviderRemoval = providerToRemove
+                if (pendingProviderRemoval != null) {
+                    AlertDialog(
+                        onDismissRequest = { providerToRemove = null },
+                        containerColor = FocusPalette.Surface,
+                        title = {
+                            Text(
+                                "Remove API Key?",
+                                color = FocusPalette.TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Remove the saved ${pendingProviderRemoval.name} API key from this device?",
+                                color = FocusPalette.TextSecondary,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    vm.deleteProvider(pendingProviderRemoval)
+                                    providerToRemove = null
+                                    Toast.makeText(context, "API key removed", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FocusPalette.Rose,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Remove", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { providerToRemove = null }) {
+                                Text("Cancel", color = FocusPalette.TextMuted)
+                            }
+                        }
+                    )
+                }
+
+                if (confirmRemoveTavily) {
+                    AlertDialog(
+                        onDismissRequest = { confirmRemoveTavily = false },
+                        containerColor = FocusPalette.Surface,
+                        title = {
+                            Text(
+                                "Remove Tavily Key?",
+                                color = FocusPalette.TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Web search will switch back to free DuckDuckGo Instant Answers.",
+                                color = FocusPalette.TextSecondary,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    vm.removeTavilyKey()
+                                    confirmRemoveTavily = false
+                                    Toast.makeText(context, "Tavily key removed", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FocusPalette.Rose,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Remove", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmRemoveTavily = false }) {
+                                Text("Cancel", color = FocusPalette.TextMuted)
+                            }
+                        }
+                    )
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 22.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp)
                 ) {
                     item {
                         Surface(
-                            color = FocusPalette.Emerald.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(14.dp),
+                            color = FocusPalette.Emerald.copy(alpha = 0.10f),
+                            shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = FocusPalette.Emerald, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = "API keys are encrypted on device with Android Keystore (AES-256-GCM) and excluded from cloud backups.",
-                                    color = FocusPalette.TextSecondary,
-                                    fontSize = 11.sp,
-                                    lineHeight = 16.sp
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(FocusPalette.Emerald.copy(alpha = 0.18f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = FocusPalette.Emerald, modifier = Modifier.size(18.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${availableProviders.size} AI Provider${if (availableProviders.size == 1) "" else "s"} Connected",
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Keys are encrypted on device with Android Keystore (AES-256-GCM) and never uploaded to any third-party server.",
+                                        color = FocusPalette.TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
                             }
                         }
+                    }
+
+                    item {
+                        Text(
+                            text = "AI PROVIDERS",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
                     }
 
                     items(allProviders, key = { it.id }) { provider ->
                         val isConnected = vm.isProviderSavedConnected(provider.id)
                         val isSelected = vm.selectedProviderId == provider.id && isConnected
+                        val draftKeyNow = vm.draftKeys[provider.id].orEmpty()
+                        val hasUnsavedDraft = normalizeSecretKey(draftKeyNow) != vm.savedKeys[provider.id].orEmpty()
                         var expanded by remember(provider.id, expandAllProviders) {
-                            mutableStateOf(expandAllProviders || !isConnected)
+                            mutableStateOf(expandAllProviders || (provider.id == "gemini" && availableProviders.isEmpty()))
                         }
 
                         Surface(
                             color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             border = BorderStroke(
-                                1.dp,
+                                if (isSelected) 1.5.dp else 1.dp,
                                 when {
-                                    isSelected -> accent.copy(alpha = 0.8f)
+                                    isSelected -> accent.copy(alpha = 0.85f)
                                     isConnected -> FocusPalette.Emerald.copy(alpha = 0.45f)
                                     else -> FocusPalette.Border
                                 }
@@ -1401,62 +1668,124 @@ fun AiTutorPage(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                val testResult = vm.providerTestResults[provider.id]
-                                if (!testResult.isNullOrBlank()) {
-                                    val ok = testResult.startsWith("Saved") || testResult.startsWith("Connection successful")
-                                    val busy = testResult.startsWith("Testing")
-                                    val tint = when {
-                                        ok -> FocusPalette.Emerald
-                                        busy -> accent
-                                        else -> FocusPalette.Rose
-                                    }
-                                    Surface(color = tint.copy(alpha = 0.14f), shape = RoundedCornerShape(10.dp)) {
-                                        Text(
-                                            text = testResult,
-                                            color = tint,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(provider.name, color = FocusPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                provider.name,
+                                                color = Color.White,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                             Surface(
-                                                color = if (isConnected) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
-                                                shape = RoundedCornerShape(8.dp),
-                                                border = BorderStroke(1.dp, if (isConnected) FocusPalette.Emerald.copy(alpha = 0.5f) else FocusPalette.Border)
+                                                color = when {
+                                                    isSelected -> accent.copy(alpha = 0.22f)
+                                                    isConnected -> FocusPalette.Emerald.copy(alpha = 0.16f)
+                                                    hasUnsavedDraft && draftKeyNow.isNotBlank() -> FocusPalette.Amber.copy(alpha = 0.16f)
+                                                    else -> FocusPalette.Card
+                                                },
+                                                shape = RoundedCornerShape(99.dp),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        isSelected -> accent.copy(alpha = 0.6f)
+                                                        isConnected -> FocusPalette.Emerald.copy(alpha = 0.5f)
+                                                        hasUnsavedDraft && draftKeyNow.isNotBlank() -> FocusPalette.Amber.copy(alpha = 0.5f)
+                                                        else -> FocusPalette.Border
+                                                    }
+                                                )
                                             ) {
                                                 Text(
-                                                    text = if (isConnected) "Saved" else "Not Set",
-                                                    color = if (isConnected) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                                    text = when {
+                                                        isSelected -> "Active"
+                                                        isConnected -> "Saved"
+                                                        hasUnsavedDraft && draftKeyNow.isNotBlank() -> "Unsaved"
+                                                        else -> "Not Set"
+                                                    },
+                                                    color = when {
+                                                        isSelected -> accent
+                                                        isConnected -> FocusPalette.Emerald
+                                                        hasUnsavedDraft && draftKeyNow.isNotBlank() -> FocusPalette.Amber
+                                                        else -> FocusPalette.TextMuted
+                                                    },
                                                     fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
-                                        Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = "Model: ${vm.savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel.ifBlank { "Custom" } }}",
                                             color = FocusPalette.TextMuted,
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
-                                    TextButton(onClick = { expanded = !expanded }) {
-                                        Text(if (expanded) "Close" else "Edit", color = accent, fontWeight = FontWeight.SemiBold)
+                                    if (isConnected && !expanded) {
+                                        IconButton(
+                                            onClick = { providerToRemove = provider },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Remove ${provider.name} API key",
+                                                tint = FocusPalette.Rose,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        color = if (expanded) FocusPalette.Card else accent.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (expanded) FocusPalette.BorderStrong else accent.copy(alpha = 0.45f)
+                                        ),
+                                        modifier = Modifier.clickable { expanded = !expanded }
+                                    ) {
+                                        Text(
+                                            text = if (expanded) "Hide" else if (isConnected) "Edit" else "Add Key",
+                                            color = if (expanded) FocusPalette.TextSecondary else accent,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+
+                                val testResult = vm.providerTestResults[provider.id]
+                                if (!testResult.isNullOrBlank()) {
+                                    val ok = testResult.startsWith("Saved") || testResult.startsWith("Connection successful")
+                                    val removed = testResult.startsWith("Removed")
+                                    val busy = testResult.startsWith("Testing")
+                                    val tint = when {
+                                        ok -> FocusPalette.Emerald
+                                        removed -> FocusPalette.Amber
+                                        busy -> accent
+                                        else -> FocusPalette.Rose
+                                    }
+                                    Surface(
+                                        color = tint.copy(alpha = 0.13f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = testResult,
+                                            color = tint,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
                                     }
                                 }
 
@@ -1465,9 +1794,14 @@ fun AiTutorPage(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isSelected) accent.copy(alpha = 0.16f) else FocusPalette.Card)
+                                            .background(if (isSelected) accent.copy(alpha = 0.16f) else FocusPalette.BgElevated)
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) accent.copy(alpha = 0.5f) else FocusPalette.Border,
+                                                RoundedCornerShape(12.dp)
+                                            )
                                             .clickable { vm.setActiveProvider(provider.id) }
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         RadioButton(
@@ -1477,132 +1811,200 @@ fun AiTutorPage(
                                         )
                                         Text(
                                             text = if (isSelected) "Active Default AI" else "Set as Active AI",
-                                            color = if (isSelected) FocusPalette.TextPrimary else FocusPalette.TextMuted,
-                                            fontSize = 12.sp,
+                                            color = if (isSelected) Color.White else FocusPalette.TextSecondary,
+                                            fontSize = 13.sp,
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (isSelected) {
-                                            Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.padding(end = 8.dp).size(16.dp))
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = accent, modifier = Modifier.padding(end = 8.dp).size(17.dp))
                                         }
                                     }
                                 }
 
                                 if (expanded) {
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.65f))
+
                                     if (provider.id == "custom") {
-                                        OutlinedTextField(
-                                            value = vm.draftCustomName,
-                                            onValueChange = { vm.draftCustomName = it },
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text("Provider Name", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            OutlinedTextField(
+                                                value = vm.draftCustomName,
+                                                onValueChange = { vm.draftCustomName = it },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                placeholder = { Text("e.g. Together AI / DeepSeek", fontSize = 13.5.sp) },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = tutorTextFieldColors()
+                                            )
+                                        }
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            label = { Text("Provider Name") },
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("API Key", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            if (provider.id != "custom" && provider.website.isNotBlank()) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(accent.copy(alpha = 0.14f))
+                                                        .clickable { openExternalUrl(provider.website) }
+                                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text("Get API Key", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = accent, modifier = Modifier.size(12.dp))
+                                                }
+                                            }
+                                        }
+                                        OutlinedTextField(
+                                            value = draftKeyNow,
+                                            onValueChange = {
+                                                vm.draftKeys[provider.id] = it
+                                                vm.providerTestResults.remove(provider.id)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            placeholder = { Text("Paste your ${provider.name} key", fontSize = 13.5.sp) },
                                             singleLine = true,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(14.dp),
+                                            visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            val clip = readClipboardPlainText(context)
+                                                            if (!clip.isNullOrBlank()) {
+                                                                vm.draftKeys[provider.id] = normalizeSecretKey(clip)
+                                                                vm.providerTestResults.remove(provider.id)
+                                                                Toast.makeText(context, "Pasted from clipboard", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        },
+                                                        modifier = Modifier.size(36.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.ContentPaste,
+                                                            contentDescription = "Paste API key",
+                                                            tint = accent,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { showApiKeys = !showApiKeys },
+                                                        modifier = Modifier.size(36.dp)
+                                                    ) {
+                                                        Icon(
+                                                            if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                            contentDescription = "Toggle key visibility",
+                                                            tint = FocusPalette.TextMuted,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            },
                                             colors = tutorTextFieldColors()
                                         )
                                     }
 
-                                    OutlinedTextField(
-                                        value = vm.draftKeys[provider.id].orEmpty(),
-                                        onValueChange = {
-                                            vm.draftKeys[provider.id] = it
-                                            vm.providerTestResults.remove(provider.id)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        label = { Text("API Key") },
-                                        placeholder = { Text("Paste API Key") },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
-                                        trailingIcon = {
-                                            IconButton(onClick = { showApiKeys = !showApiKeys }) {
-                                                Icon(
-                                                    if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                    contentDescription = "Toggle key visibility",
-                                                    tint = FocusPalette.TextMuted
-                                                )
-                                            }
-                                        },
-                                        colors = tutorTextFieldColors()
-                                    )
-
-                                    OutlinedTextField(
-                                        value = vm.draftModels[provider.id].orEmpty(),
-                                        onValueChange = {
-                                            vm.draftModels[provider.id] = it
-                                            vm.providerTestResults.remove(provider.id)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        label = { Text("Model ID") },
-                                        placeholder = { Text(provider.defaultModel.ifBlank { "e.g. gpt-4o-mini" }) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = tutorTextFieldColors()
-                                    )
-
-                                    if (provider.id == "custom") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text("Model ID", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         OutlinedTextField(
-                                            value = vm.draftCustomUrl,
+                                            value = vm.draftModels[provider.id].orEmpty(),
                                             onValueChange = {
-                                                vm.draftCustomUrl = it
-                                                vm.providerTestResults.remove("custom")
+                                                vm.draftModels[provider.id] = it
+                                                vm.providerTestResults.remove(provider.id)
                                             },
                                             modifier = Modifier.fillMaxWidth(),
-                                            label = { Text("HTTPS Chat Completions Endpoint") },
-                                            placeholder = { Text("https://example.com/v1/chat/completions") },
+                                            placeholder = { Text(provider.defaultModel.ifBlank { "e.g. gpt-4o-mini" }, fontSize = 13.5.sp) },
                                             singleLine = true,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(14.dp),
                                             colors = tutorTextFieldColors()
                                         )
-                                    } else {
-                                        Text(
-                                            text = "Get API key →",
-                                            color = accent,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.clickable { openExternalUrl(provider.website) }
-                                        )
+                                    }
+
+                                    if (provider.id == "custom") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text("HTTPS Chat Completions Endpoint", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            OutlinedTextField(
+                                                value = vm.draftCustomUrl,
+                                                onValueChange = {
+                                                    vm.draftCustomUrl = it
+                                                    vm.providerTestResults.remove("custom")
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                placeholder = { Text("https://api.example.com/v1/chat/completions", fontSize = 13.sp) },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = tutorTextFieldColors()
+                                            )
+                                        }
                                     }
 
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Button(
                                             onClick = { vm.saveProvider(provider) },
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = accent)
                                         ) {
-                                            Text("Save", fontWeight = FontWeight.Bold)
+                                            Text("Save Key", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         }
                                         OutlinedButton(
                                             onClick = { vm.testProvider(provider) },
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
                                             enabled = vm.providerTesting[provider.id] != true
                                         ) {
                                             Text(
-                                                text = if (vm.providerTesting[provider.id] == true) "Testing..." else "Test",
+                                                text = if (vm.providerTesting[provider.id] == true) "Testing..." else "Test Key",
                                                 color = FocusPalette.TextPrimary,
-                                                fontSize = 12.sp
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp
                                             )
                                         }
                                     }
 
-                                    if (isConnected) {
+                                    if (isConnected || draftKeyNow.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = {
-                                                vm.deleteProvider(provider)
-                                                expanded = false
+                                                if (isConnected) {
+                                                    providerToRemove = provider
+                                                } else {
+                                                    vm.draftKeys[provider.id] = ""
+                                                    vm.providerTestResults.remove(provider.id)
+                                                }
                                             },
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(42.dp),
                                             shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.5f))
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = FocusPalette.Rose.copy(alpha = 0.08f)
+                                            ),
+                                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.55f))
                                         ) {
                                             Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(5.dp))
-                                            Text("Remove API Key", color = FocusPalette.Rose, fontSize = 12.sp)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isConnected) "Remove API Key" else "Clear Key Field",
+                                                color = FocusPalette.Rose,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp
+                                            )
                                         }
                                     }
                                 }
@@ -1611,37 +2013,217 @@ fun AiTutorPage(
                     }
 
                     item {
+                        Text(
+                            text = "WEB SEARCH (OPTIONAL)",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                        )
+                    }
+
+                    item {
+                        val hasTavilySaved = vm.savedTavilyKey.isNotBlank()
                         Surface(
                             color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Border),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasTavilySaved) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Cyan.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(11.dp)
                             ) {
-                                Text("Web Search Key (Optional)", color = FocusPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                OutlinedTextField(
-                                    value = vm.draftTavilyKey,
-                                    onValueChange = { vm.draftTavilyKey = it },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Tavily API Key") },
-                                    placeholder = { Text("Leave blank for DuckDuckGo Instant Answers") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    visualTransformation = if (showTavilyKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        IconButton(onClick = { showTavilyKey = !showTavilyKey }) {
-                                            Icon(
-                                                if (showTavilyKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                contentDescription = "Toggle Tavily key visibility",
-                                                tint = FocusPalette.TextMuted
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            "Tavily Web Search",
+                                            color = Color.White,
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Surface(
+                                            color = if (hasTavilySaved) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (hasTavilySaved) FocusPalette.Emerald.copy(alpha = 0.5f) else FocusPalette.Border
+                                            )
+                                        ) {
+                                            Text(
+                                                text = if (hasTavilySaved) "Saved" else "Optional",
+                                                color = if (hasTavilySaved) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
-                                    },
-                                    colors = tutorTextFieldColors()
+                                    }
+                                }
+
+                                Text(
+                                    text = "Free tier gives 1,000 live web searches/month. Without a key, Smart Focus AI automatically uses DuckDuckGo Instant Answers.",
+                                    color = FocusPalette.TextSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
                                 )
+
+                                // Direct tappable link button to get a free Tavily API key
+                                OutlinedButton(
+                                    onClick = { openExternalUrl("https://app.tavily.com/home") },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = FocusPalette.Cyan.copy(alpha = 0.10f)
+                                    ),
+                                    border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        text = "Get Free Tavily API Key (app.tavily.com)",
+                                        color = FocusPalette.Cyan,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                if (vm.tavilyStatusMessage.isNotBlank()) {
+                                    val tOk = vm.tavilyStatusMessage.startsWith("Saved")
+                                    val tRem = vm.tavilyStatusMessage.startsWith("Removed")
+                                    val tColor = when {
+                                        tOk -> FocusPalette.Emerald
+                                        tRem -> FocusPalette.Amber
+                                        else -> FocusPalette.Rose
+                                    }
+                                    Surface(
+                                        color = tColor.copy(alpha = 0.13f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, tColor.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = vm.tavilyStatusMessage,
+                                            color = tColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("Tavily API Key", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    OutlinedTextField(
+                                        value = vm.draftTavilyKey,
+                                        onValueChange = {
+                                            vm.draftTavilyKey = it
+                                            vm.tavilyStatusMessage = ""
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = { Text("tvly-...", fontSize = 13.5.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        visualTransformation = if (showTavilyKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = {
+                                                        val clip = readClipboardPlainText(context)
+                                                        if (!clip.isNullOrBlank()) {
+                                                            vm.draftTavilyKey = normalizeSecretKey(clip)
+                                                            vm.tavilyStatusMessage = ""
+                                                            Toast.makeText(context, "Pasted from clipboard", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.ContentPaste,
+                                                        contentDescription = "Paste Tavily API key",
+                                                        tint = FocusPalette.Cyan,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { showTavilyKey = !showTavilyKey },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (showTavilyKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                        contentDescription = "Toggle Tavily key visibility",
+                                                        tint = FocusPalette.TextMuted,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        colors = tutorTextFieldColors()
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = { vm.saveTavilyKey(showFeedback = true) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FocusPalette.Cyan,
+                                            contentColor = FocusPalette.OnAccent
+                                        )
+                                    ) {
+                                        Text("Save Tavily Key", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                    if (hasTavilySaved || vm.draftTavilyKey.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (hasTavilySaved) {
+                                                    confirmRemoveTavily = true
+                                                } else {
+                                                    vm.draftTavilyKey = ""
+                                                    vm.tavilyStatusMessage = ""
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = FocusPalette.Rose.copy(alpha = 0.08f)
+                                            ),
+                                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.55f))
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = if (hasTavilySaved) "Remove Key" else "Clear",
+                                                color = FocusPalette.Rose,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1655,11 +2237,11 @@ fun AiTutorPage(
                             onClick = { vm.finishSettings() },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
+                                .height(50.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = accent)
                         ) {
-                            Text("Save & Done", fontWeight = FontWeight.Bold)
+                            Text("Save All & Done", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                         }
                     }
                 }
@@ -1726,6 +2308,17 @@ fun AiTutorPage(
 
                         Spacer(Modifier.weight(1f))
 
+                        IconButton(
+                            onClick = {
+                                expandAllProviders = false
+                                vm.tavilyStatusMessage = ""
+                                vm.statusMessage = ""
+                                vm.screen = "settings"
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "API Settings", tint = FocusPalette.TextSecondary, modifier = Modifier.size(18.dp))
+                        }
                         if (currentChat != null) {
                             IconButton(onClick = { chatToDelete = currentChat }, modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete Chat", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
@@ -1736,34 +2329,84 @@ fun AiTutorPage(
                         }
                     }
 
+                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+
                     LazyColumn(
                         state = chatListState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 10.dp)
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)
                     ) {
                         if (currentChat == null || currentChat.messages.isEmpty()) {
                             item {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 56.dp, start = 16.dp, end = 16.dp),
+                                        .padding(top = 36.dp, start = 12.dp, end = 12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .background(
+                                                Brush.linearGradient(listOf(accent.copy(alpha = 0.35f), FocusPalette.Cyan.copy(alpha = 0.25f))),
+                                                RoundedCornerShape(16.dp)
+                                            )
+                                            .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                    }
                                     Text(
-                                        text = "How can I help you study?",
-                                        color = FocusPalette.TextPrimary,
-                                        fontSize = 18.sp,
+                                        text = "What are we studying today?",
+                                        color = Color.White,
+                                        fontSize = 21.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Ask a concept question, attach a textbook photo, or upload a PDF/DOCX for summaries & quizzes.",
+                                        text = "Clean explanations, step-by-step math formulas, photo doubts, and PDF/DOCX notes.",
                                         color = FocusPalette.TextMuted,
-                                        fontSize = 12.sp
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
+                                    Spacer(Modifier.height(6.dp))
+                                    val chatStarters = listOf(
+                                        "Quadratic Formula" to "Explain the quadratic formula step-by-step with an example.",
+                                        "Physics Formulas" to "Give me key Kinematics equations of motion cleanly with units.",
+                                        "Simple Summary" to "Explain photosynthesis in simple bold bullet points.",
+                                        "Quick Revision Quiz" to "Give me 5 practice MCQs with answers on Newton's Laws."
+                                    )
+                                    chatStarters.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            pair.forEach { (title, prompt) ->
+                                                Surface(
+                                                    color = FocusPalette.Surface,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    border = BorderStroke(1.dp, FocusPalette.Border),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clickable {
+                                                            vm.messageInput = prompt
+                                                        }
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                        Text(prompt, color = FocusPalette.TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -1781,12 +2424,14 @@ fun AiTutorPage(
                                 } else {
                                     AssistantMessageBubble(
                                         message = message,
+                                        accent = accent,
                                         isLastMessage = index == currentChat.messages.lastIndex,
                                         isLoading = vm.loading,
                                         onCopy = {
+                                            val cleanCopy = GuruMathAndMarkdown.toCleanPlainText(message.text)
                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            clipboard.setPrimaryClip(ClipData.newPlainText("AI Response", message.text))
-                                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                            clipboard.setPrimaryClip(ClipData.newPlainText("AI Response", cleanCopy))
+                                            Toast.makeText(context, "Copied clean answer", Toast.LENGTH_SHORT).show()
                                         },
                                         onRegenerate = { vm.regenerateLastResponse(currentChat) }
                                     )
@@ -1921,6 +2566,7 @@ fun AiTutorPage(
                                     leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = accent) },
                                     onClick = {
                                         showAttachmentMenu = false
+                                        FocusSessionStore.markAllowedExternalLaunch()
                                         cameraLauncher.launch(null)
                                     }
                                 )
@@ -1929,6 +2575,7 @@ fun AiTutorPage(
                                     leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = FocusPalette.Blue) },
                                     onClick = {
                                         showAttachmentMenu = false
+                                        FocusSessionStore.markAllowedExternalLaunch()
                                         photoLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
@@ -1939,6 +2586,7 @@ fun AiTutorPage(
                                     leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink) },
                                     onClick = {
                                         showAttachmentMenu = false
+                                        FocusSessionStore.markAllowedExternalLaunch()
                                         documentLauncher.launch(
                                             arrayOf(
                                                 "application/pdf",
@@ -1955,8 +2603,9 @@ fun AiTutorPage(
                             value = vm.messageInput,
                             onValueChange = { vm.messageInput = it },
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("Ask anything...") },
-                            maxLines = 4,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.5.sp, lineHeight = 22.sp),
+                            placeholder = { Text("Message AI Tutor...", fontSize = 15.sp) },
+                            maxLines = 5,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { vm.sendMessage() }),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -2076,7 +2725,7 @@ private fun UserMessageBubble(
                     }
                 }
                 if (message.text.isNotBlank()) {
-                    Text(message.text, color = FocusPalette.TextPrimary, fontSize = 14.sp, lineHeight = 21.sp)
+                    Text(message.text, color = Color.White, fontSize = 15.5.sp, lineHeight = 23.sp)
                 }
             }
         }
@@ -2088,7 +2737,7 @@ private fun UserMessageBubble(
         ) {
             Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Edit", color = FocusPalette.TextMuted, fontSize = 11.sp)
+            Text("Edit", color = FocusPalette.TextMuted, fontSize = 11.5.sp)
         }
     }
 }
@@ -2096,42 +2745,89 @@ private fun UserMessageBubble(
 @Composable
 private fun AssistantMessageBubble(
     message: GuruChatMessage,
+    accent: Color,
     isLastMessage: Boolean,
     isLoading: Boolean,
     onCopy: () -> Unit,
     onRegenerate: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(FocusPalette.Surface)
-                .border(1.dp, FocusPalette.Border, shape)
-                .padding(14.dp)
+    // Open, ChatGPT-style editorial layout with crisp Markdown & Unicode math formulas
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(message.text, color = FocusPalette.TextPrimary, fontSize = 14.sp, lineHeight = 22.sp)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                onClick = onCopy,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                modifier = Modifier.height(26.dp)
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .background(
+                        Brush.linearGradient(listOf(accent.copy(alpha = 0.85f), FocusPalette.Cyan.copy(alpha = 0.75f))),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Copy", color = FocusPalette.TextMuted, fontSize = 11.sp)
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = "AI Tutor",
+                color = FocusPalette.TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp
+            )
+        }
+
+        GuruMarkdownText(
+            text = message.text,
+            accent = accent,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp)
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 2.dp)
+        ) {
+            Surface(
+                color = FocusPalette.Surface,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, FocusPalette.Border.copy(alpha = 0.75f)),
+                modifier = Modifier.clickable(onClick = onCopy)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
+                    Text("Copy", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                }
             }
             if (isLastMessage && !isLoading) {
-                TextButton(
-                    onClick = onRegenerate,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                    modifier = Modifier.height(26.dp)
+                Surface(
+                    color = FocusPalette.Surface,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Border.copy(alpha = 0.75f)),
+                    modifier = Modifier.clickable(onClick = onRegenerate)
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Regenerate", tint = FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Regenerate", color = FocusPalette.TextMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Regenerate", tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
+                        Text("Regenerate", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -2264,15 +2960,31 @@ private fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
     }
 }
 
+private fun readClipboardPlainText(context: Context): String? {
+    return try {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0)?.coerceToText(context)?.toString()
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @Composable
 private fun tutorTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = FocusPalette.TextPrimary,
+    focusedTextColor = Color.White,
     unfocusedTextColor = FocusPalette.TextPrimary,
-    focusedBorderColor = FocusPalette.BorderStrong,
-    unfocusedBorderColor = FocusPalette.Border,
-    focusedLabelColor = FocusPalette.TextSecondary,
+    focusedContainerColor = FocusPalette.Card,
+    unfocusedContainerColor = FocusPalette.BgElevated,
+    focusedBorderColor = FocusPalette.Cyan.copy(alpha = 0.75f),
+    unfocusedBorderColor = FocusPalette.BorderStrong.copy(alpha = 0.8f),
+    focusedLabelColor = FocusPalette.Cyan,
     unfocusedLabelColor = FocusPalette.TextMuted,
-    cursorColor = Color.White,
-    focusedPlaceholderColor = FocusPalette.TextMuted,
-    unfocusedPlaceholderColor = FocusPalette.TextMuted
+    cursorColor = FocusPalette.Cyan,
+    focusedPlaceholderColor = FocusPalette.TextMuted.copy(alpha = 0.8f),
+    unfocusedPlaceholderColor = FocusPalette.TextMuted.copy(alpha = 0.7f)
 )

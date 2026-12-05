@@ -41,8 +41,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -261,10 +264,17 @@ internal fun FocusHubPage(
         }
     }
 
-    // Re-check Accessibility permission immediately when returning from Android Settings
+    var overlayEnabled by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
+    val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
+
+    // Re-check Accessibility & overlay permissions immediately when returning from Android Settings
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val enabledNow = AccessibilityHelper.isEnabled(context)
         shieldEnabled = enabledNow
+        overlayEnabled = AccessibilityHelper.hasOverlayPermission(context)
+        if (enabledNow && snapshot.isActive && !snapshot.blockingEnabled) {
+            FocusSessionStore.enableBlockingForActiveSession(context, blockedEstimatedCount)
+        }
         syncFromStore()
         if (enabledNow && pendingStartAfterPermission && subScreen == FocusSubScreen.A11Y_INTRO) {
             if (snapshot.isActive && snapshot.isPaused) {
@@ -1173,6 +1183,112 @@ internal fun FocusHubPage(
             }
         }
 
+        // Live lock-reliability alerts when a Focus session is actively running
+        if (isRunning && (!shieldEnabled || !snapshot.blockingEnabled)) {
+            Surface(
+                color = FocusPalette.Amber.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = FocusPalette.Amber,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App Lock is OFF (Timer Only)",
+                            color = FocusPalette.Amber,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Enable Accessibility Shield so other apps & Home stay blocked.",
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            pendingStartAfterPermission = false
+                            permissionWarning = ""
+                            navigateTo(FocusSubScreen.A11Y_INTRO)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FocusPalette.Amber,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Text("Turn On", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else if (isRunning && shieldEnabled && !overlayEnabled) {
+            Surface(
+                color = FocusPalette.Cyan.copy(alpha = 0.09f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = FocusPalette.Cyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Tip: Allow “Display over other apps” for instant screen lock on Xiaomi/Realme/Samsung.",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { AccessibilityHelper.openOverlaySettings(context) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Allow", color = FocusPalette.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        val isDeepLock = selectedBlockMode == FocusBlockMode.DEEP_LOCK
+
+        // During an active session, show Phone / SMS / Contacts + Allowed Slots RIGHT under the timer!
+        if (isRunning || isPaused) {
+            FocusAppsAndEssentialsCard(
+                essentialApps = essentialApps,
+                slots = slots,
+                installedApps = installedApps,
+                selectedSlotCount = selectedSlotPackages.size,
+                isDeepLock = isDeepLock,
+                isSessionActive = true,
+                onOpenEssential = { app ->
+                    if (!AccessibilityHelper.launchEssentialApp(context, app.id, app.packageName)) {
+                        Toast.makeText(context, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onOpenSlotApp = onOpenSlotApp,
+                onRequestEditSlot = onRequestEditSlot
+            )
+        }
+
         // Daily Focus Goal & Streak Card
         Surface(
             color = FocusPalette.Surface,
@@ -1275,97 +1391,212 @@ internal fun FocusHubPage(
             )
         }
 
-        // Allowed Focus Apps (6 Slots)
-        val isDeepLock = selectedBlockMode == FocusBlockMode.DEEP_LOCK
-        Surface(
-            color = FocusPalette.Surface,
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, FocusPalette.Border),
-            modifier = Modifier.fillMaxWidth()
+        // When idle, show Essential Quick Apps + 6 Study Slots card below stats
+        if (!isRunning && !isPaused) {
+            FocusAppsAndEssentialsCard(
+                essentialApps = essentialApps,
+                slots = slots,
+                installedApps = installedApps,
+                selectedSlotCount = selectedSlotPackages.size,
+                isDeepLock = isDeepLock,
+                isSessionActive = false,
+                onOpenEssential = { app ->
+                    if (!AccessibilityHelper.launchEssentialApp(context, app.id, app.packageName)) {
+                        Toast.makeText(context, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onOpenSlotApp = onOpenSlotApp,
+                onRequestEditSlot = onRequestEditSlot
+            )
+        }
+    }
+}
+
+@Composable
+private fun FocusAppsAndEssentialsCard(
+    essentialApps: List<EssentialQuickApp>,
+    slots: List<List<String>>,
+    installedApps: List<InstalledApp>,
+    selectedSlotCount: Int,
+    isDeepLock: Boolean,
+    isSessionActive: Boolean,
+    onOpenEssential: (EssentialQuickApp) -> Unit,
+    onOpenSlotApp: (String) -> Unit,
+    onRequestEditSlot: (Int) -> Unit
+) {
+    Surface(
+        color = FocusPalette.Surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            1.dp,
+            if (isSessionActive) FocusPalette.Cyan.copy(alpha = 0.4f) else FocusPalette.Border
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Essential communication quick-access row (always unlocked even in Deep Lock)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Allowed Focus Apps (${selectedSlotPackages.size}/6)",
-                            color = FocusPalette.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isDeepLock) {
-                                "Paused in Deep Lock mode — all non-essential apps blocked"
+                Text(
+                    text = "Essentials · Always Accessible",
+                    color = FocusPalette.Emerald,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp
+                )
+                if (isSessionActive) {
+                    Text(
+                        text = "Focus Lock Active",
+                        color = FocusPalette.Cyan,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                essentialApps.forEach { app ->
+                    val (fallbackIcon, tint) = when (app.id) {
+                        "dialer" -> Icons.Default.Call to FocusPalette.Emerald
+                        "sms" -> Icons.Default.Sms to FocusPalette.Cyan
+                        else -> Icons.Default.Contacts to FocusPalette.Blue
+                    }
+                    Surface(
+                        color = tint.copy(alpha = 0.11f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onOpenEssential(app) }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!app.packageName.isNullOrBlank()) {
+                                AppIconBadge(
+                                    packageName = app.packageName,
+                                    appName = app.label,
+                                    size = 30.dp,
+                                    cornerRadius = 9.dp
+                                )
                             } else {
-                                "AI Tutor, Phone, SMS & Keyboard are always allowed"
-                            },
-                            color = if (isDeepLock) FocusPalette.Violet else FocusPalette.TextMuted,
-                            fontSize = 11.sp
-                        )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(tint.copy(alpha = 0.22f), RoundedCornerShape(9.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = fallbackIcon,
+                                        contentDescription = app.label,
+                                        tint = tint,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = app.label,
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
+            }
 
-                for (row in 0..2) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        for (col in 0..1) {
-                            val slotIdx = row * 2 + col
-                            val pkg = slots[slotIdx].firstOrNull()
-                            val app = installedApps.firstOrNull { it.packageName == pkg }
-                            val displayName = app?.name ?: pkg ?: "Slot ${slotIdx + 1}"
+            HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.7f))
 
-                            Surface(
-                                color = if (isDeepLock && pkg != null) FocusPalette.Card.copy(alpha = 0.45f) else FocusPalette.Card,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    when {
-                                        pkg != null && !isDeepLock -> FocusPalette.Cyan.copy(alpha = 0.35f)
-                                        else -> FocusPalette.Border
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Allowed Study Slots ($selectedSlotCount/6)",
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isDeepLock) {
+                        "Deep Lock active — only Phone, SMS, Contacts & AI Tutor stay open"
+                    } else {
+                        "Tap any slot app to open it during your Focus session"
+                    },
+                    color = if (isDeepLock) FocusPalette.Violet else FocusPalette.TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            for (row in 0..2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (col in 0..1) {
+                        val slotIdx = row * 2 + col
+                        val pkg = slots[slotIdx].firstOrNull()
+                        val app = installedApps.firstOrNull { it.packageName == pkg }
+                        val displayName = app?.name ?: pkg ?: "Slot ${slotIdx + 1}"
+                        val canEdit = !isSessionActive
+
+                        Surface(
+                            color = if (isDeepLock && pkg != null) FocusPalette.Card.copy(alpha = 0.45f) else FocusPalette.Card,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    pkg != null && !isDeepLock -> FocusPalette.Cyan.copy(alpha = 0.35f)
+                                    else -> FocusPalette.Border
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = (pkg != null && !isDeepLock) || canEdit) {
+                                    if (pkg != null && !isDeepLock) {
+                                        onOpenSlotApp(pkg)
+                                    } else if (canEdit) {
+                                        onRequestEditSlot(slotIdx)
                                     }
-                                ),
+                                }
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        if (pkg != null) {
-                                            onOpenSlotApp(pkg)
-                                        } else {
-                                            onRequestEditSlot(slotIdx)
-                                        }
-                                    }
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (pkg != null) {
-                                        AppIconBadge(
-                                            packageName = pkg,
-                                            appName = displayName,
-                                            size = 32.dp,
-                                            cornerRadius = 9.dp,
-                                            iconAlpha = if (isDeepLock) 0.45f else 1f
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = displayName,
-                                            color = if (isDeepLock) FocusPalette.TextMuted else FocusPalette.TextPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                if (pkg != null) {
+                                    AppIconBadge(
+                                        packageName = pkg,
+                                        appName = displayName,
+                                        size = 32.dp,
+                                        cornerRadius = 9.dp,
+                                        iconAlpha = if (isDeepLock) 0.45f else 1f
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = displayName,
+                                        color = if (isDeepLock) FocusPalette.TextMuted else FocusPalette.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (canEdit) {
                                         IconButton(
                                             onClick = { onRequestEditSlot(slotIdx) },
                                             modifier = Modifier.size(28.dp)
@@ -1377,34 +1608,34 @@ internal fun FocusHubPage(
                                                 modifier = Modifier.size(15.dp)
                                             )
                                         }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .background(FocusPalette.Cyan.copy(alpha = 0.12f), RoundedCornerShape(9.dp)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Add,
-                                                contentDescription = null,
-                                                tint = FocusPalette.Cyan,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Slot ${slotIdx + 1}",
-                                                color = FocusPalette.TextSecondary,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            Text(
-                                                text = "Add app",
-                                                color = FocusPalette.Cyan,
-                                                fontSize = 10.sp
-                                            )
-                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .background(FocusPalette.Cyan.copy(alpha = 0.12f), RoundedCornerShape(9.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            if (canEdit) Icons.Default.Add else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (canEdit) FocusPalette.Cyan else FocusPalette.TextMuted,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Slot ${slotIdx + 1}",
+                                            color = FocusPalette.TextSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = if (canEdit) "Add app" else "Locked",
+                                            color = if (canEdit) FocusPalette.Cyan else FocusPalette.TextMuted,
+                                            fontSize = 10.sp
+                                        )
                                     }
                                 }
                             }

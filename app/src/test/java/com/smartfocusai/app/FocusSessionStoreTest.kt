@@ -271,4 +271,15 @@ class FocusSessionStoreTest {
         val snap = FocusSessionStore.getSnapshot(prefs, nowWallMs = wall, nowRealtimeMs = rt)
         assertEquals(205, snap.totalCompletedSessions)
     }
+
+    @Test
+    fun consumesAllowedExternalLaunchOnlyOnceWithinWindow() {
+        FocusSessionStore.markAllowedExternalLaunch(nowRealtimeMs = 10_000L)
+        assertTrue(FocusSessionStore.consumeAllowedExternalLaunch(windowMs = 3_500L, nowRealtimeMs = 11_000L))
+        // Second consume returns false (single-use)
+        assertFalse(FocusSessionStore.consumeAllowedExternalLaunch(windowMs = 3_500L, nowRealtimeMs = 11_200L))
+        // Expired launch returns false
+        FocusSessionStore.markAllowedExternalLaunch(nowRealtimeMs = 20_000L)
+        assertFalse(FocusSessionStore.consumeAllowedExternalLaunch(windowMs = 3_500L, nowRealtimeMs = 25_000L))
+    }
 }

@@ -8,30 +8,52 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.ContactsContract
 import android.provider.Settings
+import android.provider.Telephony
+import android.telecom.TelecomManager
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
 
 /**
- * Pure, JVM-testable package allowlist decision engine.
+ * Outcome of evaluating a foreground window during an active Focus session.
+ */
+internal enum class PackageLockAction {
+    /** App is permitted (Smart Focus AI, Phone, SMS, Contacts, active IME, or an allowed Study Slot). */
+    ALLOW,
+    /** User attempted to leave to the Home screen or Recents overview — snap back to Focus Timer. */
+    RETURN_TO_TIMER,
+    /** Distracting / non-allowed app opened — count attempt and show lock shield. */
+    BLOCK_WITH_SHIELD
+}
+
+data class EssentialQuickApp(
+    val id: String,
+    val label: String,
+    val packageName: String?
+)
+
+/**
+ * Pure, JVM-testable package allowlist & focus-lock decision engine.
  */
 internal object PackageAllowlistPolicy {
 
     private val exactSystemPackages = setOf(
         "android",
         "com.android.systemui",
-        "com.android.settings",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
-        "com.android.packageinstaller",
-        "com.google.android.packageinstaller",
         "com.android.server.telecom",
-        "com.samsung.android.permissioncontroller"
+        "com.samsung.android.permissioncontroller",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.android.providers.media.module",
+        "com.google.android.providers.media.module"
     )
 
-    private val essentialPrefixes = listOf(
-        // Dialer, Phone, InCall, Emergency (AOSP, Google, Samsung, Xiaomi, OnePlus, Oppo/Realme, Vivo)
+    private val essentialCommunicationAndImePrefixes = listOf(
+        // Dialer, Phone, InCall, Emergency (AOSP, Google, Samsung, Xiaomi, OnePlus, Oppo/Realme, Vivo, Nothing, Moto)
         "com.android.dialer",
         "com.google.android.dialer",
         "com.android.incallui",
@@ -41,15 +63,47 @@ internal object PackageAllowlistPolicy {
         "com.google.android.safetyhub",
         "com.samsung.android.dialer",
         "com.samsung.android.incallui",
-        "com.samsung.android.messaging",
-        "com.miui.securitycenter",
-        "com.android.contacts",
         "com.oneplus.dialer",
         "com.oplus.dialer",
-        // Messaging
+        "com.coloros.dialer",
+        "com.vivo.dialer",
+        "com.miui.dialer",
+        "com.asus.contacts",
+        "com.truecaller",
+        // SMS / Messaging
         "com.google.android.apps.messaging",
         "com.android.mms",
-        // Common Launchers (fallback alongside dynamic CATEGORY_HOME resolution)
+        "com.android.messaging",
+        "com.samsung.android.messaging",
+        "com.miui.mms",
+        "com.oneplus.mms",
+        "com.oplus.mms",
+        "com.coloros.mms",
+        "com.vivo.mms",
+        "com.motorola.messaging",
+        // Contacts
+        "com.android.contacts",
+        "com.google.android.contacts",
+        "com.samsung.android.app.contacts",
+        "com.miui.contacts",
+        "com.oneplus.contacts",
+        "com.oplus.contacts",
+        "com.coloros.contacts",
+        "com.vivo.contacts",
+        "com.motorola.contacts",
+        "com.sonyericsson.android.socialphonebook",
+        // Common Keyboards / IMEs (fallback alongside dynamic InputMethodManager resolution)
+        "com.google.android.inputmethod",
+        "com.android.inputmethod",
+        "com.samsung.android.honeyboard",
+        "com.touchtype.swiftkey",
+        "com.baidu.input",
+        "com.sohu.inputmethod",
+        "com.miui.inputmethod",
+        "com.emoji.keyboard"
+    )
+
+    private val launcherPrefixes = listOf(
         "com.google.android.apps.nexuslauncher",
         "com.android.launcher",
         "com.sec.android.app.launcher",
@@ -57,36 +111,85 @@ internal object PackageAllowlistPolicy {
         "com.mi.android.globallauncher",
         "com.oneplus.launcher",
         "com.oppo.launcher",
+        "com.oplus.launcher",
         "com.realme.launcher",
         "com.bbk.launcher",
         "com.nothing.launcher",
         "com.motorola.launcher",
-        // Common Keyboards / IMEs (fallback alongside dynamic InputMethodManager resolution)
-        "com.google.android.inputmethod",
-        "com.android.inputmethod",
-        "com.samsung.android.honeyboard",
-        "com.touchtype.swiftkey"
+        "com.transsion.hilauncher",
+        "com.transsion.XOSLauncher",
+        "com.huawei.android.launcher",
+        "com.hihonor.android.launcher",
+        "com.teslacoilsw.launcher",
+        "ch.deletescape.lawnchair",
+        "app.lawnchair",
+        "com.microsoft.launcher",
+        "bitpit.launcher",
+        "com.poco.launcher"
     )
+
+    fun isRecentsWindow(packageName: String, className: String): Boolean {
+        if (className.isBlank()) return false
+        val lower = className.lowercase()
+        return lower.contains("recentsactivity") ||
+            lower.contains("fallbackrecents") ||
+            lower.contains("overviewactivity") ||
+            (packageName == "com.android.systemui" && lower.contains("recents"))
+    }
+
+    fun evaluate(
+        packageName: String,
+        className: String = "",
+        selfPackage: String,
+        blockMode: FocusBlockMode,
+        slotPackages: Set<String>,
+        dynamicEssentialPackages: Set<String>,
+        launcherPackages: Set<String> = emptySet()
+    ): PackageLockAction {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return PackageLockAction.ALLOW
+        if (pkg == selfPackage) return PackageLockAction.ALLOW
+
+        // Catch Android Overview / Recents switcher immediately so user stays on timer
+        if (isRecentsWindow(pkg, className)) {
+            return PackageLockAction.RETURN_TO_TIMER
+        }
+
+        // Catch Home launcher presses immediately so timer screen never disappears
+        if (pkg in launcherPackages || launcherPrefixes.any { pkg.startsWith(it) }) {
+            return PackageLockAction.RETURN_TO_TIMER
+        }
+
+        // Always allow essential communication (Phone, SMS, Contacts, Emergency), IMEs & core SystemUI
+        if (pkg in dynamicEssentialPackages) return PackageLockAction.ALLOW
+        if (pkg in exactSystemPackages) return PackageLockAction.ALLOW
+        if (essentialCommunicationAndImePrefixes.any { pkg.startsWith(it) }) {
+            return PackageLockAction.ALLOW
+        }
+
+        return when (blockMode) {
+            FocusBlockMode.ALLOWLIST_SLOTS -> {
+                if (pkg in slotPackages) PackageLockAction.ALLOW else PackageLockAction.BLOCK_WITH_SHIELD
+            }
+            FocusBlockMode.DEEP_LOCK -> PackageLockAction.BLOCK_WITH_SHIELD
+        }
+    }
 
     fun isAllowed(
         packageName: String,
         selfPackage: String,
         blockMode: FocusBlockMode,
         slotPackages: Set<String>,
-        dynamicEssentialPackages: Set<String>
-    ): Boolean {
-        val pkg = packageName.trim()
-        if (pkg.isEmpty()) return true
-        if (pkg == selfPackage) return true
-        if (pkg in dynamicEssentialPackages) return true
-        if (pkg in exactSystemPackages) return true
-        if (essentialPrefixes.any { pkg.startsWith(it) }) return true
-
-        return when (blockMode) {
-            FocusBlockMode.ALLOWLIST_SLOTS -> pkg in slotPackages
-            FocusBlockMode.DEEP_LOCK -> false
-        }
-    }
+        dynamicEssentialPackages: Set<String>,
+        launcherPackages: Set<String> = emptySet()
+    ): Boolean = evaluate(
+        packageName = packageName,
+        selfPackage = selfPackage,
+        blockMode = blockMode,
+        slotPackages = slotPackages,
+        dynamicEssentialPackages = dynamicEssentialPackages,
+        launcherPackages = launcherPackages
+    ) == PackageLockAction.ALLOW
 }
 
 object AccessibilityHelper {
@@ -95,6 +198,9 @@ object AccessibilityHelper {
 
     @Volatile
     private var cachedDynamicEssentials: Set<String> = emptySet()
+
+    @Volatile
+    private var cachedLaunchers: Set<String> = emptySet()
 
     @Volatile
     private var cachedDynamicAtRealtimeMs: Long = 0L
@@ -149,10 +255,36 @@ object AccessibilityHelper {
     }
 
     /**
+     * Optional "Display over other apps" permission improves instant pull-back to the Focus Timer
+     * on aggressive OEM ROMs (Xiaomi MIUI/HyperOS, Realme, Oppo, Vivo, Samsung).
+     */
+    fun hasOverlayPermission(context: Context): Boolean = try {
+        Settings.canDrawOverlays(context)
+    } catch (_: Exception) {
+        false
+    }
+
+    fun openOverlaySettings(context: Context) {
+        FocusSessionStore.markAllowedExternalLaunch()
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            openAppInfoSettings(context)
+        }
+    }
+
+    /**
      * Opens Android Accessibility Settings, highlighting Smart Focus AI directly on OEMs
      * that support fragment args, with graceful fallback to the root Accessibility screen.
      */
     fun openSettings(context: Context) {
+        FocusSessionStore.markAllowedExternalLaunch()
         val componentKey = ComponentName(context, AppBlockerService::class.java).flattenToString()
         val targetedIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -180,6 +312,7 @@ object AccessibilityHelper {
      * can tap ⋮ -> "Allow restricted settings" if Accessibility is grayed out.
      */
     fun openAppInfoSettings(context: Context) {
+        FocusSessionStore.markAllowedExternalLaunch()
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -207,77 +340,221 @@ object AccessibilityHelper {
         }.distinct()
     }
 
-    fun isPackageAllowedDuringFocus(
+    internal fun evaluatePackageDuringFocus(
         context: Context,
         packageName: String,
+        className: String = "",
         blockMode: FocusBlockMode = FocusSessionStore.getCurrentBlockMode(context)
-    ): Boolean {
-        val dynamicEssentials = getCachedDynamicEssentials(context)
+    ): PackageLockAction {
+        refreshDynamicCacheIfNeeded(context)
         val slots = if (blockMode == FocusBlockMode.ALLOWLIST_SLOTS) {
             getSlotPackages(context).toSet()
         } else {
             emptySet()
         }
-        return PackageAllowlistPolicy.isAllowed(
+        return PackageAllowlistPolicy.evaluate(
             packageName = packageName,
+            className = className,
             selfPackage = context.packageName,
             blockMode = blockMode,
             slotPackages = slots,
-            dynamicEssentialPackages = dynamicEssentials
+            dynamicEssentialPackages = cachedDynamicEssentials,
+            launcherPackages = cachedLaunchers
         )
     }
 
-    private fun getCachedDynamicEssentials(context: Context): Set<String> {
-        val now = SystemClock.elapsedRealtime()
-        if (cachedDynamicAtRealtimeMs > 0L && (now - cachedDynamicAtRealtimeMs) < CACHE_TTL_MS) {
-            return cachedDynamicEssentials
-        }
+    fun isPackageAllowedDuringFocus(
+        context: Context,
+        packageName: String,
+        blockMode: FocusBlockMode = FocusSessionStore.getCurrentBlockMode(context)
+    ): Boolean = evaluatePackageDuringFocus(context, packageName, "", blockMode) == PackageLockAction.ALLOW
 
-        val resolved = HashSet<String>()
+    /**
+     * Resolves Phone (Dialer), Messages (SMS), and Contacts packages so the Focus Timer slots area
+     * and shield screen can always provide direct 1-tap access to essential communication apps.
+     */
+    fun resolveEssentialQuickApps(context: Context): List<EssentialQuickApp> {
         val pm = context.packageManager
 
-        // Default & installed Home launchers (prevents trapping user on Home button!)
+        val dialerPkg = try {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            tm?.defaultDialerPackage?.takeIf { it.isNotBlank() && it != "android" }
+                ?: Intent(Intent.ACTION_DIAL).resolveActivity(pm)?.packageName?.takeIf { it != "android" }
+                ?: Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).resolveActivity(pm)?.packageName?.takeIf { it != "android" }
+        } catch (_: Exception) {
+            null
+        }
+
+        val smsPkg = try {
+            Telephony.Sms.getDefaultSmsPackage(context)?.takeIf { it.isNotBlank() && it != "android" }
+                ?: Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)
+                    .resolveActivity(pm)?.packageName?.takeIf { it != "android" }
+                ?: Intent(Intent.ACTION_VIEW, Uri.parse("sms:"))
+                    .resolveActivity(pm)?.packageName?.takeIf { it != "android" }
+        } catch (_: Exception) {
+            null
+        }
+
+        val contactsPkg = try {
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS)
+                .resolveActivity(pm)?.packageName?.takeIf { it != "android" }
+                ?: Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
+                    .resolveActivity(pm)?.packageName?.takeIf { it != "android" }
+                ?: pm.queryIntentActivities(
+                    Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI),
+                    0
+                ).firstOrNull()?.activityInfo?.packageName?.takeIf { it != "android" }
+        } catch (_: Exception) {
+            null
+        }
+
+        return listOf(
+            EssentialQuickApp(id = "dialer", label = "Phone", packageName = dialerPkg),
+            EssentialQuickApp(id = "sms", label = "SMS", packageName = smsPkg),
+            EssentialQuickApp(id = "contacts", label = "Contacts", packageName = contactsPkg)
+        )
+    }
+
+    fun launchEssentialApp(context: Context, appId: String, resolvedPackage: String? = null): Boolean {
+        FocusSessionStore.markAllowedExternalLaunch()
+        val pm = context.packageManager
+        val candidates = mutableListOf<Intent>()
+
+        if (!resolvedPackage.isNullOrBlank()) {
+            pm.getLaunchIntentForPackage(resolvedPackage)?.let { candidates.add(it) }
+        }
+
+        when (appId) {
+            "dialer" -> {
+                candidates.add(Intent(Intent.ACTION_DIAL))
+                candidates.add(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")))
+            }
+            "sms" -> {
+                candidates.add(
+                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)
+                )
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("sms:")))
+            }
+            "contacts" -> {
+                candidates.add(
+                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS)
+                )
+                candidates.add(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI))
+            }
+        }
+
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
+    fun launchAllowedPackage(context: Context, packageName: String): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        return try {
+            FocusSessionStore.markAllowedExternalLaunch()
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun refreshDynamicCacheIfNeeded(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (cachedDynamicAtRealtimeMs > 0L && (now - cachedDynamicAtRealtimeMs) < CACHE_TTL_MS) {
+            return
+        }
+
+        val essentials = HashSet<String>()
+        val launchers = HashSet<String>()
+        val pm = context.packageManager
+
+        // Resolve Home launchers so pressing Home snaps the user back to the Focus Timer
         try {
             val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                ?.activityInfo?.packageName?.let { resolved.add(it) }
+                ?.activityInfo?.packageName?.let { launchers.add(it) }
             pm.queryIntentActivities(homeIntent, 0)
                 .mapNotNull { it.activityInfo?.packageName }
-                .forEach { resolved.add(it) }
+                .forEach { launchers.add(it) }
         } catch (_: Exception) {
         }
+        launchers.remove(context.packageName)
+        launchers.remove("android")
 
-        // Enabled & default Soft Keyboards / IMEs (prevents blocking typing in allowed apps!)
+        // Enabled & default Soft Keyboards / IMEs
         try {
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.enabledInputMethodList
                 ?.mapNotNull { it.packageName }
-                ?.forEach { resolved.add(it) }
+                ?.forEach { essentials.add(it) }
 
             val defaultIme = Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.DEFAULT_INPUT_METHOD
             )
             if (!defaultIme.isNullOrBlank()) {
-                ComponentName.unflattenFromString(defaultIme)?.packageName?.let { resolved.add(it) }
+                ComponentName.unflattenFromString(defaultIme)?.packageName?.let { essentials.add(it) }
             }
         } catch (_: Exception) {
         }
 
-        // Default Dialer, Emergency, and SMS handler
+        // Default & installed Dialer, Emergency, SMS, and Contacts apps
         try {
-            Intent(Intent.ACTION_DIAL).resolveActivity(pm)?.packageName?.let { resolved.add(it) }
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            tm?.defaultDialerPackage?.takeIf { it.isNotBlank() }?.let { essentials.add(it) }
+        } catch (_: Exception) {
+        }
+        try {
+            Telephony.Sms.getDefaultSmsPackage(context)?.takeIf { it.isNotBlank() }?.let { essentials.add(it) }
+        } catch (_: Exception) {
+        }
+        try {
+            val dialIntent = Intent(Intent.ACTION_DIAL)
+            dialIntent.resolveActivity(pm)?.packageName?.let { essentials.add(it) }
+            pm.queryIntentActivities(dialIntent, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .forEach { essentials.add(it) }
+
             Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")).resolveActivity(pm)?.packageName
-                ?.let { resolved.add(it) }
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
-                .resolveActivity(pm)?.packageName?.let { resolved.add(it) }
+                ?.let { essentials.add(it) }
+
+            val smsIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
+            smsIntent.resolveActivity(pm)?.packageName?.let { essentials.add(it) }
+            pm.queryIntentActivities(smsIntent, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .forEach { essentials.add(it) }
+
+            val smsViewIntent = Intent(Intent.ACTION_VIEW, Uri.parse("sms:"))
+            smsViewIntent.resolveActivity(pm)?.packageName?.let { essentials.add(it) }
+
+            val contactsCat = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS)
+            contactsCat.resolveActivity(pm)?.packageName?.let { essentials.add(it) }
+            pm.queryIntentActivities(contactsCat, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .forEach { essentials.add(it) }
+
+            val contactsView = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
+            contactsView.resolveActivity(pm)?.packageName?.let { essentials.add(it) }
+            pm.queryIntentActivities(contactsView, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .forEach { essentials.add(it) }
         } catch (_: Exception) {
         }
 
-        // Never accidentally treat the Android intent resolver as a blocked app
-        resolved.remove("android")
-        cachedDynamicEssentials = resolved
+        essentials.remove("android")
+        // Never accidentally allow a launcher via an unrelated intent resolution
+        essentials.removeAll(launchers)
+
+        cachedDynamicEssentials = essentials
+        cachedLaunchers = launchers
         cachedDynamicAtRealtimeMs = now
-        return resolved
     }
 }

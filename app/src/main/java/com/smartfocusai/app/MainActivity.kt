@@ -9,6 +9,9 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -136,6 +139,12 @@ class MainActivity : ComponentActivity() {
     private var requestedTabState by mutableStateOf("Focus")
     private var requestedTabNonce by mutableIntStateOf(0)
     private var externalPresetState by mutableStateOf<FocusPresetRequest?>(null)
+    private val lockHandler = Handler(Looper.getMainLooper())
+    private val snapBackRunnable = Runnable {
+        if (FocusSessionStore.shouldBlockAppsNow(applicationContext)) {
+            FocusTimerService.bringFocusTimerToFront(applicationContext)
+        }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -161,6 +170,29 @@ class MainActivity : ComponentActivity() {
                 onSplashFinished = { splashShownInProcess = true }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lockHandler.removeCallbacks(snapBackRunnable)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // If user presses Home / Recents while a Focus Lock session is actively running
+        // (and did NOT intentionally open Phone, SMS, Contacts, a Study Slot, or a picker),
+        // pull the Focus Timer screen right back to the foreground.
+        if (FocusSessionStore.shouldBlockAppsNow(applicationContext) &&
+            !FocusSessionStore.consumeAllowedExternalLaunch()
+        ) {
+            lockHandler.removeCallbacks(snapBackRunnable)
+            lockHandler.postDelayed(snapBackRunnable, 120L)
+        }
+    }
+
+    override fun onDestroy() {
+        lockHandler.removeCallbacks(snapBackRunnable)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -357,8 +389,31 @@ fun SmartFocusApp(
         restrictedInstalledCount = restrictedCount
     }
 
+    var isFocusLocked by remember {
+        mutableStateOf(FocusSessionStore.shouldBlockAppsNow(context))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val activeLocked = FocusSessionStore.shouldBlockAppsNow(context)
+            isFocusLocked = activeLocked
+            if (activeLocked && selectedPage != "Focus" && selectedPage != "AI Tutor") {
+                selectedPage = "Focus"
+            }
+            delay(500L)
+        }
+    }
+
     BackHandler(enabled = selectedPage != "Focus") {
         selectedPage = "Focus"
+    }
+
+    // Prevent hardware Back button from closing or minimizing the timer while Focus session runs
+    BackHandler(enabled = selectedPage == "Focus" && isFocusLocked) {
+        Toast.makeText(
+            context,
+            "Focus Lock active — use End on screen to stop the timer.",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     MaterialTheme(colorScheme = FocusPalette.ColorScheme) {
@@ -422,13 +477,7 @@ fun SmartFocusApp(
                                         showAppPicker = true
                                     },
                                     onOpenSlotApp = { pkg ->
-                                        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-                                        if (intent != null) {
-                                            try {
-                                                context.startActivity(intent)
-                                            } catch (_: Exception) {
-                                            }
-                                        }
+                                        AccessibilityHelper.launchAllowedPackage(context, pkg)
                                     }
                                 )
 
@@ -584,17 +633,29 @@ fun SmartFocusApp(
                         )
                         BottomNavDestination(
                             icon = Icons.Default.Schedule,
-                            label = "Routine",
+                            label = if (isFocusLocked) "Locked" else "Routine",
                             selected = selectedPage == "Routine",
                             accent = FocusPalette.Cyan,
-                            onClick = { selectedPage = "Routine" }
+                            onClick = {
+                                if (isFocusLocked) {
+                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    selectedPage = "Routine"
+                                }
+                            }
                         )
                         BottomNavDestination(
                             icon = Icons.Default.Analytics,
-                            label = "Usage",
+                            label = if (isFocusLocked) "Locked" else "Usage",
                             selected = selectedPage == "Usage",
                             accent = FocusPalette.Cyan,
-                            onClick = { selectedPage = "Usage" }
+                            onClick = {
+                                if (isFocusLocked) {
+                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    selectedPage = "Usage"
+                                }
+                            }
                         )
                         BottomNavDestination(
                             icon = Icons.Default.AutoAwesome,

@@ -187,7 +187,7 @@ internal fun AccessibilityIntroView(
                         )
                         DisclosureBullet(
                             iconColor = FocusPalette.Emerald,
-                            text = "Keyboards, Home screen, Phone calls, SMS, and Emergency (112) always stay accessible."
+                            text = "Phone (Dialer), SMS, Contacts, Keyboards, Emergency (112), and your allowed Study Slots stay accessible right on the Focus Timer screen — while Home, Recents, and distracting apps keep returning you to the timer until the session ends."
                         )
                         DisclosureBullet(
                             iconColor = FocusPalette.Violet,
@@ -310,6 +310,60 @@ internal fun AccessibilityIntroView(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Optional Display-Over-Other-Apps helper for instant pull-back on MIUI/HyperOS/ColorOS/OneUI
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val hasOverlay = AccessibilityHelper.hasOverlayPermission(ctx)
+        Surface(
+            color = if (hasOverlay) FocusPalette.Emerald.copy(alpha = 0.08f) else FocusPalette.Cyan.copy(alpha = 0.08f),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (hasOverlay) FocusPalette.Emerald.copy(alpha = 0.35f) else FocusPalette.Cyan.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (hasOverlay) Icons.Default.CheckCircle else Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (hasOverlay) FocusPalette.Emerald else FocusPalette.Cyan,
+                    modifier = Modifier.size(19.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (hasOverlay) "Display Over Other Apps · Allowed" else "Boost Lock on Xiaomi / Samsung / Realme",
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (hasOverlay) {
+                            "Instant timer snap-back is enabled on your phone."
+                        } else {
+                            "Optional: allow “Display over other apps” so pressing Home/Recents snaps back immediately."
+                        },
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                if (!hasOverlay) {
+                    OutlinedButton(
+                        onClick = { AccessibilityHelper.openOverlaySettings(ctx) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
+                    ) {
+                        Text("Allow", color = FocusPalette.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -35,8 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,10 +117,12 @@ class FocusBlockActivity : ComponentActivity() {
                         }
                     },
                     onOpenAllowedApp = { pkg ->
-                        val launch = packageManager.getLaunchIntentForPackage(pkg)
-                        if (launch != null) {
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(launch)
+                        if (AccessibilityHelper.launchAllowedPackage(this, pkg)) {
+                            finish()
+                        }
+                    },
+                    onOpenEssentialApp = { essential ->
+                        if (AccessibilityHelper.launchEssentialApp(this, essential.id, essential.packageName)) {
                             finish()
                         }
                     },
@@ -155,10 +160,12 @@ private fun FocusBlockScreen(
     isPreview: Boolean,
     onOpenAppTab: (String) -> Unit,
     onOpenAllowedApp: (String) -> Unit,
+    onOpenEssentialApp: (EssentialQuickApp) -> Unit,
     onDismissPreview: () -> Unit
 ) {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(FocusSessionStore.getSnapshot(context)) }
+    val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
     val allowedSlots = remember(blockedPackage) {
         AccessibilityHelper.getSlotPackages(context).map { pkg ->
             val label = try {
@@ -434,6 +441,64 @@ private fun FocusBlockScreen(
                         textAlign = TextAlign.Center,
                         lineHeight = 18.sp
                     )
+                }
+            }
+
+            if (!isPreview) {
+                // Essential communication apps (always allowed: Phone, SMS, Contacts)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "ESSENTIALS · ALWAYS ALLOWED",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        essentialApps.forEach { app ->
+                            val (fallbackIcon, tint) = when (app.id) {
+                                "dialer" -> Icons.Default.Call to FocusPalette.Emerald
+                                "sms" -> Icons.Default.Sms to FocusPalette.Cyan
+                                else -> Icons.Default.Contacts to FocusPalette.Blue
+                            }
+                            Surface(
+                                color = FocusPalette.Card,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenEssentialApp(app) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    if (!app.packageName.isNullOrBlank()) {
+                                        AppIconBadge(app.packageName, app.label, size = 20.dp, cornerRadius = 6.dp)
+                                    } else {
+                                        Icon(fallbackIcon, contentDescription = app.label, tint = tint, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = app.label,
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
