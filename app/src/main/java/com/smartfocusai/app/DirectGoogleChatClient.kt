@@ -6,43 +6,79 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class DirectGoogleChatResult(
     val replyText: String,
     val sources: List<GuruWebSource>,
     val engineLabel: String,
-    val usedWebDigestOnly: Boolean = false
+    val usedWebDigestOnly: Boolean = false,
+    val latencyMs: Long = 0L,
+    val racedEnginesCount: Int = 1
 )
 
 /**
- * 100% in-app Direct Google & Keyless AI chat client.
+ * Fast, 100% in-app Direct Google & Parallel Multi-AI Race chat engine.
  *
- * Never opens the Google App, browser, Gemini, or ChatGPT on screen and never burns
- * the user's saved API-key quota:
- * 1. Fetches live Google News RSS + Wikipedia (EN/HI) + DuckDuckGo / Tavily web context
- *    directly over HTTPS inside Smart Focus AI.
- * 2. Synthesizes a structured, bilingual (matches Hindi / Hinglish / English) study answer
- *    grounded in those live results via free keyless OpenAI-compatible AI endpoints
- *    (Pollinations Classic -> Pollinations Unified -> AI Horde anonymous fallback).
- * 3. If every keyless AI endpoint is momentarily rate-limited (HTTP 402/429) or unreachable,
- *    builds a clean, readable Markdown answer directly from the retrieved Google & Wikipedia
- *    facts so chat always responds inside AI Tutor with zero redirect and zero dead error.
+ * Zero external app opens, zero overlay interruptions, zero API-key limit burn:
+ * 1. **Parallel Live Web Grounding** (capped at ~3.2s wall time): simultaneously fetches
+ *    Google News RSS (EN-IN / HI), single-call Wikipedia extracts (EN + HI), and
+ *    DuckDuckGo Instant Answers (or optional Tavily if the user saved a key).
+ * 2. **First-Fastest Multi-AI Race**: fires all ready keyless AI endpoints simultaneously via
+ *    [ExecutorCompletionService] (`text.pollinations.ai/openai`, `text.pollinations.ai/{prompt}`
+ *    fast GET, `gen.pollinations.ai/v1/chat/completions`, and cached AI Horde OpenAI-compat).
+ *    The VERY FIRST valid response wins immediately and cancels slower losing calls.
+ * 3. **Bounded Latency Guarantee**: if every keyless LLM is cooling down or slow beyond the
+ *    race budget (~11.5s when web facts exist), immediately returns a crisp, readable Markdown
+ *    answer directly from live Google & Wikipedia results instead of making the user wait 60s+.
  */
 object DirectGoogleChatClient {
 
     private const val USER_AGENT = "SmartFocusAI/1.3 (Android Study Tutor)"
+    private const val WEB_GATHER_TIMEOUT_MS = 3_200L
+    private const val AI_RACE_BUDGET_WITH_WEB_MS = 11_500L
+    private const val AI_RACE_BUDGET_NO_WEB_MS = 17_000L
+
     private const val POLLINATIONS_CLASSIC_COOLDOWN_MS = 46_000L
+    private const val POLLINATIONS_GET_COOLDOWN_MS = 46_000L
     private const val POLLINATIONS_UNIFIED_COOLDOWN_MS = 45_000L
     private const val AI_HORDE_COOLDOWN_MS = 30_000L
+    private const val HORDE_MODEL_CACHE_TTL_MS = 15L * 60L * 1000L
 
     @Volatile
     private var pollinationsClassicBlockedUntilMs: Long = 0L
+
+    @Volatile
+    private var pollinationsGetBlockedUntilMs: Long = 0L
 
     @Volatile
     private var pollinationsUnifiedBlockedUntilMs: Long = 0L
 
     @Volatile
     private var aiHordeBlockedUntilMs: Long = 0L
+
+    @Volatile
+    private var cachedHordeModel: String? = null
+
+    @Volatile
+    private var cachedHordeModelAtMs: Long = 0L
+
+    @Volatile
+    var lastWinnerLabel: String = ""
+        private set
+
+    @Volatile
+    var lastLatencyMs: Long = 0L
+        private set
+
+    private val sharedPool = Executors.newCachedThreadPool { r ->
+        Thread(r, "SmartFocus-DirectAI").apply { isDaemon = true }
+    }
 
     private val rssItemRegex = Regex("""<item\b[^>]*>(.*?)</item>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val rssTitleRegex = Regex("""<title\b[^>]*>(.*?)</title>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -59,14 +95,318 @@ object DirectGoogleChatClient {
         runLiveSearch: Boolean = true,
         wantsPdf: Boolean = false,
         documentName: String? = null,
-        documentText: String? = null
+        documentText: String? = null,
+        raceParallel: Boolean = true
     ): Result<DirectGoogleChatResult> {
+        val startedMs = System.currentTimeMillis()
         val cleanQuestion = userQuestion.trim()
         if (cleanQuestion.isBlank()) {
             return Result.failure(Exception("Please type a question."))
         }
 
-        // 1. Live Google + Wikipedia + DDG/Tavily grounding (100% in-app HTTPS, never opens Google app)
+        // 1. PARALLEL live Google + Wikipedia + DDG/Tavily grounding (hard cap ~3.2s!)
+        val (mergedSources, combinedWebContext) = if (runLiveSearch) {
+            gatherWebContextParallel(cleanQuestion, tavilyApiKey)
+        } else {
+            emptyList<GuruWebSource>() to ""
+        }
+
+        val messagesJson = buildGroundedMessagesJson(
+            conversation = conversation,
+            userQuestion = cleanQuestion,
+            webContext = combinedWebContext,
+            wantsPdf = wantsPdf,
+            documentName = documentName,
+            documentText = documentText
+        )
+
+        // 2. Build candidate keyless AI tasks & RACE them simultaneously (first valid reply wins!)
+        val now = System.currentTimeMillis()
+        val hasSources = mergedSources.isNotEmpty()
+        val candidates = mutableListOf<Pair<String, (AtomicBoolean) -> Result<String>>>()
+
+        if (now >= pollinationsClassicBlockedUntilMs) {
+            candidates.add(
+                (if (hasSources) "Google Direct · Live AI" else "Direct AI") to { cancelled ->
+                    val res = callOpenAiCompatibleEndpoint(
+                        endpointUrl = "https://text.pollinations.ai/openai",
+                        model = "openai",
+                        messages = messagesJson,
+                        authBearer = null,
+                        extraHeaders = emptyMap(),
+                        readTimeoutMs = 15_000,
+                        cancelled = cancelled
+                    )
+                    if (res.isFailure) {
+                        val (code, _) = res.exceptionOrNull().extractHttpCodeAndMsg()
+                        if (code == 402 || code == 429) {
+                            pollinationsClassicBlockedUntilMs = System.currentTimeMillis() + POLLINATIONS_CLASSIC_COOLDOWN_MS
+                        }
+                    }
+                    res
+                }
+            )
+        }
+
+        if (now >= pollinationsUnifiedBlockedUntilMs) {
+            candidates.add(
+                (if (hasSources) "Google Direct · Fast AI" else "Fast Cloud AI") to { cancelled ->
+                    val res = callOpenAiCompatibleEndpoint(
+                        endpointUrl = "https://gen.pollinations.ai/v1/chat/completions",
+                        model = "openai",
+                        messages = messagesJson,
+                        authBearer = null,
+                        extraHeaders = emptyMap(),
+                        readTimeoutMs = 15_000,
+                        cancelled = cancelled
+                    )
+                    if (res.isFailure) {
+                        val (code, _) = res.exceptionOrNull().extractHttpCodeAndMsg()
+                        if (code == 402 || code == 429 || code == 401 || code == 403) {
+                            pollinationsUnifiedBlockedUntilMs = System.currentTimeMillis() + POLLINATIONS_UNIFIED_COOLDOWN_MS
+                        }
+                    }
+                    res
+                }
+            )
+        }
+
+        // Ultra-lightweight GET fallback route when user question + context fits comfortably
+        if (raceParallel && now >= pollinationsGetBlockedUntilMs && documentText.isNullOrBlank() && cleanQuestion.length <= 420) {
+            candidates.add(
+                (if (hasSources) "Google Direct · Express" else "Express AI") to { cancelled ->
+                    val res = callPollinationsFastGet(cleanQuestion, combinedWebContext, wantsPdf, cancelled)
+                    if (res.isFailure) {
+                        val (code, _) = res.exceptionOrNull().extractHttpCodeAndMsg()
+                        if (code == 402 || code == 429) {
+                            pollinationsGetBlockedUntilMs = System.currentTimeMillis() + POLLINATIONS_GET_COOLDOWN_MS
+                        }
+                    }
+                    res
+                }
+            )
+        }
+
+        if (now >= aiHordeBlockedUntilMs) {
+            candidates.add(
+                (if (hasSources) "Google Direct · Open AI" else "Open Cluster AI") to { cancelled ->
+                    val modelId = getOrFetchAiHordeModel()
+                    if (modelId.isNullOrBlank() || cancelled.get()) {
+                        Result.failure(Exception("Open AI worker unavailable."))
+                    } else {
+                        val res = callOpenAiCompatibleEndpoint(
+                            endpointUrl = "https://oai.aihorde.net/v1/chat/completions",
+                            model = modelId,
+                            messages = messagesJson,
+                            authBearer = "0000000000",
+                            extraHeaders = mapOf("Client-Agent" to "SmartFocusAI:1.2:android"),
+                            readTimeoutMs = 16_000,
+                            cancelled = cancelled
+                        )
+                        if (res.isFailure) {
+                            val (code, _) = res.exceptionOrNull().extractHttpCodeAndMsg()
+                            if (code == 429 || code == 503) {
+                                aiHordeBlockedUntilMs = System.currentTimeMillis() + AI_HORDE_COOLDOWN_MS
+                            }
+                        }
+                        res
+                    }
+                }
+            )
+        }
+
+        val raceBudgetMs = if (hasSources) AI_RACE_BUDGET_WITH_WEB_MS else AI_RACE_BUDGET_NO_WEB_MS
+        var lastErr = ""
+
+        if (candidates.isNotEmpty()) {
+            val winner = if (raceParallel && candidates.size > 1) {
+                raceFirstSuccess(candidates, timeoutMs = raceBudgetMs)
+            } else {
+                val cancelled = AtomicBoolean(false)
+                var hit: Pair<String, String>? = null
+                for ((label, task) in candidates) {
+                    val r = task(cancelled)
+                    if (r.isSuccess && r.getOrNull()?.isNotBlank() == true) {
+                        hit = label to r.getOrThrow()
+                        break
+                    } else {
+                        lastErr = r.exceptionOrNull()?.message.orEmpty()
+                    }
+                }
+                hit?.let { Result.success(it) } ?: Result.failure(Exception(lastErr))
+            }
+
+            if (winner.isSuccess) {
+                val (winLabel, winReply) = winner.getOrThrow()
+                val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                lastWinnerLabel = winLabel
+                lastLatencyMs = elapsed
+                return Result.success(
+                    DirectGoogleChatResult(
+                        replyText = winReply,
+                        sources = mergedSources.take(6),
+                        engineLabel = winLabel,
+                        usedWebDigestOnly = false,
+                        latencyMs = elapsed,
+                        racedEnginesCount = candidates.size
+                    )
+                )
+            }
+            lastErr = winner.exceptionOrNull()?.message.orEmpty()
+        }
+
+        // 3. Instant grounded Google & Wikipedia answer (zero 60s wait, zero dead error, zero app popup!)
+        if (mergedSources.isNotEmpty()) {
+            val digest = buildGroundedWebDigest(cleanQuestion, mergedSources)
+            if (digest.isNotBlank()) {
+                val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                lastWinnerLabel = "Google Live Web"
+                lastLatencyMs = elapsed
+                return Result.success(
+                    DirectGoogleChatResult(
+                        replyText = digest,
+                        sources = mergedSources.take(6),
+                        engineLabel = "Google Direct · Live Web",
+                        usedWebDigestOnly = true,
+                        latencyMs = elapsed,
+                        racedEnginesCount = candidates.size.coerceAtLeast(1)
+                    )
+                )
+            }
+        }
+
+        // Last quick synchronous Google/Wiki fetch if runLiveSearch was false (e.g. short phrase)
+        if (!runLiveSearch) {
+            val (retrySources, _) = gatherWebContextParallel(cleanQuestion, tavilyApiKey)
+            if (retrySources.isNotEmpty()) {
+                val digest = buildGroundedWebDigest(cleanQuestion, retrySources)
+                if (digest.isNotBlank()) {
+                    val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                    lastWinnerLabel = "Google Live Web"
+                    lastLatencyMs = elapsed
+                    return Result.success(
+                        DirectGoogleChatResult(
+                            replyText = digest,
+                            sources = retrySources.take(6),
+                            engineLabel = "Google Direct · Live Web",
+                            usedWebDigestOnly = true,
+                            latencyMs = elapsed,
+                            racedEnginesCount = 1
+                        )
+                    )
+                }
+            }
+        }
+
+        return Result.failure(
+            Exception(
+                lastErr.ifBlank {
+                    "Live Google/Web servers busy lag rahe hain. Internet check karke retry karein."
+                }
+            )
+        )
+    }
+
+    /**
+     * Pure concurrent race helper: launches all [tasks] simultaneously and returns the VERY FIRST
+     * non-blank success within [timeoutMs], immediately cancelling all remaining losing tasks.
+     */
+    internal fun raceFirstSuccess(
+        tasks: List<Pair<String, (AtomicBoolean) -> Result<String>>>,
+        timeoutMs: Long
+    ): Result<Pair<String, String>> {
+        if (tasks.isEmpty()) return Result.failure(Exception("No AI engines available."))
+        val cancelled = AtomicBoolean(false)
+        val completion = ExecutorCompletionService<Pair<String, Result<String>>>(sharedPool)
+        val futures = ArrayList<Future<Pair<String, Result<String>>>>(tasks.size)
+        for ((label, fn) in tasks) {
+            futures.add(
+                completion.submit(Callable {
+                    if (cancelled.get()) {
+                        label to Result.failure(Exception("Cancelled"))
+                    } else {
+                        val r = try {
+                            fn(cancelled)
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                        label to r
+                    }
+                })
+            )
+        }
+
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(200L))
+        var lastErr = "Free AI engines timed out."
+        try {
+            repeat(tasks.size) {
+                val remainNs = deadlineNs - System.nanoTime()
+                if (remainNs <= 0L) return Result.failure(Exception(lastErr))
+                val done = completion.poll(remainNs, TimeUnit.NANOSECONDS)
+                    ?: return Result.failure(Exception(lastErr))
+                val (label, res) = runCatching { done.get() }.getOrNull() ?: return@repeat
+                val body = res.getOrNull()?.trim().orEmpty()
+                if (res.isSuccess && body.length >= 2) {
+                    cancelled.set(true)
+                    return Result.success(label to body)
+                }
+                val err = res.exceptionOrNull()?.message.orEmpty()
+                if (err.isNotBlank()) lastErr = err
+            }
+            return Result.failure(Exception(lastErr))
+        } catch (e: Exception) {
+            return Result.failure(Exception(e.message ?: lastErr))
+        } finally {
+            cancelled.set(true)
+            futures.forEach { runCatching { it.cancel(true) } }
+        }
+    }
+
+    private fun gatherWebContextParallel(
+        cleanQuestion: String,
+        tavilyApiKey: String
+    ): Pair<List<GuruWebSource>, String> {
+        val isHindi = devanagariRegex.containsMatchIn(cleanQuestion)
+        val expandedEn = GuruIntentRouter.expandConceptQueryForImages(cleanQuestion).ifBlank { cleanQuestion }
+        val cleanTavily = normalizeSecretKey(tavilyApiKey)
+
+        val fGoogle = sharedPool.submit(Callable {
+            fetchGoogleNewsRss(cleanQuestion, maxItems = 4, timeoutMs = 2_800)
+        })
+        val fWikiEn = sharedPool.submit(Callable {
+            fetchWikipediaSummaries("en", expandedEn, limit = 3, timeoutMs = 2_800)
+        })
+        val fWikiHi = if (isHindi) {
+            sharedPool.submit(Callable {
+                fetchWikipediaSummaries("hi", cleanQuestion, limit = 2, timeoutMs = 2_800)
+            })
+        } else null
+        val fDdgOrTavily = sharedPool.submit(Callable {
+            if (cleanTavily.isNotBlank()) {
+                runCatching { searchGuruWeb(cleanTavily, cleanQuestion, maxResults = 4, includeImages = false).getOrNull() }
+                    .getOrNull()
+            } else {
+                fetchDuckDuckGoQuick(expandedEn, maxResults = 3, timeoutMs = 2_600)
+            }
+        })
+
+        val deadlineMs = System.currentTimeMillis() + WEB_GATHER_TIMEOUT_MS
+        fun <T> awaitBounded(future: Future<T>?, fallback: T): T {
+            if (future == null) return fallback
+            val rem = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(50L)
+            return try {
+                future.get(rem, TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {
+                runCatching { future.cancel(true) }
+                fallback
+            }
+        }
+
+        val wikiHi = awaitBounded(fWikiHi, emptyList())
+        val wikiEn = awaitBounded(fWikiEn, emptyList())
+        val googleItems = awaitBounded(fGoogle, emptyList())
+        val ddgOrTavily = awaitBounded(fDdgOrTavily, null)
+
         val mergedSources = mutableListOf<GuruWebSource>()
         val contextBlocks = mutableListOf<String>()
         val seenUrls = HashSet<String>()
@@ -78,158 +418,54 @@ object DirectGoogleChatClient {
             }
         }
 
-        if (runLiveSearch) {
-            // a) Existing Tavily / DuckDuckGo Instant Answers
-            runCatching {
-                val res = searchGuruWeb(tavilyApiKey, cleanQuestion, maxResults = 4, includeImages = false)
-                if (res.isSuccess) {
-                    val body = res.getOrThrow()
-                    body.sources.forEach { addSource(it) }
-                    if (body.contextText.isNotBlank()) {
-                        contextBlocks.add(body.contextText.take(2200))
-                    }
-                }
-            }
-
-            // b) Wikipedia concise summary (Hindi if Devanagari present, plus English)
-            val wikiItems = mutableListOf<GuruWebSource>()
-            if (devanagariRegex.containsMatchIn(cleanQuestion)) {
-                wikiItems.addAll(fetchWikipediaSummaries("hi", cleanQuestion, limit = 2))
-            }
-            val expandedEn = GuruIntentRouter.expandConceptQueryForImages(cleanQuestion).ifBlank { cleanQuestion }
-            wikiItems.addAll(fetchWikipediaSummaries("en", expandedEn, limit = 2))
-            wikiItems.forEach { item ->
-                addSource(item)
-                if (item.snippet.isNotBlank()) {
-                    contextBlocks.add("Wikipedia (${item.title}): ${item.snippet.take(650)}")
-                }
-            }
-
-            // c) Direct Google News RSS (fresh live Google-indexed results without opening Google App)
-            val googleItems = fetchGoogleNewsRss(cleanQuestion, maxItems = 4)
-            googleItems.forEach { item ->
-                addSource(item)
-                contextBlocks.add("Google Search/News — ${item.title}: ${item.snippet.take(280)}")
+        // Order best encyclopedia summaries first, then Tavily/DDG, then fresh Google News
+        (wikiHi + wikiEn).forEach { item ->
+            addSource(item)
+            if (item.snippet.isNotBlank()) {
+                contextBlocks.add("Wikipedia (${item.title}): ${item.snippet.take(650)}")
             }
         }
-
-        val combinedWebContext = contextBlocks.joinToString("\n\n").take(4200)
-        val messagesJson = buildGroundedMessagesJson(
-            conversation = conversation,
-            userQuestion = cleanQuestion,
-            webContext = combinedWebContext,
-            wantsPdf = wantsPdf,
-            documentName = documentName,
-            documentText = documentText
-        )
-
-        // 2. Synthesize rich AI Tutor reply via keyless OpenAI-compatible endpoints (zero API key quota!)
-        val now = System.currentTimeMillis()
-        var lastErr = ""
-
-        if (now >= pollinationsClassicBlockedUntilMs) {
-            val res = callOpenAiCompatibleEndpoint(
-                endpointUrl = "https://text.pollinations.ai/openai",
-                model = "openai",
-                messages = messagesJson,
-                authBearer = null,
-                extraHeaders = emptyMap(),
-                readTimeoutMs = 34_000
-            )
-            if (res.isSuccess) {
-                return Result.success(
-                    DirectGoogleChatResult(
-                        replyText = res.getOrThrow(),
-                        sources = mergedSources.take(6),
-                        engineLabel = if (mergedSources.isNotEmpty()) "Google Direct · Live AI" else "Direct AI (No Key)"
-                    )
-                )
-            }
-            val (code, msg) = res.exceptionOrNull().extractHttpCodeAndMsg()
-            lastErr = msg
-            if (code == 402 || code == 429) {
-                pollinationsClassicBlockedUntilMs = now + POLLINATIONS_CLASSIC_COOLDOWN_MS
+        if (ddgOrTavily != null) {
+            ddgOrTavily.sources.forEach { addSource(it) }
+            if (ddgOrTavily.contextText.isNotBlank()) {
+                contextBlocks.add(ddgOrTavily.contextText.take(1600))
             }
         }
-
-        if (now >= pollinationsUnifiedBlockedUntilMs) {
-            val res = callOpenAiCompatibleEndpoint(
-                endpointUrl = "https://gen.pollinations.ai/v1/chat/completions",
-                model = "openai",
-                messages = messagesJson,
-                authBearer = null,
-                extraHeaders = emptyMap(),
-                readTimeoutMs = 34_000
-            )
-            if (res.isSuccess) {
-                return Result.success(
-                    DirectGoogleChatResult(
-                        replyText = res.getOrThrow(),
-                        sources = mergedSources.take(6),
-                        engineLabel = if (mergedSources.isNotEmpty()) "Google Direct · Live AI" else "Direct AI (No Key)"
-                    )
-                )
-            }
-            val (code, msg) = res.exceptionOrNull().extractHttpCodeAndMsg()
-            lastErr = msg
-            if (code == 402 || code == 429 || code == 401 || code == 403) {
-                pollinationsUnifiedBlockedUntilMs = now + POLLINATIONS_UNIFIED_COOLDOWN_MS
-            }
+        googleItems.forEach { item ->
+            addSource(item)
+            contextBlocks.add("Google Search/News — ${item.title}: ${item.snippet.take(280)}")
         }
 
-        if (now >= aiHordeBlockedUntilMs) {
-            val hordeModel = fetchFirstAiHordeTextModel()
-            if (!hordeModel.isNullOrBlank()) {
-                val res = callOpenAiCompatibleEndpoint(
-                    endpointUrl = "https://oai.aihorde.net/v1/chat/completions",
-                    model = hordeModel,
-                    messages = messagesJson,
-                    authBearer = "0000000000",
-                    extraHeaders = mapOf("Client-Agent" to "SmartFocusAI:1.2:android"),
-                    readTimeoutMs = 45_000
-                )
-                if (res.isSuccess) {
-                    return Result.success(
-                        DirectGoogleChatResult(
-                            replyText = res.getOrThrow(),
-                            sources = mergedSources.take(6),
-                            engineLabel = if (mergedSources.isNotEmpty()) "Google Direct · Open AI" else "Direct Open AI (No Key)"
-                        )
-                    )
-                }
-                val (code, msg) = res.exceptionOrNull().extractHttpCodeAndMsg()
-                lastErr = msg
-                if (code == 429 || code == 503) {
-                    aiHordeBlockedUntilMs = now + AI_HORDE_COOLDOWN_MS
-                }
-            }
-        }
-
-        // 3. Always-working live Google & Wikipedia digest fallback (even if keyless LLMs are 402/busy!)
-        if (mergedSources.isNotEmpty()) {
-            val digest = buildGroundedWebDigest(cleanQuestion, mergedSources)
-            if (digest.isNotBlank()) {
-                return Result.success(
-                    DirectGoogleChatResult(
-                        replyText = digest,
-                        sources = mergedSources.take(6),
-                        engineLabel = "Google Direct · Live Web",
-                        usedWebDigestOnly = true
-                    )
-                )
-            }
-        }
-
-        return Result.failure(
-            Exception(
-                lastErr.ifBlank {
-                    "Live Google/Web servers busy lag rahe hain. Internet check karein aur thodi der me retry karein."
-                }
-            )
-        )
+        return mergedSources to contextBlocks.joinToString("\n\n").take(3800)
     }
 
-    internal fun fetchGoogleNewsRss(query: String, maxItems: Int = 4): List<GuruWebSource> {
+    private fun fetchDuckDuckGoQuick(query: String, maxResults: Int, timeoutMs: Int): GuruWebSearchResponse? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val enc = URLEncoder.encode(query.take(120), "UTF-8")
+            val url = URL("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            parseDuckDuckGoResponse(body, query, maxResults)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    internal fun fetchGoogleNewsRss(
+        query: String,
+        maxItems: Int = 4,
+        timeoutMs: Int = 5_000
+    ): List<GuruWebSource> {
         val clean = query.trim().take(120)
         if (clean.length < 3) return emptyList()
         var conn: HttpURLConnection? = null
@@ -240,8 +476,8 @@ object DirectGoogleChatClient {
             val url = URL("https://news.google.com/rss/search?q=$encoded&$localeParams")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 7_500
-                readTimeout = 9_000
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml;q=0.9")
             }
@@ -250,7 +486,7 @@ object DirectGoogleChatClient {
                 val buf = CharArray(4096)
                 val sb = StringBuilder()
                 var total = 0
-                while (total < 140_000) {
+                while (total < 120_000) {
                     val n = reader.read(buf)
                     if (n <= 0) break
                     sb.append(buf, 0, n)
@@ -293,66 +529,37 @@ object DirectGoogleChatClient {
         return out
     }
 
-    internal fun fetchWikipediaSummaries(lang: String, query: String, limit: Int = 2): List<GuruWebSource> {
+    /**
+     * Single-request Wikipedia generator search returning titles + clean intro extracts in ONE
+     * HTTP call (3× faster than calling search + per-page REST summary sequentially!).
+     */
+    internal fun fetchWikipediaSummaries(
+        lang: String,
+        query: String,
+        limit: Int = 2,
+        timeoutMs: Int = 4_500
+    ): List<GuruWebSource> {
         val clean = query.trim().take(100)
         if (clean.length < 2) return emptyList()
         var conn: HttpURLConnection? = null
         return try {
             val encoded = URLEncoder.encode(clean, "UTF-8")
-            val searchUrl = URL(
-                "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=$limit&format=json&utf8=1"
+            val url = URL(
+                "https://$lang.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
+                    "&gsrsearch=$encoded&gsrlimit=${limit.coerceIn(1, 4)}" +
+                    "&prop=extracts|info&exintro=1&explaintext=1&exchars=650&inprop=url&utf8=1"
             )
-            conn = (searchUrl.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 6_500
-                readTimeout = 8_000
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
                 setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode !in 200..299) return emptyList()
-            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            val arr = json.optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
-            val titles = (0 until minOf(arr.length(), limit)).mapNotNull { i ->
-                arr.optJSONObject(i)?.optString("title")?.takeIf { it.isNotBlank() }
-            }
-            conn.disconnect()
-            conn = null
-
-            val results = mutableListOf<GuruWebSource>()
-            for (title in titles) {
-                var sumConn: HttpURLConnection? = null
-                try {
-                    val slug = URLEncoder.encode(title.replace(' ', '_'), "UTF-8").replace("+", "%20")
-                    val sumUrl = URL("https://$lang.wikipedia.org/api/rest_v1/page/summary/$slug")
-                    sumConn = (sumUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 6_000
-                        readTimeout = 7_500
-                        setRequestProperty("User-Agent", USER_AGENT)
-                        setRequestProperty("Accept", "application/json")
-                    }
-                    if (sumConn.responseCode !in 200..299) continue
-                    val obj = JSONObject(sumConn.inputStream.bufferedReader().use { it.readText() })
-                    val extract = obj.optString("extract").trim()
-                    val pageUrl = obj.optJSONObject("content_urls")
-                        ?.optJSONObject("desktop")
-                        ?.optString("page")
-                        .orEmpty()
-                        .ifBlank { "https://$lang.wikipedia.org/wiki/$slug" }
-                    if (extract.length >= 30 && isSafeExternalWebUrl(pageUrl)) {
-                        results.add(
-                            GuruWebSource(
-                                title = obj.optString("title", title).ifBlank { title },
-                                snippet = extract.take(700),
-                                url = pageUrl
-                            )
-                        )
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    sumConn?.disconnect()
-                }
-            }
-            results
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val (sources, _) = parseWikipediaSearchResponse(body, lang)
+            sources.take(limit)
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -362,14 +569,23 @@ object DirectGoogleChatClient {
 
     internal fun buildGroundedWebDigest(question: String, sources: List<GuruWebSource>): String {
         if (sources.isEmpty()) return ""
-        val wikiLead = sources.firstOrNull { it.url.contains("wikipedia.org", ignoreCase = true) && it.snippet.length >= 40 }
-        val otherSources = sources.filter { it !== wikiLead }.take(4)
+        val wikiLeads = sources.filter {
+            it.url.contains("wikipedia.org", ignoreCase = true) && it.snippet.length >= 40
+        }.take(2)
+        val lead = wikiLeads.firstOrNull()
+        val secondaryWiki = wikiLeads.getOrNull(1)
+        val otherSources = sources.filter { it !== lead && it !== secondaryWiki }.take(4)
         return buildString {
             append("### ")
-            append(wikiLead?.title ?: question.trim().take(90))
+            append(lead?.title ?: question.trim().take(90))
             append("\n\n")
-            if (wikiLead != null) {
-                append(wikiLead.snippet.trim())
+            if (lead != null) {
+                append(lead.snippet.trim())
+                append("\n\n")
+            }
+            if (secondaryWiki != null) {
+                append("**").append(secondaryWiki.title).append(":** ")
+                append(secondaryWiki.snippet.trim().take(380))
                 append("\n\n")
             }
             if (otherSources.isNotEmpty()) {
@@ -383,7 +599,7 @@ object DirectGoogleChatClient {
                     append("\n")
                 }
             }
-            append("\n*Direct Google/Web se bina koi app khole fetch kiya gaya — deeper explanation ke liye retry karein ya API/Connected AI mode chunein.*")
+            append("\n*Direct Google + Wikipedia live web se instant fetch kiya gaya (zero API key, zero app open).*")
         }.trim()
     }
 
@@ -396,42 +612,95 @@ object DirectGoogleChatClient {
         documentText: String?
     ): JSONArray {
         val sys = buildString {
-            append("You are Smart Focus AI Tutor — an accurate, friendly, concise Indian student study assistant. ")
+            append("You are Smart Focus AI Tutor — an accurate, fast, friendly study assistant. ")
             append("ALWAYS reply in the same language as the user (Hindi Devanagari, Hinglish, or English). ")
-            append("Use clean Markdown headings, bullet points, bold key terms, and readable Unicode math notation when explaining formulas. ")
-            append("Never say you are redirecting the user to Google or any external app. ")
+            append("Use crisp Markdown headings, bullet points, bold key terms, and readable Unicode math notation for formulas. ")
+            append("Never mention redirecting the user to Google or any external app. ")
             if (wantsPdf) {
-                append("The user wants crisp, well-structured A4 PDF-ready study notes with Title, Overview, Key Points, Examples, and Quick Revision Summary. ")
+                append("Produce clean A4 PDF-ready study notes with Title, Overview, Key Points, Examples, and Quick Revision Summary. ")
             }
             if (webContext.isNotBlank()) {
-                append("\n\nUse these verified LIVE Google & Web facts for accuracy (do not fabricate extra citations):\n")
+                append("\n\nVerified LIVE Google & Wikipedia facts:\n")
                 append(webContext)
             }
         }
         val arr = JSONArray()
         arr.put(JSONObject().put("role", "system").put("content", sys))
 
-        val recent = conversation.dropLast(1).takeLast(6)
+        val recent = conversation.dropLast(1).takeLast(5)
         for (msg in recent) {
             val txt = msg.text.trim()
             if (txt.isBlank()) continue
             arr.put(
                 JSONObject()
                     .put("role", if (msg.isUser) "user" else "assistant")
-                    .put("content", txt.take(900))
+                    .put("content", txt.take(700))
             )
         }
 
         val finalUser = buildString {
             if (!documentText.isNullOrBlank()) {
                 append("[Attached document: ").append(documentName.orEmpty().ifBlank { "notes" }).append("]\n")
-                append(documentText.take(3500))
+                append(documentText.take(3000))
                 append("\n\n")
             }
-            append(userQuestion.take(2500))
+            append(userQuestion.take(2200))
         }
         arr.put(JSONObject().put("role", "user").put("content", finalUser))
         return arr
+    }
+
+    private fun callPollinationsFastGet(
+        question: String,
+        webContext: String,
+        wantsPdf: Boolean,
+        cancelled: AtomicBoolean
+    ): Result<String> {
+        if (cancelled.get()) return Result.failure(Exception("Cancelled"))
+        var conn: HttpURLConnection? = null
+        return try {
+            val promptCombined = buildString {
+                append(question.take(360))
+                if (webContext.isNotBlank()) {
+                    append("\nFacts: ")
+                    append(webContext.take(450))
+                }
+            }
+            val encodedPrompt = URLEncoder.encode(promptCombined, "UTF-8").replace("+", "%20")
+            val sysHint = if (wantsPdf) {
+                "Smart Focus AI Tutor. Reply in user's language with structured Markdown PDF study notes."
+            } else {
+                "Smart Focus AI Tutor. Reply fast, clearly, accurately in user's language (Hindi/Hinglish/English) using clean Markdown."
+            }
+            val encodedSys = URLEncoder.encode(sysHint, "UTF-8")
+            val url = URL("https://text.pollinations.ai/$encodedPrompt?model=openai&system=$encodedSys")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_500
+                readTimeout = 13_000
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "text/plain, application/json;q=0.8")
+            }
+            val code = conn.responseCode
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            }
+            if (code !in 200..299) {
+                return Result.failure(HttpStatusException(code, "HTTP $code: ${body.take(120)}"))
+            }
+            val cleaned = parseOpenAiContent(body).trim()
+            if (cleaned.length < 2 || cleaned.startsWith("<!DOCTYPE", ignoreCase = true) || cleaned.startsWith("<html", ignoreCase = true)) {
+                Result.failure(Exception("Empty/HTML response"))
+            } else {
+                Result.success(cleaned)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun callOpenAiCompatibleEndpoint(
@@ -440,13 +709,15 @@ object DirectGoogleChatClient {
         messages: JSONArray,
         authBearer: String?,
         extraHeaders: Map<String, String>,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        cancelled: AtomicBoolean
     ): Result<String> {
+        if (cancelled.get()) return Result.failure(Exception("Cancelled"))
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 14_000
+                connectTimeout = 6_000
                 readTimeout = readTimeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -460,11 +731,12 @@ object DirectGoogleChatClient {
             val payload = JSONObject()
                 .put("model", model)
                 .put("messages", messages)
-                .put("temperature", 0.5)
-                .put("max_tokens", 1200)
+                .put("temperature", 0.45)
+                .put("max_tokens", 1000)
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
+            if (cancelled.get()) return Result.failure(Exception("Cancelled"))
             val body = if (code in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
@@ -501,13 +773,18 @@ object DirectGoogleChatClient {
         }
     }
 
-    private fun fetchFirstAiHordeTextModel(): String? {
+    private fun getOrFetchAiHordeModel(): String? {
+        val now = System.currentTimeMillis()
+        val cached = cachedHordeModel
+        if (!cached.isNullOrBlank() && (now - cachedHordeModelAtMs) < HORDE_MODEL_CACHE_TTL_MS) {
+            return cached
+        }
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL("https://oai.aihorde.net/v1/models").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 7_500
+                connectTimeout = 4_000
+                readTimeout = 4_500
                 setRequestProperty("Authorization", "Bearer 0000000000")
                 setRequestProperty("Client-Agent", "SmartFocusAI:1.2:android")
                 setRequestProperty("User-Agent", USER_AGENT)
@@ -519,9 +796,14 @@ object DirectGoogleChatClient {
             val ids = (0 until data.length()).mapNotNull { i ->
                 data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }
             }
-            preferred.firstNotNullOfOrNull { hint ->
+            val picked = preferred.firstNotNullOfOrNull { hint ->
                 ids.firstOrNull { it.lowercase(Locale.US).contains(hint) }
             } ?: ids.firstOrNull()
+            if (!picked.isNullOrBlank()) {
+                cachedHordeModel = picked
+                cachedHordeModelAtMs = now
+            }
+            picked
         } catch (_: Exception) {
             null
         } finally {
@@ -548,6 +830,7 @@ object DirectGoogleChatClient {
 
     internal fun resetCooldownsForTests() {
         pollinationsClassicBlockedUntilMs = 0L
+        pollinationsGetBlockedUntilMs = 0L
         pollinationsUnifiedBlockedUntilMs = 0L
         aiHordeBlockedUntilMs = 0L
     }

@@ -16,6 +16,11 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ImageGenEngine(val id: String, val label: String, val subtitle: String) {
     PHONE_AI_APPS("phone_ai", "Silent AI Auto (No App Open)", "Uses connected Gemini/ChatGPT behind silent cover when enabled, else generates free inside chat"),
@@ -313,6 +318,14 @@ object GuruImageGenerator {
         return Result.failure(Exception(lastError))
     }
 
+    private val imageRacePool = Executors.newCachedThreadPool { r ->
+        Thread(r, "SmartFocus-ImgRace").apply { isDaemon = true }
+    }
+
+    /**
+     * Races Pollinations Classic (`image.pollinations.ai`) and Unified (`gen.pollinations.ai`)
+     * simultaneously in parallel so the FIRST valid generated image returns immediately!
+     */
     private fun generateViaPollinations(
         context: Context,
         prompt: String,
@@ -323,47 +336,66 @@ object GuruImageGenerator {
         if (encoded.isBlank()) {
             return Result.failure(Exception("Image prompt is empty."))
         }
-        // Keep keyless requests <= 768x768 so Pollinations Classic & Unified free tiers succeed cleanly
         val w = width.coerceIn(512, 768)
         val h = height.coerceIn(512, 768)
         val baseSeed = (System.currentTimeMillis() % 999999L).toInt()
         val candidateUrls = listOf(
             "https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&seed=$baseSeed&nologo=true",
-            "https://gen.pollinations.ai/image/$encoded?model=flux&width=$w&height=$h&seed=${baseSeed + 1}&nologo=true",
-            "https://image.pollinations.ai/prompt/$encoded?model=flux&width=$w&height=$h&seed=${baseSeed + 2}&nologo=true"
+            "https://gen.pollinations.ai/image/$encoded?model=flux&width=$w&height=$h&seed=${baseSeed + 1}&nologo=true"
         )
-        var lastError = "Free image service is temporarily busy. Trying backup..."
-        var sawClassicQuota = false
-        for ((idx, url) in candidateUrls.withIndex()) {
-            if (sawClassicQuota && url.contains("image.pollinations.ai")) continue
-            try {
-                val (bytes, statusCode) = fetchImageBytesWithStatus(url, readTimeoutMs = 45_000)
-                if (bytes != null) {
-                    val bmp = decodeBoundedBitmap(bytes, 1280)
-                    if (bmp != null && bmp.width >= 32 && bmp.height >= 32) {
-                        return try {
-                            val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
-                            Result.success(GeneratedImageResult(path, "In-App Free AI (No Key)"))
-                        } finally {
-                            bmp.recycle()
+
+        val won = AtomicBoolean(false)
+        val ecs = ExecutorCompletionService<Result<GeneratedImageResult>>(imageRacePool)
+        val futures = candidateUrls.map { url ->
+            ecs.submit(Callable {
+                if (won.get()) return@Callable Result.failure<GeneratedImageResult>(Exception("Cancelled"))
+                try {
+                    val (bytes, statusCode) = fetchImageBytesWithStatus(url, readTimeoutMs = 28_000)
+                    if (won.get()) return@Callable Result.failure<GeneratedImageResult>(Exception("Cancelled"))
+                    if (bytes != null) {
+                        val bmp = decodeBoundedBitmap(bytes, 1280)
+                        if (bmp != null && bmp.width >= 32 && bmp.height >= 32) {
+                            return@Callable try {
+                                val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                                Result.success(GeneratedImageResult(path, "In-App Free AI (Fast Race)"))
+                            } finally {
+                                bmp.recycle()
+                            }
                         }
+                        bmp?.recycle()
+                        Result.failure(Exception("Invalid image response from free image service."))
+                    } else if (statusCode == 402 || statusCode == 429) {
+                        Result.failure(Exception("Free image engine is cooling down (HTTP $statusCode)."))
+                    } else if (statusCode > 0) {
+                        Result.failure(Exception("Free image service returned HTTP $statusCode."))
+                    } else {
+                        Result.failure(Exception("Free image service busy."))
                     }
-                    bmp?.recycle()
-                    lastError = "Invalid image response from free image service."
-                } else if (statusCode == 402 || statusCode == 429) {
-                    if (url.contains("image.pollinations.ai")) sawClassicQuota = true
-                    lastError = "Free image engine is cooling down (HTTP $statusCode). Wait ~45s or retry."
-                    if (idx < candidateUrls.lastIndex && statusCode == 429) {
-                        runCatching { Thread.sleep(1_500L) }
-                    }
-                } else if (statusCode > 0) {
-                    lastError = "Free image service returned HTTP $statusCode."
+                } catch (e: Exception) {
+                    Result.failure(e)
                 }
-            } catch (e: Exception) {
-                lastError = e.message ?: lastError
-            }
+            })
         }
-        return Result.failure(Exception(lastError))
+
+        var lastError = "Free image service is temporarily busy. Switching to backup..."
+        val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30L)
+        try {
+            repeat(futures.size) {
+                val remNs = deadlineNs - System.nanoTime()
+                if (remNs <= 0L) return Result.failure(Exception(lastError))
+                val done = ecs.poll(remNs, TimeUnit.NANOSECONDS) ?: return Result.failure(Exception(lastError))
+                val res = runCatching { done.get() }.getOrNull() ?: return@repeat
+                if (res.isSuccess) {
+                    won.set(true)
+                    return res
+                }
+                res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }?.let { lastError = it }
+            }
+            return Result.failure(Exception(lastError))
+        } finally {
+            won.set(true)
+            futures.forEach { runCatching { it.cancel(true) } }
+        }
     }
 
     /**

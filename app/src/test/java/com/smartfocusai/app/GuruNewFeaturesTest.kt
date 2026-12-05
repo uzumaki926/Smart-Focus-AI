@@ -569,4 +569,69 @@ class GuruNewFeaturesTest {
         assertTrue(digest.contains("ISRO Gaganyaan & Orbital Update"))
         assertTrue(digest.contains("Live Google & Web Highlights"))
     }
+
+    @Test
+    fun parallelMultiAiRacePicksFastestWinnerSkipsFailuresAndRespectsTimeout() {
+        val slowCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val start = System.currentTimeMillis()
+        val winner = DirectGoogleChatClient.raceFirstSuccess(
+            tasks = listOf(
+                "Broken AI" to { _ -> Result.failure(IllegalStateException("HTTP 402")) },
+                "Slow AI" to { cancelled ->
+                    var i = 0
+                    while (i < 25 && !cancelled.get() && !Thread.currentThread().isInterrupted) {
+                        try {
+                            Thread.sleep(25L)
+                        } catch (_: InterruptedException) {
+                            slowCancelled.set(true)
+                            break
+                        }
+                        i++
+                    }
+                    if (cancelled.get() || Thread.currentThread().isInterrupted) {
+                        slowCancelled.set(true)
+                        Result.failure(IllegalStateException("cancelled"))
+                    } else {
+                        Result.success("Slow answer that should not win")
+                    }
+                },
+                "Fast AI" to { _ ->
+                    Thread.sleep(40L)
+                    Result.success("Fast parallel answer delivered first!")
+                }
+            ),
+            timeoutMs = 2_000L
+        )
+        val elapsed = System.currentTimeMillis() - start
+        assertTrue(winner.isSuccess)
+        assertEquals("Fast AI", winner.getOrThrow().first)
+        assertEquals("Fast parallel answer delivered first!", winner.getOrThrow().second)
+        assertTrue("Expected fast completion under 450ms, was ${elapsed}ms", elapsed < 450L)
+
+        // All failing returns failure cleanly
+        val allFail = DirectGoogleChatClient.raceFirstSuccess(
+            tasks = listOf(
+                "A" to { _ -> Result.failure(Exception("errA")) },
+                "B" to { _ -> Result.success("   ") }
+            ),
+            timeoutMs = 500L
+        )
+        assertTrue(allFail.isFailure)
+
+        // Timeout returns failure cleanly within budget
+        val timedOut = DirectGoogleChatClient.raceFirstSuccess(
+            tasks = listOf(
+                "Stuck AI" to { cancelled ->
+                    try {
+                        Thread.sleep(600L)
+                    } catch (_: InterruptedException) {
+                        cancelled.set(true)
+                    }
+                    Result.success("Too late")
+                }
+            ),
+            timeoutMs = 120L
+        )
+        assertTrue(timedOut.isFailure)
+    }
 }

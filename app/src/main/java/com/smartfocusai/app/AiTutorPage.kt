@@ -183,6 +183,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var seamlessCoverEnabled by mutableStateOf(InstalledAiAppBridge.isSeamlessCoverEnabled(appCtx))
         private set
+    var multiAiRaceEnabled by mutableStateOf(InstalledAiAppBridge.isMultiAiRaceEnabled(appCtx))
+        private set
+    var preferredChatAiPkg by mutableStateOf(InstalledAiAppBridge.getPreferredChatAiApp(appCtx))
+        private set
+    var lastRaceWinnerLabel by mutableStateOf(DirectGoogleChatClient.lastWinnerLabel)
+        private set
+    var lastRaceLatencyMs by mutableStateOf(DirectGoogleChatClient.lastLatencyMs)
+        private set
+    var installedDashboardAiApps by mutableStateOf(
+        InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT)
+    )
+        private set
     var primaryChatAiLabel by mutableStateOf(
         InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT)
             .firstOrNull { !it.isLimited }?.displayName
@@ -1053,7 +1065,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 docName = docName,
                 docText = docText
             )
-            loadingStage = if (wantsPdf) "Building PDF in background..." else "Answering via connected AI..."
+            loadingStage = if (wantsPdf) "Building PDF (Fast Race)..." else "Racing connected AI..."
             viewModelScope.launch {
                 val started = prepareFlashDelegationIfAvailable(
                     chatId = targetChatId,
@@ -1066,6 +1078,44 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     pdfTitleHint = chatTitleHint
                 )
                 if (started) {
+                    val launchedSessionId = InstalledAiAppBridge.getActiveSession()?.id
+                    // Multi-AI Race: run in-app Direct Google/Cloud race IN PARALLEL with the connected
+                    // phone AI app — whoever returns a synthesized AI reply FIRST wins immediately and
+                    // dismisses the overlay automatically so the user never gets stuck waiting!
+                    if (multiAiRaceEnabled && launchedSessionId != null) {
+                        viewModelScope.launch {
+                            val raceOutcome = executeDirectGoogleTurn(
+                                conversation = updatedMessages,
+                                userQuestion = effectiveQuestion,
+                                tavilyKey = tavilyKeyCopy,
+                                titleHint = chatTitleHint,
+                                runLiveSearch = shouldAutoWeb,
+                                fetchRealImages = shouldAttachWebImages,
+                                wantsPdf = wantsPdf,
+                                wantsSlides = wantsSlides,
+                                docName = docName,
+                                docText = docText
+                            )
+                            val payloadPair = raceOutcome.getOrNull()
+                            val stillWaitingSame = InstalledAiAppBridge.getActiveSession()?.id == launchedSessionId &&
+                                InstalledAiAppBridge.pendingDeliveredResult == null
+                            if (payloadPair != null && !payloadPair.second && stillWaitingSame) {
+                                // Direct parallel cloud AI beat the phone AI app!
+                                InstalledAiAppBridge.clearSession()
+                                activeDelegationUi = null
+                                val freshChat = chats.firstOrNull { it.id == targetChatId }
+                                if (freshChat != null) {
+                                    val finalChat = freshChat.copy(
+                                        updatedAt = System.currentTimeMillis(),
+                                        messages = freshChat.messages + payloadPair.first
+                                    )
+                                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                                }
+                                FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
+                                AiDelegationOverlayManager.hideAfterDelay(appCtx, delayMs = 200L)
+                            }
+                        }
+                    }
                     loading = false
                     loadingStage = "Thinking..."
                     return@launch
@@ -1132,9 +1182,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        // 2) Direct Google & Keyless In-App AI route (DEFAULT — never opens Google app & zero API key limit!)
+        // 2) Direct Google & Parallel Multi-AI In-App route (DEFAULT — zero overlay popup, zero app open, fast!)
         if (useDirectGoogleChat) {
-            loadingStage = if (shouldAutoWeb) "Fetching from Google directly..." else "Thinking (Direct Google)..."
+            loadingStage = when {
+                multiAiRaceEnabled && shouldAutoWeb -> "Racing Google + AI engines..."
+                shouldAutoWeb -> "Fetching from Google directly..."
+                else -> "Thinking (Google Direct)..."
+            }
             viewModelScope.launch {
                 val directOutcome = executeDirectGoogleTurn(
                     conversation = updatedMessages,
@@ -1148,36 +1202,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     docName = docName,
                     docText = docText
                 )
-                val digestOnly = directOutcome.getOrNull()?.second == true
 
-                // If free cloud AI was rate-limited (402/429) AND user has silent Seamless Cover ready,
-                // seamlessly ask connected Google Gemini / ChatGPT behind our dark in-app cover!
-                if ((directOutcome.isFailure || digestOnly) && InstalledAiAppBridge.canRunSeamlessCover(appCtx)) {
-                    val taskType = if (wantsPdf) DelegationTaskType.PDF else DelegationTaskType.CHAT
-                    val contextualPrompt = InstalledAiAppBridge.buildConversationAwarePrompt(
-                        previousMessages = baseMessages,
-                        currentQuestion = effectiveQuestion,
-                        docName = docName,
-                        docText = docText
-                    )
-                    val startedSilent = prepareFlashDelegationIfAvailable(
-                        chatId = targetChatId,
-                        userPrompt = effectiveQuestion,
-                        displayPrompt = effectiveQuestion,
-                        fullImagePrompt = contextualPrompt,
-                        attemptNumber = 1,
-                        isRefinement = false,
-                        taskType = taskType,
-                        pdfTitleHint = chatTitleHint,
-                        preferPackage = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) InstalledAiAppBridge.GEMINI_PACKAGE else null
-                    )
-                    if (startedSilent) {
-                        loading = false
-                        loadingStage = "Thinking..."
-                        return@launch
-                    }
-                }
-
+                // Always deliver the fast direct Google / live AI reply STRAIGHT inside AI Tutor chat
+                // — NEVER interrupt the user with the full-screen "Connecting to Google" overlay!
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
                 if (directOutcome.isSuccess && latestChat != null) {
                     val finalChat = latestChat.copy(
@@ -1185,11 +1212,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         messages = latestChat.messages + directOutcome.getOrThrow().first
                     )
                     updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                    statusMessage = if (routeMode == AiChatRouteMode.PHONE_AI && !InstalledAiAppBridge.canRunSeamlessCover(appCtx)) {
-                        "Answered directly in-app (no app opened). Connectors me Seamless Cover ON karke installed AI apps silently link kar sakte hain."
-                    } else {
-                        ""
-                    }
+                    statusMessage = ""
                 } else if (providerConnected && apiKey.isNotBlank()) {
                     // Only fall back to saved API key if direct Google/Web couldn't answer at all
                     loadingStage = "Finishing with backup API..."
@@ -1333,9 +1356,30 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         InstalledAiAppBridge.setSeamlessCoverEnabled(appCtx, enabled)
     }
 
+    fun updateMultiAiRaceEnabled(enabled: Boolean) {
+        multiAiRaceEnabled = enabled
+        InstalledAiAppBridge.setMultiAiRaceEnabled(appCtx, enabled)
+    }
+
+    /** Genspark-style 1-tap AI app selection directly from the AI Dashboard. */
+    fun selectDashboardAiApp(app: InstalledAiAppInfo) {
+        if (app.isLimited) {
+            InstalledAiAppBridge.clearAppLimit(appCtx, app.packageName)
+        }
+        InstalledAiAppBridge.setPreferredChatAiApp(appCtx, app.packageName)
+        if (app.supportsImage) {
+            InstalledAiAppBridge.setPreferredAiApp(appCtx, app.packageName)
+        }
+        preferredChatAiPkg = app.packageName
+        updateChatRouteMode(AiChatRouteMode.PHONE_AI)
+        refreshDetectedChatAiName()
+    }
+
     fun refreshDetectedChatAiName() {
-        primaryChatAiLabel = InstalledAiAppBridge
-            .discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT)
+        val list = InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT)
+        installedDashboardAiApps = list
+        preferredChatAiPkg = InstalledAiAppBridge.getPreferredChatAiApp(appCtx)
+        primaryChatAiLabel = list
             .firstOrNull { !it.isLimited }
             ?.displayName
             .orEmpty()
@@ -2338,13 +2382,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 runLiveSearch = runLiveSearch,
                 wantsPdf = wantsPdf,
                 documentName = docName,
-                documentText = docText
+                documentText = docText,
+                raceParallel = multiAiRaceEnabled
             )
         }
         if (directRes.isFailure) {
             return Result.failure(directRes.exceptionOrNull() ?: Exception("Direct Google request failed."))
         }
         val payload = directRes.getOrThrow()
+        lastRaceWinnerLabel = payload.engineLabel
+        lastRaceLatencyMs = payload.latencyMs
         val (withoutGenTag, _) = GuruIntentRouter.extractGenerateImageTag(payload.replyText)
         val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutGenTag)
 
@@ -3000,17 +3047,50 @@ fun AiTutorPage(
 
         when (vm.screen) {
             "dashboard" -> {
+                var dashboardPrompt by remember { mutableStateOf("") }
+                val activeEngineLabel = when (vm.chatRouteMode) {
+                    AiChatRouteMode.GOOGLE_DIRECT -> if (vm.multiAiRaceEnabled) {
+                        "Auto Multi-AI Race · Google Direct"
+                    } else {
+                        "Google Direct · No API Key"
+                    }
+                    AiChatRouteMode.PHONE_AI -> {
+                        val chosen = vm.installedDashboardAiApps
+                            .firstOrNull { it.packageName == vm.preferredChatAiPkg }
+                            ?.displayName
+                            ?: vm.primaryChatAiLabel.ifBlank { "Google Direct" }
+                        if (vm.multiAiRaceEnabled) "$chosen + Cloud Race" else "$chosen (No-Open)"
+                    }
+                    AiChatRouteMode.API_KEY -> {
+                        if (availableProviders.isNotEmpty()) {
+                            "API Key: ${activeProvider.name}"
+                        } else {
+                            "Google Direct Ready (No Key Needed)"
+                        }
+                    }
+                }
+                val launchDashboardQuestion: () -> Unit = {
+                    val q = dashboardPrompt.trim()
+                    if (q.isNotEmpty()) {
+                        dashboardPrompt = ""
+                        vm.createNewChat(initialInput = q)
+                        vm.sendMessage()
+                    } else {
+                        vm.createNewChat()
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 22.dp)
                 ) {
+                    // 1) Aurora Hero Command Card with instant keyless status & inline "Ask anything…" bar
                     item {
-                        // Sleek hero header card
                         Surface(
                             color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(22.dp),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -3019,8 +3099,8 @@ fun AiTutorPage(
                                     .background(
                                         Brush.linearGradient(
                                             listOf(
-                                                accent.copy(alpha = 0.18f),
-                                                FocusPalette.Cyan.copy(alpha = 0.06f),
+                                                accent.copy(alpha = 0.24f),
+                                                FocusPalette.Cyan.copy(alpha = 0.09f),
                                                 FocusPalette.Surface
                                             )
                                         )
@@ -3034,36 +3114,65 @@ fun AiTutorPage(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .background(accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
-                                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                                            .size(40.dp)
+                                            .background(
+                                                Brush.linearGradient(listOf(accent, FocusPalette.CyanDeep)),
+                                                RoundedCornerShape(13.dp)
+                                            )
+                                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(13.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             Icons.Default.AutoAwesome,
                                             contentDescription = null,
                                             tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "AI Study Tutor",
-                                            color = Color.White,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = if (availableProviders.isNotEmpty()) {
-                                                "Active: ${activeProvider.name}"
-                                            } else {
-                                                "Connect a free API key to start"
-                                            },
-                                            color = if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "AI Study Tutor",
+                                                color = Color.White,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Surface(
+                                                color = FocusPalette.Emerald.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(99.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = "FREE",
+                                                    color = FocusPalette.Emerald,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .background(FocusPalette.Emerald, CircleShape)
+                                            )
+                                            Text(
+                                                text = activeEngineLabel,
+                                                color = FocusPalette.Emerald,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = {
@@ -3073,7 +3182,7 @@ fun AiTutorPage(
                                         },
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .background(FocusPalette.Card.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                            .background(FocusPalette.Card.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
                                     ) {
                                         Icon(
                                             Icons.Default.Extension,
@@ -3092,7 +3201,7 @@ fun AiTutorPage(
                                         },
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .background(FocusPalette.Card.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                            .background(FocusPalette.Card.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
                                     ) {
                                         Icon(
                                             Icons.Default.Settings,
@@ -3103,17 +3212,46 @@ fun AiTutorPage(
                                     }
                                 }
 
-                                Button(
-                                    onClick = { vm.createNewChat() },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(46.dp)
+                                // Inline Genspark-style instant ask bar (jumps straight into chat & answers fast)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(7.dp))
-                                    Text("Start New Study Chat", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    OutlinedTextField(
+                                        value = dashboardPrompt,
+                                        onValueChange = { dashboardPrompt = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        placeholder = {
+                                            Text(
+                                                text = "Ask anything — zero API key...",
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                        keyboardActions = KeyboardActions(onSend = { launchDashboardQuestion() }),
+                                        colors = tutorTextFieldColors()
+                                    )
+                                    Surface(
+                                        color = accent,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clickable { launchDashboardQuestion() }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (dashboardPrompt.isNotBlank()) Icons.AutoMirrored.Filled.Send else Icons.Default.Add,
+                                                contentDescription = if (dashboardPrompt.isNotBlank()) "Ask AI" else "New Chat",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 // Quick 1-tap starter prompt pills
@@ -3121,7 +3259,8 @@ fun AiTutorPage(
                                     "Solve formula" to "Solve this problem step-by-step with clean formulas: ",
                                     "Explain simply" to "Explain this topic in simple, clean bullet points: ",
                                     "Revision notes" to "Make short, bold, exam-ready revision notes on: ",
-                                    "5 MCQs quiz" to "Create 5 practice MCQs with answers and brief explanations on: "
+                                    "5 MCQs quiz" to "Create 5 practice MCQs with answers and brief explanations on: ",
+                                    "Generate image" to "Generate a clean educational diagram of: "
                                 )
                                 Row(
                                     modifier = Modifier
@@ -3131,7 +3270,7 @@ fun AiTutorPage(
                                 ) {
                                     starters.forEach { (chipLabel, promptText) ->
                                         Surface(
-                                            color = FocusPalette.Card.copy(alpha = 0.9f),
+                                            color = FocusPalette.Card.copy(alpha = 0.92f),
                                             shape = RoundedCornerShape(99.dp),
                                             border = BorderStroke(1.dp, FocusPalette.BorderStrong),
                                             modifier = Modifier.clickable {
@@ -3152,6 +3291,371 @@ fun AiTutorPage(
                         }
                     }
 
+                    // 2) Genspark-style "Choose Your AI" Multi-AI Selector Card
+                    item {
+                        Surface(
+                            color = FocusPalette.Surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.34f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                FocusPalette.Cyan.copy(alpha = 0.08f),
+                                                FocusPalette.Surface
+                                            )
+                                        )
+                                    )
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = FocusPalette.Cyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "AI Engine Selector",
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Pick your AI or race all in parallel (first reply wins)",
+                                            color = FocusPalette.TextMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { vm.refreshDetectedChatAiName() },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = "Refresh installed AI apps",
+                                            tint = FocusPalette.TextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // Pill 1: Auto Multi-AI Race (DEFAULT fastest in-chat!)
+                                    val isAutoRace = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && vm.multiAiRaceEnabled
+                                    Surface(
+                                        color = if (isAutoRace) FocusPalette.Cyan.copy(alpha = 0.22f) else FocusPalette.Card,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isAutoRace) FocusPalette.Cyan else FocusPalette.BorderStrong
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            vm.updateMultiAiRaceEnabled(true)
+                                            vm.updateChatRouteMode(AiChatRouteMode.GOOGLE_DIRECT)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            if (isAutoRace) {
+                                                Icon(Icons.Default.Check, null, tint = FocusPalette.Cyan, modifier = Modifier.size(13.dp))
+                                            }
+                                            Text(
+                                                text = "Multi-AI Race",
+                                                color = if (isAutoRace) Color.White else FocusPalette.TextPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    // Pill 2: Google Direct (single in-chat grounded flow)
+                                    val isGoogleDirectOnly = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && !vm.multiAiRaceEnabled
+                                    Surface(
+                                        color = if (isGoogleDirectOnly) FocusPalette.Emerald.copy(alpha = 0.20f) else FocusPalette.Card,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isGoogleDirectOnly) FocusPalette.Emerald else FocusPalette.BorderStrong
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            vm.updateMultiAiRaceEnabled(false)
+                                            vm.updateChatRouteMode(AiChatRouteMode.GOOGLE_DIRECT)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                if (isGoogleDirectOnly) Icons.Default.Check else Icons.Default.Language,
+                                                null,
+                                                tint = FocusPalette.Emerald,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Google Direct",
+                                                color = if (isGoogleDirectOnly) Color.White else FocusPalette.TextPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
+                                    // Dynamic pills: every installed AI app on this phone
+                                    vm.installedDashboardAiApps.forEach { appInfo ->
+                                        val selected = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
+                                            vm.preferredChatAiPkg == appInfo.packageName
+                                        Surface(
+                                            color = if (selected) accent.copy(alpha = 0.24f) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                when {
+                                                    selected -> accent
+                                                    appInfo.isLimited -> FocusPalette.Amber.copy(alpha = 0.55f)
+                                                    else -> FocusPalette.BorderStrong
+                                                }
+                                            ),
+                                            modifier = Modifier.clickable {
+                                                vm.selectDashboardAiApp(appInfo)
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    if (selected) Icons.Default.Check else Icons.Default.PhoneAndroid,
+                                                    null,
+                                                    tint = if (selected) accent else FocusPalette.TextSecondary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = appInfo.displayName,
+                                                    color = if (selected) Color.White else FocusPalette.TextPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Optional BYOK API Key pill
+                                    val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_KEY
+                                    Surface(
+                                        color = if (isApiKey) FocusPalette.Amber.copy(alpha = 0.20f) else FocusPalette.Card,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isApiKey) FocusPalette.Amber else FocusPalette.BorderStrong
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            if (availableProviders.isNotEmpty()) {
+                                                vm.updateChatRouteMode(AiChatRouteMode.API_KEY)
+                                            } else {
+                                                expandAllProviders = false
+                                                vm.screen = "settings"
+                                            }
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                if (isApiKey) Icons.Default.Check else Icons.Default.Key,
+                                                null,
+                                                tint = FocusPalette.Amber,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (availableProviders.isNotEmpty()) activeProvider.name else "API Key",
+                                                color = if (isApiKey) Color.White else FocusPalette.TextSecondary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val phoneCount = vm.installedDashboardAiApps.size
+                                val selectorFootNote = when (vm.chatRouteMode) {
+                                    AiChatRouteMode.GOOGLE_DIRECT ->
+                                        "Zero popup · stays 100% inside chat. ${if (phoneCount > 0) "$phoneCount phone AI apps detected." else "Tap refresh to scan phone AI apps."}"
+                                    AiChatRouteMode.PHONE_AI ->
+                                        "Android allows 1 app window at a time, so cloud AI races in parallel while phone AI rotates fast if slow."
+                                    AiChatRouteMode.API_KEY ->
+                                        "Using your encrypted personal API key (auto-falls back to free Google Direct if needed)."
+                                }
+                                Text(
+                                    text = selectorFootNote,
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+
+                    // 3) Dedicated Live Feature Toggle Boxes (No-Tavily Web Search + Speed Race Engine)
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Box A: Free Live Google Web Search (No Tavily key required)
+                            val webOn = vm.autoWebSearchEnabled
+                            Surface(
+                                color = FocusPalette.Surface,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (webOn) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Border
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { vm.toggleAutoWebSearch(!webOn) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Language,
+                                            contentDescription = null,
+                                            tint = if (webOn) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Surface(
+                                            color = if (webOn) FocusPalette.Emerald.copy(alpha = 0.18f) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp)
+                                        ) {
+                                            Text(
+                                                text = if (webOn) "ON" else "OFF",
+                                                color = if (webOn) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Google Web Grounding",
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (vm.savedTavilyKey.isNotBlank()) {
+                                            "Tavily + Google active"
+                                        } else {
+                                            "Free · No Tavily key"
+                                        },
+                                        color = FocusPalette.TextMuted,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // Box B: Multi-AI Speed Race & Live Latency
+                            val raceOn = vm.multiAiRaceEnabled
+                            val latencySummary = if (vm.lastRaceLatencyMs > 0L) {
+                                val sec = String.format(java.util.Locale.US, "%.1fs", vm.lastRaceLatencyMs / 1000.0)
+                                "Last: $sec · fastest won"
+                            } else {
+                                "No-open · in-chat replies"
+                            }
+                            Surface(
+                                color = FocusPalette.Surface,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (raceOn) FocusPalette.Cyan.copy(alpha = 0.45f) else FocusPalette.Border
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { vm.updateMultiAiRaceEnabled(!raceOn) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (raceOn) FocusPalette.Cyan else FocusPalette.TextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Surface(
+                                            color = if (raceOn) FocusPalette.Cyan.copy(alpha = 0.18f) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp)
+                                        ) {
+                                            Text(
+                                                text = if (raceOn) "RACE" else "SINGLE",
+                                                color = if (raceOn) FocusPalette.Cyan else FocusPalette.TextMuted,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Speed & First-Reply",
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = latencySummary,
+                                        color = FocusPalette.TextMuted,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4) Core Workspace 2x2 Grid + Dedicated Connectors Card
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -3160,7 +3664,7 @@ fun AiTutorPage(
                             ) {
                                 TutorFeatureCard(
                                     title = "Chat with AI",
-                                    subtitle = "Doubts, photos, PDF & images",
+                                    subtitle = "Doubts, PDF, slides & images",
                                     icon = Icons.AutoMirrored.Filled.Send,
                                     gradientColors = listOf(Color(0xFF3B1D7A), Color(0xFF1D1638)),
                                     borderColor = accent.copy(alpha = 0.55f),
@@ -3173,7 +3677,7 @@ fun AiTutorPage(
                                 )
                                 TutorFeatureCard(
                                     title = "Web Search",
-                                    subtitle = "Research topics",
+                                    subtitle = "Free Google · No key",
                                     icon = Icons.Default.Search,
                                     gradientColors = listOf(Color(0xFF15346E), Color(0xFF121D38)),
                                     borderColor = FocusPalette.Blue.copy(alpha = 0.55f),
@@ -3206,7 +3710,7 @@ fun AiTutorPage(
                                 )
                                 TutorFeatureCard(
                                     title = "API Settings",
-                                    subtitle = "Encrypted BYOK keys",
+                                    subtitle = "Optional BYOK keys",
                                     icon = Icons.Default.Settings,
                                     gradientColors = listOf(Color(0xFF0A4236), Color(0xFF122334)),
                                     borderColor = FocusPalette.Emerald.copy(alpha = 0.55f),
@@ -3225,7 +3729,7 @@ fun AiTutorPage(
                                 subtitle = if (vm.isGoogleDriveConnected) {
                                     vm.googleAccountEmail.ifBlank { "15 GB Google Drive Connected" }
                                 } else {
-                                    "15 GB Google Drive, Keep & Slides"
+                                    "15 GB Google Drive, Keep, Slides & AI Apps"
                                 },
                                 icon = Icons.Default.Extension,
                                 gradientColors = listOf(Color(0xFF0A3A52), Color(0xFF0E1D33)),
@@ -3458,39 +3962,64 @@ fun AiTutorPage(
 
                                 if (vm.savedTavilyKey.isNotBlank()) {
                                     StatusBadgePill(
-                                        label = "Using Tavily Web Search",
+                                        label = "Live Search: Tavily + Google Active",
                                         dotColor = FocusPalette.Emerald
                                     )
                                 } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            text = "Using free DuckDuckGo Instant Answers. Add a free Tavily API key for full live web search.",
-                                            color = FocusPalette.TextSecondary,
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 16.sp
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        StatusBadgePill(
+                                            label = "Free Google + Wiki + DDG · Active",
+                                            dotColor = FocusPalette.Emerald
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = { openExternalUrl("https://app.tavily.com/home") },
-                                                shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
-                                            ) {
-                                                Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(13.dp))
-                                                Spacer(Modifier.width(5.dp))
-                                                Text("Get Free Tavily Key", color = FocusPalette.Cyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
+                                        Text(
+                                            text = "Optional Tavily",
+                                            color = FocusPalette.TextMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clickable {
                                                     vm.tavilyStatusMessage = ""
                                                     vm.screen = "settings"
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                border = BorderStroke(1.dp, FocusPalette.BorderStrong)
-                                            ) {
-                                                Text("Add in Settings", color = FocusPalette.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                // 1-tap quick study search chips
+                                val quickTopics = listOf(
+                                    "ISRO latest mission",
+                                    "Photosynthesis steps",
+                                    "Newton laws of motion",
+                                    "JEE physics formulas",
+                                    "Indian Constitution articles"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    quickTopics.forEach { topic ->
+                                        Surface(
+                                            color = FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(1.dp, FocusPalette.BorderStrong),
+                                            modifier = Modifier.clickable {
+                                                vm.webQuery = topic
+                                                vm.performWebSearch(topic)
                                             }
+                                        ) {
+                                            Text(
+                                                text = topic,
+                                                color = FocusPalette.TextSecondary,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
                                         }
                                     }
                                 }

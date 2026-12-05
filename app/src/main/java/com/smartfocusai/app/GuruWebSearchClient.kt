@@ -5,6 +5,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 data class GuruWebSource(
     val title: String,
@@ -762,6 +766,10 @@ private fun searchWikimediaCommonsImages(query: String, limit: Int): List<GuruWe
     return runCatching { parseWikimediaCommonsImages(body).take(limit) }.getOrDefault(emptyList())
 }
 
+private val freeWebPool = Executors.newCachedThreadPool { r ->
+    Thread(r, "SmartFocus-FreeWeb").apply { isDaemon = true }
+}
+
 private fun searchFreeWebComposite(
     query: String,
     maxResults: Int,
@@ -769,40 +777,83 @@ private fun searchFreeWebComposite(
 ): Result<GuruWebSearchResponse> {
     return try {
         val expanded = GuruIntentRouter.expandConceptQueryForImages(query).ifBlank { query }
+        val hasDevanagari = Regex("""[\u0900-\u097F]""").containsMatchIn(query)
+
+        // Run Google News RSS + Wikipedia (EN/HI) + DuckDuckGo + Wikimedia diagrams IN PARALLEL!
+        val fGoogle = freeWebPool.submit(Callable {
+            DirectGoogleChatClient.fetchGoogleNewsRss(query, maxItems = maxResults.coerceAtMost(5), timeoutMs = 4_200)
+        })
+        val fWikiEn = freeWebPool.submit(Callable {
+            val wikiEncoded = URLEncoder.encode(expanded, "UTF-8")
+            val wikiUrl = "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
+                "&gsrsearch=$wikiEncoded&gsrlimit=4&prop=extracts|pageimages|info&exintro=1&explaintext=1" +
+                "&exchars=520&inprop=url&pithumbsize=900"
+            val body = httpGetString(wikiUrl, timeoutMs = 4_200)
+            if (body.isNullOrBlank()) emptyList<GuruWebSource>() to emptyList<GuruWebImage>()
+            else runCatching { parseWikipediaSearchResponse(body, "en") }.getOrDefault(emptyList<GuruWebSource>() to emptyList())
+        })
+        val fWikiHi = if (hasDevanagari) {
+            freeWebPool.submit(Callable {
+                val enc = URLEncoder.encode(query, "UTF-8")
+                val url = "https://hi.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
+                    "&gsrsearch=$enc&gsrlimit=2&prop=extracts|pageimages|info&exintro=1&explaintext=1" +
+                    "&exchars=520&inprop=url&pithumbsize=900"
+                val body = httpGetString(url, timeoutMs = 4_000)
+                if (body.isNullOrBlank()) emptyList<GuruWebSource>() to emptyList<GuruWebImage>()
+                else runCatching { parseWikipediaSearchResponse(body, "hi") }.getOrDefault(emptyList<GuruWebSource>() to emptyList())
+            })
+        } else null
+        val fDdg = freeWebPool.submit(Callable {
+            val ddgEncoded = URLEncoder.encode(expanded, "UTF-8")
+            val ddgBody = httpGetString(
+                "https://api.duckduckgo.com/?q=$ddgEncoded&format=json&no_html=1&skip_disambig=1",
+                timeoutMs = 3_800
+            )
+            if (ddgBody.isNullOrBlank()) null
+            else runCatching { parseDuckDuckGoResponse(ddgBody, expanded, maxResults) }.getOrNull()
+        })
+        val fCommons = if (includeImages) {
+            freeWebPool.submit(Callable { searchWikimediaCommonsImages(expanded, 3) })
+        } else null
+
+        val deadlineMs = System.currentTimeMillis() + 4_600L
+        fun <T> awaitSafe(f: Future<T>?, fallback: T): T {
+            if (f == null) return fallback
+            val rem = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(80L)
+            return try {
+                f.get(rem, TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {
+                runCatching { f.cancel(true) }
+                fallback
+            }
+        }
+
+        val (wHiSrc, wHiImg) = awaitSafe(fWikiHi, emptyList<GuruWebSource>() to emptyList())
+        val (wEnSrc, wEnImg) = awaitSafe(fWikiEn, emptyList<GuruWebSource>() to emptyList())
+        val googleSrc = awaitSafe(fGoogle, emptyList())
+        val ddg = awaitSafe(fDdg, null)
+        val commonsImg = awaitSafe(fCommons, emptyList())
+
         val sources = mutableListOf<GuruWebSource>()
         val images = mutableListOf<GuruWebImage>()
         val seenUrls = HashSet<String>()
         val seenImgs = HashSet<String>()
+        val cap = maxResults.coerceIn(1, 10)
 
-        // 1. DuckDuckGo Instant Answers
-        val ddgEncoded = URLEncoder.encode(expanded, "UTF-8")
-        val ddgBody = httpGetString(
-            "https://api.duckduckgo.com/?q=$ddgEncoded&format=json&no_html=1&skip_disambig=1"
-        )
-        if (!ddgBody.isNullOrBlank()) {
-            val ddg = runCatching { parseDuckDuckGoResponse(ddgBody, expanded, maxResults) }.getOrNull()
-            if (ddg != null) {
-                ddg.sources.forEach { if (seenUrls.add(it.url)) sources.add(it) }
-                if (includeImages) ddg.images.forEach { if (seenImgs.add(it.imageUrl)) images.add(it) }
+        fun addSrc(list: List<GuruWebSource>) {
+            for (s in list) {
+                if (sources.size >= cap) return
+                if (seenUrls.add(s.url)) sources.add(s)
             }
         }
 
-        // 2. Wikipedia (EN) extracts + high-res diagram thumbnails (free, zero API key!)
-        val wikiEncoded = URLEncoder.encode(expanded, "UTF-8")
-        val wikiUrl = "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
-            "&gsrsearch=$wikiEncoded&gsrlimit=4&prop=extracts|pageimages|info&exintro=1&explaintext=1" +
-            "&exchars=520&inprop=url&pithumbsize=900"
-        val wikiBody = httpGetString(wikiUrl)
-        if (!wikiBody.isNullOrBlank()) {
-            val (wSrc, wImg) = runCatching { parseWikipediaSearchResponse(wikiBody, "en") }
-                .getOrDefault(emptyList<GuruWebSource>() to emptyList())
-            wSrc.forEach { if (sources.size < maxResults && seenUrls.add(it.url)) sources.add(it) }
-            if (includeImages) wImg.forEach { if (images.size < 4 && seenImgs.add(it.imageUrl)) images.add(it) }
-        }
+        addSrc(wHiSrc)
+        addSrc(wEnSrc)
+        if (ddg != null) addSrc(ddg.sources)
+        addSrc(googleSrc)
 
-        // 3. Fallback to Wikimedia Commons diagrams when images still sparse
-        if (includeImages && images.size < 2) {
-            searchWikimediaCommonsImages(expanded, 3).forEach {
+        if (includeImages) {
+            (wHiImg + wEnImg + (ddg?.images.orEmpty()) + commonsImg).forEach {
                 if (images.size < 4 && seenImgs.add(it.imageUrl)) images.add(it)
             }
         }
@@ -816,7 +867,7 @@ private fun searchFreeWebComposite(
             GuruWebSearchResponse(
                 contextText = sb.toString().trim(),
                 sources = sources,
-                providerLabel = "Wikipedia + DuckDuckGo (Free)",
+                providerLabel = "Google + Wikipedia + DuckDuckGo (Free · No API Key)",
                 images = images
             )
         )

@@ -184,11 +184,13 @@ object InstalledAiAppBridge {
     private const val KEY_PREFERRED_CHAT_PKG = "preferred_chat_ai_app_pkg"
     private const val KEY_CHAT_ROUTE_MODE = "ai_chat_route_mode"
     private const val KEY_SEAMLESS_COVER = "ai_seamless_cover_enabled"
+    private const val KEY_MULTI_AI_RACE = "ai_multi_race_enabled"
     private const val DEFAULT_LIMIT_COOLDOWN_MS = 6L * 60L * 60L * 1000L // 6 hours
     private const val DELEGATION_SESSION_TTL_MS = 15L * 60L * 1000L // 15 minutes
 
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val GEMINI_PACKAGE = "com.google.android.apps.bard"
+    const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
 
     internal val knownAiApps: List<KnownAiAppSpec> = listOf(
         // ChatGPT preferred #1 for Chat & PDF (so API key gets zero load), #2 for Images
@@ -441,6 +443,18 @@ object InstalledAiAppBridge {
 
     fun setSeamlessCoverEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SEAMLESS_COVER, enabled).apply()
+    }
+
+    /**
+     * When true (default), races all available free Google/cloud AI engines simultaneously
+     * (and races cloud alongside any selected connected Phone AI app) so the FIRST fastest
+     * answer wins immediately!
+     */
+    fun isMultiAiRaceEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MULTI_AI_RACE, true)
+
+    fun setMultiAiRaceEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MULTI_AI_RACE, enabled).apply()
     }
 
     /**

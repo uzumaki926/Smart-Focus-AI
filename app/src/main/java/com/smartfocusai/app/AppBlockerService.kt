@@ -28,10 +28,10 @@ class AppBlockerService : AccessibilityService() {
         @Volatile
         private var instanceRef: WeakReference<AppBlockerService>? = null
 
-        private const val POLL_INTERVAL_MS = 700L
-        private const val SUBMIT_TIMEOUT_MS = 14_000L
-        private const val CHAT_REPLY_TIMEOUT_MS = 42_000L
-        private const val IMAGE_TIMEOUT_MS = 60_000L
+        private const val POLL_INTERVAL_MS = 450L
+        private const val SUBMIT_TIMEOUT_MS = 8_000L
+        private const val CHAT_REPLY_TIMEOUT_MS = 22_000L
+        private const val IMAGE_TIMEOUT_MS = 45_000L
 
         fun requestDelegationPoll() {
             val svc = instanceRef?.get() ?: return
@@ -322,11 +322,52 @@ class AppBlockerService : AccessibilityService() {
 
         val root = findTargetWindowRoot(targetPackage)
         if (root == null) {
-            // Never dump user into an external app on timeout — smoothly complete inside AI Tutor!
             if (AiDelegationOverlayManager.isShowing && (nowWall - session.startedAtMs) > SUBMIT_TIMEOUT_MS) {
+                val nextApp = if (InstalledAiAppBridge.isMultiAiRaceEnabled(applicationContext) &&
+                    session.triedPackages.size < 3 &&
+                    !session.autoSubmitted
+                ) {
+                    InstalledAiAppBridge.selectNextAvailableApp(
+                        installedApps = InstalledAiAppBridge.discoverInstalledAiApps(applicationContext, taskType = session.taskType),
+                        excludePackages = session.triedPackages.toSet(),
+                        taskType = session.taskType
+                    )
+                } else null
+
+                if (nextApp != null) {
+                    val rotated = InstalledAiAppBridge.startSession(
+                        chatId = session.chatId,
+                        displayPrompt = session.displayPrompt,
+                        fullImagePrompt = session.fullImagePrompt,
+                        targetApp = nextApp,
+                        attemptNumber = session.attemptNumber,
+                        triedPackages = session.triedPackages,
+                        rotatedFromAppName = session.targetAppName,
+                        taskType = session.taskType,
+                        pdfTitleHint = session.pdfTitleHint,
+                        useSeamlessCover = true
+                    )
+                    mainHandler.post {
+                        AiDelegationOverlayManager.updateStatus(
+                            "Fast Race · switching to ${rotated.targetAppName}…",
+                            appName = rotated.targetAppName
+                        )
+                        InstalledAiAppBridge.launchInstalledAiApp(
+                            context = applicationContext,
+                            targetApp = nextApp,
+                            visualPrompt = session.fullImagePrompt,
+                            taskType = session.taskType,
+                            pdfTitleHint = session.pdfTitleHint,
+                            showSeamlessCover = true
+                        )
+                    }
+                    return
+                }
+
+                // Never dump user into an external app on timeout — smoothly complete inside AI Tutor!
                 returnToAiTutorWithInAppFallback(
                     session,
-                    "${session.targetAppName} took too long — finishing directly inside AI Tutor."
+                    "${session.targetAppName} slow — delivering instant in-chat answer."
                 )
             }
             return
