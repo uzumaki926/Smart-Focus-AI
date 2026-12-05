@@ -31,20 +31,16 @@ import android.widget.Toast
 import kotlin.math.abs
 
 /**
- * Instant, OS-level full-screen Focus Timer Kiosk overlay backed by TYPE_APPLICATION_OVERLAY.
+ * Instant, zero-flash full-screen Focus Timer Kiosk overlay backed by TYPE_APPLICATION_OVERLAY.
  *
- * Why this is essential on Android 10–15:
- *  - Pressing Home activates Android's 5-second STOP_APP_SWITCHES cooldown and Background Activity
- *    Launch (BAL) blocks, silently ignoring startActivity() on many phones (Pixel, Samsung, Xiaomi
- *    MIUI/HyperOS, Realme, Oppo, Vivo, OnePlus).
- *  - WindowManager.addView(TYPE_APPLICATION_OVERLAY) is NEVER blocked by BAL or STOP_APP_SWITCHES
- *    and is NOT grayed out by Android 13–15 sideloaded APK "Restricted settings".
- *  - Covers 100% of the screen in <10 ms, consumes touches and KEYCODE_BACK, renders a live
- *    countdown, and still gives 1-tap access to Phone, SMS, Contacts, AI Tutor, and Study Slots.
+ * Uses a single applicationContext-scoped WindowManager view instance so switching apps or
+ * pressing Home / Recents never spawns competing activities or flashes between windows.
  */
+@SuppressLint("StaticFieldLeak", "SetTextI18n")
 object FocusOverlayLockManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingHideRunnable: Runnable? = null
 
     @Volatile
     var isFullScreenShowing: Boolean = false
@@ -68,6 +64,11 @@ object FocusOverlayLockManager {
 
     private var returnPillView: View? = null
     private var returnPillText: TextView? = null
+
+    private fun cancelPendingHide() {
+        pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingHideRunnable = null
+    }
 
     private fun canDraw(context: Context): Boolean = try {
         Settings.canDrawOverlays(context.applicationContext)
@@ -98,6 +99,7 @@ object FocusOverlayLockManager {
         if (!canDraw(appCtx) || !isScreenInteractive(appCtx)) return
 
         runOnMain {
+            cancelPendingHide()
             hideReturnPillInternal(appCtx)
             val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@runOnMain
 
@@ -106,6 +108,8 @@ object FocusOverlayLockManager {
             }
 
             if (fullScreenView != null && isFullScreenShowing) {
+                fullScreenView?.animate()?.cancel()
+                fullScreenView?.alpha = 1f
                 bindSnapshotToOverlay(appCtx, snapshot, lastBlockedPkgShown)
                 return@runOnMain
             }
@@ -284,10 +288,33 @@ object FocusOverlayLockManager {
         runOnMain { hideFullScreenInternal(appCtx) }
     }
 
+    /**
+     * Smoothly removes the overlay one brief moment AFTER MainActivity draws its resumed dark frame
+     * so transitioning back into the app never flashes the Home screen or a distracting app behind it.
+     */
+    fun hideAfterActivityDrawn(context: Context, delayMs: Long = 110L) {
+        val appCtx = context.applicationContext
+        runOnMain {
+            hideReturnPillInternal(appCtx)
+            if (fullScreenView == null || !isFullScreenShowing) return@runOnMain
+            cancelPendingHide()
+            val r = Runnable {
+                pendingHideRunnable = null
+                if (MainActivity.isForeground || FocusBlockActivity.isForeground || !FocusSessionStore.isFocusScreenLocked(appCtx)) {
+                    lastBlockedPkgShown = ""
+                    hideFullScreenInternal(appCtx)
+                }
+            }
+            pendingHideRunnable = r
+            mainHandler.postDelayed(r, delayMs)
+        }
+    }
+
     fun hideAll(context: Context) {
         val appCtx = context.applicationContext
         lastBlockedPkgShown = ""
         runOnMain {
+            cancelPendingHide()
             hideFullScreenInternal(appCtx)
             hideReturnPillInternal(appCtx)
         }

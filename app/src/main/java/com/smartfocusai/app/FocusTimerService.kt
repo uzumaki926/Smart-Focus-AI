@@ -378,7 +378,7 @@ class FocusTimerService : Service() {
             lastKnownForegroundPkg = packageName
             lastKnownForegroundCls = ""
             if (FocusOverlayLockManager.isFullScreenShowing || FocusOverlayLockManager.isReturnPillShowing) {
-                FocusOverlayLockManager.hideAll(this)
+                FocusOverlayLockManager.hideAfterActivityDrawn(this, delayMs = 90L)
             }
             return
         }
@@ -449,9 +449,11 @@ class FocusTimerService : Service() {
                     PackageLockAction.RETURN_TO_TIMER -> {
                         FocusSessionStore.clearAllowedExternalSession()
                         if (hasOverlay) {
-                            FocusOverlayLockManager.showFullScreenLock(this, snapshot)
-                        }
-                        if (nowRt - lastWatchdogActionRt >= 1_200L) {
+                            // Overlay covers Home/Recents instantaneously with zero activity flicker
+                            if (!FocusOverlayLockManager.isFullScreenShowing) {
+                                FocusOverlayLockManager.showFullScreenLock(this, snapshot)
+                            }
+                        } else if (nowRt - lastWatchdogActionRt >= 1_800L) {
                             lastWatchdogActionRt = nowRt
                             lastWatchdogPkg = pkg
                             bringFocusTimerToFront(this, "Focus")
@@ -503,7 +505,7 @@ class FocusTimerService : Service() {
                 return
             }
             enforceForegroundWatchdog(snapshot)
-            handler.postDelayed(this, 400L)
+            handler.postDelayed(this, 220L)
         }
     }
 

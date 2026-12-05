@@ -175,6 +175,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var oauthCallbackNonce by mutableIntStateOf(0)
+            private set
+
         fun releaseScreenPinIfActive(forAllowedLaunch: Boolean) {
             val act = activeRef?.get() ?: return
             try {
@@ -195,8 +198,15 @@ class MainActivity : ComponentActivity() {
     private var requestedTabNonce by mutableIntStateOf(0)
     private var externalPresetState by mutableStateOf<FocusPresetRequest?>(null)
     private val lockHandler = Handler(Looper.getMainLooper())
-    private val snapBackDelaysMs = longArrayOf(0L, 140L, 550L, 1250L)
+    private val snapBackDelaysMs = longArrayOf(0L, 450L)
     private val activeSnapRunnables = mutableListOf<Runnable>()
+    private var pendingPauseLockRunnable: Runnable? = null
+    private var lastActivitySnapRt: Long = 0L
+
+    private fun cancelPauseLock() {
+        pendingPauseLockRunnable?.let { lockHandler.removeCallbacks(it) }
+        pendingPauseLockRunnable = null
+    }
 
     private val hardBackBlockCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -231,10 +241,19 @@ class MainActivity : ComponentActivity() {
         val snap = FocusSessionStore.getSnapshot(appCtx)
         if (!snap.isActive || snap.remainingMs <= 0L) return
 
-        // Layer 1 (0 ms, immune to Android 5s Home cooldown & BAL blocks): full-screen WindowManager overlay
-        FocusOverlayLockManager.showFullScreenLock(appCtx, snap)
+        // When Overlay permission is granted, ONLY display the single persistent full-screen Kiosk
+        // Overlay — NEVER spam startActivity/moveTaskToFront loops that collide and flash against
+        // incoming apps or the launcher! User taps "Open Timer" / "AI Tutor" on the overlay when ready.
+        if (AccessibilityHelper.hasOverlayPermission(appCtx)) {
+            cancelSnapBacks()
+            FocusOverlayLockManager.showFullScreenLock(appCtx, snap)
+            return
+        }
 
-        // Layer 2: pull MainActivity task straight back to the foreground with retries
+        // Fallback when Overlay permission is NOT granted: pull MainActivity back cleanly with debounce
+        val nowRt = android.os.SystemClock.elapsedRealtime()
+        if (nowRt - lastActivitySnapRt < 1_400L) return
+        lastActivitySnapRt = nowRt
         cancelSnapBacks()
         snapBackDelaysMs.forEach { delayMs ->
             val r = Runnable {
@@ -244,8 +263,6 @@ class MainActivity : ComponentActivity() {
                     !FocusSessionStore.hasActiveAllowedExternalSession() &&
                     !FocusSessionStore.isPermissionSetupInProgress()
                 ) {
-                    val latest = FocusSessionStore.getSnapshot(appCtx)
-                    FocusOverlayLockManager.showFullScreenLock(appCtx, latest)
                     FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
                 }
             }
@@ -298,9 +315,11 @@ class MainActivity : ComponentActivity() {
         activeRef = WeakReference(this)
         isForeground = true
         lastKnownTaskId = taskId
+        cancelPauseLock()
         cancelSnapBacks()
         FocusSessionStore.clearAllowedExternalSession()
-        FocusOverlayLockManager.hideAll(applicationContext)
+        // Wait briefly for our dark Compose frame to draw before lifting the overlay — zero flash!
+        FocusOverlayLockManager.hideAfterActivityDrawn(applicationContext, delayMs = 110L)
 
         val lockedNow = FocusSessionStore.isFocusScreenLocked(applicationContext)
         hardBackBlockCallback.isEnabled = lockedNow
@@ -315,10 +334,39 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         isForeground = false
         super.onPause()
+        // Fires the VERY MILLISECOND a gesture swipe-up, Recents, or Home press starts (no 1-2s gap
+        // waiting for onStop() while the user could tap another app icon!).
+        if (!isDeviceInteractive() || isChangingConfigurations || FocusBlockActivity.isForeground) return
+        val appCtx = applicationContext
+        if (AccessibilityHelper.hasOverlayPermission(appCtx) &&
+            FocusSessionStore.isFocusScreenLocked(appCtx) &&
+            !FocusSessionStore.hasActiveAllowedExternalSession() &&
+            !FocusSessionStore.isPermissionSetupInProgress()
+        ) {
+            cancelPauseLock()
+            val r = Runnable {
+                pendingPauseLockRunnable = null
+                if (!isForeground &&
+                    isDeviceInteractive() &&
+                    !FocusBlockActivity.isForeground &&
+                    FocusSessionStore.isFocusScreenLocked(appCtx) &&
+                    !FocusSessionStore.hasActiveAllowedExternalSession() &&
+                    !FocusSessionStore.isPermissionSetupInProgress()
+                ) {
+                    FocusOverlayLockManager.showFullScreenLock(
+                        appCtx,
+                        FocusSessionStore.getSnapshot(appCtx)
+                    )
+                }
+            }
+            pendingPauseLockRunnable = r
+            lockHandler.postDelayed(r, 45L)
+        }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        cancelPauseLock()
         // Fires immediately when user taps Home or Recents (or switches via gesture).
         if (!isDeviceInteractive() || isChangingConfigurations) return
         if (FocusSessionStore.isFocusScreenLocked(applicationContext) &&
@@ -332,8 +380,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        cancelPauseLock()
         // Backup safety net for gesture Recents swipe-up, notification-shade app launch, or split-screen
-        // where some Android ROMs skip onUserLeaveHint().
         if (!isDeviceInteractive() || isChangingConfigurations || FocusBlockActivity.isForeground) return
         if (FocusSessionStore.isFocusScreenLocked(applicationContext) &&
             !FocusSessionStore.hasActiveAllowedExternalSession() &&
@@ -344,6 +392,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cancelPauseLock()
         cancelSnapBacks()
         FocusSessionStore.unregisterListener(applicationContext, sessionPrefListener)
         if (activeRef?.get() === this) {
@@ -359,6 +408,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNavigationIntent(intent: Intent?) {
+        val dataUri = intent?.data
+        if (dataUri != null && dataUri.scheme == "com.smartfocusai.app") {
+            GoogleCloudConnector.pendingOAuthCallbackUri = dataUri
+            oauthCallbackNonce++
+            requestedTabState = "AI Tutor"
+            requestedTabNonce++
+            return
+        }
         val tab = intent?.getStringExtra("open_tab")
         if (!tab.isNullOrBlank()) {
             requestedTabState = normalizeTabName(tab)

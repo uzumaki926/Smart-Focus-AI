@@ -15,7 +15,14 @@ data class GuruChatMessage(
     val imagePath: String? = null,
     val imageMimeType: String? = null,
     val documentName: String? = null,
-    val documentText: String? = null
+    val documentText: String? = null,
+    val webImages: List<GuruWebImage> = emptyList(),
+    val webSources: List<GuruWebSource> = emptyList(),
+    val pdfFilePath: String? = null,
+    val pdfTitle: String? = null,
+    val slidesFilePath: String? = null,
+    val isGeneratedImage: Boolean = false,
+    val imageEngineLabel: String? = null
 )
 
 data class GuruChat(
@@ -231,7 +238,8 @@ internal fun requestAiProvider(
     apiKey: String,
     model: String,
     messages: List<GuruChatMessage>,
-    customApiUrl: String = ""
+    customApiUrl: String = "",
+    webSearchContext: String = ""
 ): Result<String> {
     val cleanKey = normalizeSecretKey(apiKey)
     val cleanModel = model.trim()
@@ -277,6 +285,11 @@ internal fun requestAiProvider(
             }
         }
 
+        val webBlock = if (webSearchContext.isNotBlank()) {
+            "\n\nLive Web Search Results (use for accurate, up-to-date facts and cite naturally when helpful; never fabricate URLs):\n" +
+                webSearchContext.take(4500)
+        } else ""
+
         val systemPrompt =
             "You are Smart Focus AI Tutor — a clear, calm, supportive teacher like ChatGPT in study mode. " +
                 "Always reply in the exact language the user writes in (English, Hindi, or Hinglish). " +
@@ -286,7 +299,9 @@ internal fun requestAiProvider(
                 "- For math, physics, and chemistry formulas: write clean readable notation (×, ÷, ±, √, π, θ, Δ, α, β, ≤, ≥, ≠, ≈, →, °, superscripts like x², 10⁻³, subscripts like H₂O, CO₂). " +
                 "Avoid noisy raw LaTeX text clutter inside normal sentences; for important standalone formulas, place them on their own `$$ ... $$` line so they display inside a clean Formula Card.\n" +
                 "- For numerical problems, follow a crisp flow: **Given** → **Formula** → **Step-by-step calculation** → **Final Answer**.\n" +
-                "- If a photo is attached, inspect it carefully and explain step-by-step. If a document is attached, ground your answer strictly in the document text."
+                "- Visual diagrams rule: When explaining a concrete science, geography, history, biology, physics, anatomy, or real-world topic where a REAL web photo or textbook diagram helps (e.g. total internal reflection / purn antarik parvartan, photosynthesis, human heart, prism dispersion, water cycle, solar system), append 1 short hidden tag on its own final line using clean English Wikipedia/Wikimedia keywords: `[WEB_IMAGE: concise English diagram query]`. The app automatically strips that tag and shows real web images (never AI-generated). Omit the tag for greetings, pure math arithmetic, or abstract text-only edits.\n" +
+                "- If a photo is attached, inspect it carefully and explain step-by-step. If a document is attached, ground your answer strictly in the document text." +
+                webBlock
 
         val recentMessages = messages.takeLast(MAX_HISTORY_MESSAGES)
         val docBudgets = buildDocumentInclusionPlan(recentMessages)

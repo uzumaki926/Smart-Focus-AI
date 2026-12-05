@@ -84,7 +84,7 @@ class AppBlockerService : AccessibilityService() {
                     lastBlockedPackage = null
                     // Keep overlay visible only if MainActivity/FocusBlockActivity are NOT actually showing
                     if (MainActivity.isForeground || FocusBlockActivity.isForeground) {
-                        FocusOverlayLockManager.hideAll(this)
+                        FocusOverlayLockManager.hideAfterActivityDrawn(this, delayMs = 90L)
                     }
                 } else if (!AccessibilityHelper.isSystemChromeOrIme(this, packageName)) {
                     // User entered an allowed external app (Phone, SMS, Contacts, or Study Slot)
@@ -94,11 +94,15 @@ class AppBlockerService : AccessibilityService() {
             }
 
             PackageLockAction.RETURN_TO_TIMER -> {
-                // User pressed Home or opened Recents/Overview — lock screen immediately!
+                // User pressed Home or opened Recents/Overview — lock immediately with ZERO flashing!
                 lastBlockedPackage = null
                 FocusSessionStore.clearAllowedExternalSession()
-                FocusOverlayLockManager.showFullScreenLock(this, snapshot)
-                if ((nowRt - lastTimerSnapRealtimeMs) < 300L) return
+                if (AccessibilityHelper.hasOverlayPermission(this)) {
+                    // Single persistent overlay — do NOT hammer startActivity() which collides & flashes!
+                    FocusOverlayLockManager.showFullScreenLock(this, snapshot)
+                    return
+                }
+                if ((nowRt - lastTimerSnapRealtimeMs) < 1_400L) return
                 lastTimerSnapRealtimeMs = nowRt
                 if (PackageAllowlistPolicy.isRecentsWindow(packageName, className)) {
                     runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
@@ -108,8 +112,11 @@ class AppBlockerService : AccessibilityService() {
 
             PackageLockAction.BLOCK_WITH_SHIELD -> {
                 FocusSessionStore.clearAllowedExternalSession()
-                FocusOverlayLockManager.showFullScreenLock(this, snapshot, blockedPackage = packageName)
-                if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 850L) {
+                val hasOverlay = AccessibilityHelper.hasOverlayPermission(this)
+                if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 1_800L) {
+                    if (hasOverlay && !FocusOverlayLockManager.isFullScreenShowing) {
+                        FocusOverlayLockManager.showFullScreenLock(this, snapshot, blockedPackage = packageName)
+                    }
                     return
                 }
                 lastBlockedPackage = packageName
@@ -117,12 +124,16 @@ class AppBlockerService : AccessibilityService() {
 
                 val attemptCount = FocusSessionStore.recordBlockedAttempt(this, packageName)
                 FocusTimerService.refreshNotificationIfRunning(this)
-                FocusOverlayLockManager.showFullScreenLock(
-                    this,
-                    FocusSessionStore.getSnapshot(this),
-                    blockedPackage = packageName
-                )
-                FocusTimerService.launchBlockShield(this, packageName, attemptCount)
+                if (hasOverlay) {
+                    // Single smooth opaque overlay — no competing FocusBlockActivity flash loop!
+                    FocusOverlayLockManager.showFullScreenLock(
+                        this,
+                        FocusSessionStore.getSnapshot(this),
+                        blockedPackage = packageName
+                    )
+                } else {
+                    FocusTimerService.launchBlockShield(this, packageName, attemptCount)
+                }
             }
         }
     }

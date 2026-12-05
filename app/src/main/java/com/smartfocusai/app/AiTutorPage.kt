@@ -49,17 +49,23 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -85,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,11 +158,24 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var messageInput by mutableStateOf("")
     var loading by mutableStateOf(false)
         private set
+    var loadingStage by mutableStateOf("Thinking...")
+        private set
     var readingDocument by mutableStateOf(false)
         private set
     var processingImage by mutableStateOf(false)
         private set
     var statusMessage by mutableStateOf("")
+
+    var autoWebSearchEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebSearchEnabled(appCtx))
+        private set
+    var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
+        private set
+    var imageGenEngine by mutableStateOf(GoogleCloudConnector.getPreferredImageEngine(appCtx))
+        private set
+    var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
+        private set
+    var googleAccountEmail by mutableStateOf(GoogleCloudConnector.getState(appCtx).email)
+        private set
 
     var editingMessageIndex by mutableStateOf<Int?>(null)
     var selectedImagePath by mutableStateOf<String?>(null)
@@ -169,6 +189,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var webError by mutableStateOf("")
     var webProviderLabel by mutableStateOf("")
     var webResults by mutableStateOf<List<GuruWebSource>>(emptyList())
+    var webImages by mutableStateOf<List<GuruWebImage>>(emptyList())
 
     val providerTestResults = mutableStateMapOf<String, String>()
     val providerTesting = mutableStateMapOf<String, Boolean>()
@@ -593,25 +614,65 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleAutoWebSearch(enabled: Boolean) {
+        autoWebSearchEnabled = enabled
+        GoogleCloudConnector.setAutoWebSearchEnabled(appCtx, enabled)
+    }
+
+    fun toggleAutoWebImages(enabled: Boolean) {
+        autoWebImagesEnabled = enabled
+        GoogleCloudConnector.setAutoWebImagesEnabled(appCtx, enabled)
+    }
+
+    fun updateImageGenEngine(engine: ImageGenEngine) {
+        imageGenEngine = engine
+        GoogleCloudConnector.setPreferredImageEngine(appCtx, engine)
+    }
+
+    fun refreshConnectorState() {
+        val st = GoogleCloudConnector.getState(appCtx)
+        isGoogleDriveConnected = st.isOAuthConnected
+        googleAccountEmail = st.email
+    }
+
+    fun mergeRestoredChats(restored: List<GuruChat>): Int {
+        if (restored.isEmpty()) return 0
+        val byId = LinkedHashMap<String, GuruChat>()
+        chats.forEach { byId[it.id] = it }
+        var addedOrUpdated = 0
+        restored.forEach { rc ->
+            val existing = byId[rc.id]
+            if (existing == null || rc.updatedAt > existing.updatedAt) {
+                byId[rc.id] = rc
+                addedOrUpdated++
+            }
+        }
+        val merged = byId.values.sortedByDescending { it.updatedAt }
+        updateAndPersistChats(merged)
+        return addedOrUpdated
+    }
+
     fun performWebSearch(queryText: String) {
         val trimmed = queryText.trim()
         if (trimmed.isEmpty() || webSearching) return
         webSearching = true
         webError = ""
         webResults = emptyList()
+        webImages = emptyList()
         webProviderLabel = ""
 
         val keyCopy = savedTavilyKey
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6)
+                searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6, includeImages = true)
             }
             webSearching = false
             if (result.isSuccess) {
                 val resp = result.getOrThrow()
                 webProviderLabel = resp.providerLabel
                 webResults = resp.sources
-                if (resp.sources.isEmpty()) {
+                webImages = resp.images
+                if (resp.sources.isEmpty() && resp.images.isEmpty()) {
                     webError = if (keyCopy.isBlank()) {
                         "No instant summary found for this topic. Try broader terms, or add an optional free Tavily key in Settings for full web search."
                     } else {
@@ -646,8 +707,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (question.isEmpty() && !hasAttachment) return
         if (loading || readingDocument || processingImage) return
 
+        // ONLY trigger AI image generation when the user EXPLICITLY asks to generate/create/draw an image.
+        val isExplicitImageGen = !hasAttachment && GuruIntentRouter.isExplicitImageGenerationRequest(question)
+
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        if (!isProviderSavedConnected(provider.id)) {
+        if (!isExplicitImageGen && !isProviderSavedConnected(provider.id)) {
             statusMessage = "Please add and save an API key in Settings first."
             screen = "settings"
             return
@@ -656,6 +720,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val apiKey = savedKeys[provider.id].orEmpty()
         val model = savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel }
         val customEndpoint = savedCustomUrl
+        val tavilyKeyCopy = savedTavilyKey
+        val geminiKeyCopy = savedKeys["gemini"].orEmpty()
+        val openAiKeyCopy = savedKeys["openai"].orEmpty()
+        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
+            question,
+            hasAttachedDocument = !docText.isNullOrBlank(),
+            hasAttachedImage = !imagePath.isNullOrBlank()
+        )
+        val shouldAttachWebImages = autoWebImagesEnabled
+        val wantsPdf = GuruIntentRouter.isPdfExportRequest(question)
+        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(question)
+        val selectedEngine = imageGenEngine
 
         val existingChat = chats.firstOrNull { it.id == currentChatId }
         val chat = existingChat ?: GuruChat(
@@ -704,6 +780,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val targetChatId = updatedChat.id
+        val chatTitleHint = updatedChat.title
         messageInput = ""
         selectedImagePath = null
         selectedImageMime = null
@@ -713,31 +790,301 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         loading = true
         statusMessage = ""
 
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                requestAiProvider(
-                    providerId = provider.id,
-                    apiKey = apiKey,
-                    model = model,
-                    messages = updatedMessages,
-                    customApiUrl = customEndpoint
-                )
+        if (isExplicitImageGen) {
+            loadingStage = "Generating AI image..."
+            viewModelScope.launch {
+                val cleanPrompt = GuruIntentRouter.extractImageGenerationPrompt(question)
+                val genRes = withContext(Dispatchers.IO) {
+                    GuruImageGenerator.generate(
+                        context = appCtx,
+                        prompt = cleanPrompt,
+                        preferredEngine = selectedEngine,
+                        geminiApiKey = geminiKeyCopy,
+                        openAiApiKey = openAiKeyCopy
+                    )
+                }
+                val latestChat = chats.firstOrNull { it.id == targetChatId }
+                if (genRes.isSuccess && latestChat != null) {
+                    val out = genRes.getOrThrow()
+                    val caption = buildString {
+                        append("Here is your generated image for **")
+                        append(cleanPrompt.take(120))
+                        append("**.")
+                        if (out.revisedPrompt.isNotBlank()) {
+                            append("\n\n")
+                            append(out.revisedPrompt.take(260))
+                        }
+                    }
+                    val finalChat = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + GuruChatMessage(
+                            text = caption,
+                            isUser = false,
+                            imagePath = out.localPath,
+                            imageMimeType = "image/jpeg",
+                            isGeneratedImage = true,
+                            imageEngineLabel = out.engineLabel
+                        )
+                    )
+                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                } else if (genRes.isFailure) {
+                    statusMessage = "Image generation failed: ${genRes.exceptionOrNull()?.message ?: "Unknown error"}"
+                }
+                loading = false
+                loadingStage = "Thinking..."
             }
+            return
+        }
+
+        loadingStage = if (shouldAutoWeb) "Searching the web..." else "Thinking..."
+        viewModelScope.launch {
+            val outcome = executeEnrichedAiTurn(
+                providerId = provider.id,
+                apiKey = apiKey,
+                model = model,
+                customEndpoint = customEndpoint,
+                tavilyKey = tavilyKeyCopy,
+                conversation = updatedMessages,
+                userQuestion = question,
+                titleHint = chatTitleHint,
+                runAutoWeb = shouldAutoWeb,
+                fetchRealImages = shouldAttachWebImages,
+                wantsPdf = wantsPdf,
+                wantsSlides = wantsSlides
+            )
             val latestChat = chats.firstOrNull { it.id == targetChatId }
-            if (result.isSuccess && latestChat != null) {
+            if (outcome.isSuccess && latestChat != null) {
                 val finalChat = latestChat.copy(
                     updatedAt = System.currentTimeMillis(),
-                    messages = latestChat.messages + GuruChatMessage(
-                        text = result.getOrThrow(),
-                        isUser = false
-                    )
+                    messages = latestChat.messages + outcome.getOrThrow()
                 )
                 updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
                 statusMessage = ""
-            } else if (result.isFailure) {
-                statusMessage = "Failed to get response: ${result.exceptionOrNull()?.message ?: "Unknown error"}"
+            } else if (outcome.isFailure) {
+                statusMessage = "Failed to get response: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
             }
             loading = false
+            loadingStage = "Thinking..."
+        }
+    }
+
+    private suspend fun executeEnrichedAiTurn(
+        providerId: String,
+        apiKey: String,
+        model: String,
+        customEndpoint: String,
+        tavilyKey: String,
+        conversation: List<GuruChatMessage>,
+        userQuestion: String,
+        titleHint: String,
+        runAutoWeb: Boolean,
+        fetchRealImages: Boolean,
+        wantsPdf: Boolean,
+        wantsSlides: Boolean
+    ): Result<GuruChatMessage> {
+        var webContext = ""
+        var webSources = emptyList<GuruWebSource>()
+        val initialImages = mutableListOf<GuruWebImage>()
+
+        if (runAutoWeb) {
+            loadingStage = "Searching the web..."
+            val searchRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    searchGuruWeb(
+                        apiKey = tavilyKey,
+                        query = userQuestion,
+                        maxResults = 5,
+                        includeImages = fetchRealImages
+                    )
+                }.getOrNull()
+            }
+            if (searchRes != null && searchRes.isSuccess) {
+                val r = searchRes.getOrThrow()
+                webContext = r.contextText
+                webSources = r.sources
+                initialImages.addAll(r.images)
+            }
+        }
+
+        loadingStage = "Thinking..."
+        val aiRes = withContext(Dispatchers.IO) {
+            requestAiProvider(
+                providerId = providerId,
+                apiKey = apiKey,
+                model = model,
+                messages = conversation,
+                customApiUrl = customEndpoint,
+                webSearchContext = webContext
+            )
+        }
+        if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
+
+        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(aiRes.getOrThrow())
+
+        // Fetch REAL web diagrams/photos (Wikipedia / Wikimedia / Tavily) — NEVER AI-generated!
+        val finalImages = mutableListOf<GuruWebImage>()
+        val seenImgUrls = HashSet<String>()
+        if (fetchRealImages) {
+            val explicitShow = GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
+            if (imageTagQueries.isNotEmpty() || explicitShow) {
+                loadingStage = "Fetching real web images..."
+                val queries = if (imageTagQueries.isNotEmpty()) imageTagQueries else listOf(userQuestion)
+                val fetched = withContext(Dispatchers.IO) {
+                    queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
+                }
+                fetched.forEach {
+                    if (finalImages.size < 4 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
+                }
+            }
+            // Only fall back to general search images when topic looks visual/educational
+            if (finalImages.isEmpty() && (imageTagQueries.isNotEmpty() || explicitShow || initialImages.isNotEmpty())) {
+                initialImages.forEach {
+                    if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
+                }
+            }
+        }
+
+        // Optional inline PDF when user explicitly asked for PDF ("iska pdf bana do")
+        var pdfPath: String? = null
+        var pdfTitle: String? = null
+        if (wantsPdf) {
+            loadingStage = "Creating PDF..."
+            val t = titleHint.ifBlank { "Study Notes" }
+            val pdfRes = withContext(Dispatchers.IO) {
+                GuruPdfGenerator.createNotesPdf(
+                    context = appCtx,
+                    title = t,
+                    markdownBody = cleanText,
+                    remoteImages = finalImages.take(2),
+                    sources = webSources
+                )
+            }
+            if (pdfRes.isSuccess) {
+                val f = pdfRes.getOrThrow()
+                pdfPath = f.absolutePath
+                pdfTitle = "$t.pdf"
+                withContext(Dispatchers.IO) {
+                    GuruPdfGenerator.saveFileToDownloads(appCtx, f, "application/pdf")
+                }
+            }
+        }
+
+        // Optional inline Google Slides (.pptx) when user asked for Slides / PPT
+        var slidesPath: String? = null
+        if (wantsSlides) {
+            loadingStage = "Creating Google Slides deck..."
+            val t = titleHint.ifBlank { "Study Slides" }
+            val sRes = withContext(Dispatchers.IO) {
+                GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
+            }
+            if (sRes.isSuccess) {
+                val f = sRes.getOrThrow()
+                slidesPath = f.absolutePath
+                withContext(Dispatchers.IO) {
+                    GuruPdfGenerator.saveFileToDownloads(
+                        appCtx,
+                        f,
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    )
+                }
+            }
+        }
+
+        return Result.success(
+            GuruChatMessage(
+                text = cleanText,
+                isUser = false,
+                webImages = finalImages,
+                webSources = webSources,
+                pdfFilePath = pdfPath,
+                pdfTitle = pdfTitle,
+                slidesFilePath = slidesPath
+            )
+        )
+    }
+
+    fun attachPdfToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String) -> Unit) {
+        val chat = chats.firstOrNull { it.id == chatId } ?: return
+        val msg = chat.messages.getOrNull(messageIndex) ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val pdfRes = GuruPdfGenerator.createNotesPdf(
+                    context = appCtx,
+                    title = titleHint.ifBlank { chat.title },
+                    markdownBody = msg.text,
+                    localImagePaths = listOfNotNull(msg.imagePath),
+                    remoteImages = msg.webImages.take(2),
+                    sources = msg.webSources
+                )
+                if (pdfRes.isFailure) return@withContext Result.failure<Pair<File, String>>(pdfRes.exceptionOrNull()!!)
+                val file = pdfRes.getOrThrow()
+                val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
+                    .getOrDefault(file.name)
+                Result.success(file to savedWhere)
+            }
+            if (res.isSuccess) {
+                val (file, savedWhere) = res.getOrThrow()
+                val latest = chats.firstOrNull { it.id == chatId }
+                if (latest != null && messageIndex in latest.messages.indices) {
+                    val updatedMsgs = latest.messages.toMutableList()
+                    updatedMsgs[messageIndex] = updatedMsgs[messageIndex].copy(
+                        pdfFilePath = file.absolutePath,
+                        pdfTitle = file.name
+                    )
+                    updateAndPersistChats(
+                        listOf(latest.copy(messages = updatedMsgs)) + chats.filterNot { it.id == chatId }
+                    )
+                }
+                onDone("PDF saved to $savedWhere")
+            } else {
+                onDone("PDF failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun attachSlidesToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String, File?, String?) -> Unit) {
+        val chat = chats.firstOrNull { it.id == chatId } ?: return
+        val msg = chat.messages.getOrNull(messageIndex) ?: return
+        val deckTitle = titleHint.ifBlank { chat.title }
+        viewModelScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                val pptxRes = GuruSlidesGenerator.createPptxFile(appCtx, deckTitle, msg.text)
+                if (pptxRes.isFailure) return@withContext Result.failure<Triple<File, String, String?>>(pptxRes.exceptionOrNull()!!)
+                val file = pptxRes.getOrThrow()
+                val savedWhere = GuruPdfGenerator.saveFileToDownloads(
+                    appCtx,
+                    file,
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                ).getOrDefault(file.name)
+                var cloudLink: String? = null
+                if (GoogleCloudConnector.getState(appCtx).isOAuthConnected) {
+                    val cloudRes = GoogleCloudConnector.uploadFileToDrive(
+                        context = appCtx,
+                        file = file,
+                        mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        targetName = deckTitle,
+                        convertToMimeType = "application/vnd.google-apps.presentation"
+                    )
+                    if (cloudRes.isSuccess) cloudLink = cloudRes.getOrThrow().webViewLink
+                }
+                Result.success(Triple(file, savedWhere, cloudLink))
+            }
+            if (out.isSuccess) {
+                val (file, savedWhere, cloudLink) = out.getOrThrow()
+                val latest = chats.firstOrNull { it.id == chatId }
+                if (latest != null && messageIndex in latest.messages.indices) {
+                    val updatedMsgs = latest.messages.toMutableList()
+                    updatedMsgs[messageIndex] = updatedMsgs[messageIndex].copy(slidesFilePath = file.absolutePath)
+                    updateAndPersistChats(
+                        listOf(latest.copy(messages = updatedMsgs)) + chats.filterNot { it.id == chatId }
+                    )
+                }
+                val note = if (cloudLink != null) "Created in Google Slides + saved to $savedWhere"
+                else "Slides saved to $savedWhere"
+                onDone(note, file, cloudLink)
+            } else {
+                onDone("Slides failed: ${out.exceptionOrNull()?.message}", null, null)
+            }
         }
     }
 
@@ -755,6 +1102,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val apiKey = savedKeys[provider.id].orEmpty()
         val model = savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel }
         val customEndpoint = savedCustomUrl
+        val tavilyKeyCopy = savedTavilyKey
+        val lastQuestion = targetChat.messages[lastUserIdx].text
+        val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
+        val hasImg = !targetChat.messages[lastUserIdx].imagePath.isNullOrBlank()
+        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
+        val shouldAttachWebImages = autoWebImagesEnabled
 
         val conversation = targetChat.messages.take(lastUserIdx + 1)
         val trimmedChat = targetChat.copy(
@@ -764,30 +1117,37 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         updateAndPersistChats(listOf(trimmedChat) + chats.filterNot { it.id == targetChat.id })
 
         loading = true
+        loadingStage = if (shouldAutoWeb) "Searching the web..." else "Thinking..."
         statusMessage = ""
         val targetId = targetChat.id
 
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                requestAiProvider(
-                    providerId = provider.id,
-                    apiKey = apiKey,
-                    model = model,
-                    messages = conversation,
-                    customApiUrl = customEndpoint
-                )
-            }
+            val outcome = executeEnrichedAiTurn(
+                providerId = provider.id,
+                apiKey = apiKey,
+                model = model,
+                customEndpoint = customEndpoint,
+                tavilyKey = tavilyKeyCopy,
+                conversation = conversation,
+                userQuestion = lastQuestion,
+                titleHint = targetChat.title,
+                runAutoWeb = shouldAutoWeb,
+                fetchRealImages = shouldAttachWebImages,
+                wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion),
+                wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
+            )
             val latestChat = chats.firstOrNull { it.id == targetId }
-            if (result.isSuccess && latestChat != null) {
+            if (outcome.isSuccess && latestChat != null) {
                 val updated = latestChat.copy(
                     updatedAt = System.currentTimeMillis(),
-                    messages = latestChat.messages + GuruChatMessage(result.getOrThrow(), isUser = false)
+                    messages = latestChat.messages + outcome.getOrThrow()
                 )
                 updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
-            } else if (result.isFailure) {
-                statusMessage = "Regenerate failed: ${result.exceptionOrNull()?.message ?: "Unknown error"}"
+            } else if (outcome.isFailure) {
+                statusMessage = "Regenerate failed: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
             }
             loading = false
+            loadingStage = "Thinking..."
         }
     }
 }
@@ -798,7 +1158,77 @@ fun AiTutorPage(
     vm: AiTutorViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val uiScope = rememberCoroutineScope()
     var showProviderMenu by remember { mutableStateOf(false) }
+
+    val oauthNonce = MainActivity.oauthCallbackNonce
+    LaunchedEffect(oauthNonce) {
+        if (GoogleCloudConnector.pendingOAuthCallbackUri != null) {
+            vm.screen = "connectors"
+        }
+    }
+
+    val uploadFileToDriveAction: (File, String, String) -> Unit = { file, mime, targetName ->
+        uiScope.launch {
+            Toast.makeText(context, "Uploading to Google Drive...", Toast.LENGTH_SHORT).show()
+            val r = withContext(Dispatchers.IO) {
+                GoogleCloudConnector.uploadFileToDrive(context, file, mime, targetName)
+            }
+            Toast.makeText(
+                context,
+                if (r.isSuccess) "Uploaded to Drive → Smart Focus AI/${r.getOrThrow().fileName}"
+                else "Drive upload failed: ${r.exceptionOrNull()?.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val uploadRemoteImageToDriveAction: (GuruWebImage) -> Unit = { webImg ->
+        uiScope.launch {
+            Toast.makeText(context, "Saving image to Google Drive...", Toast.LENGTH_SHORT).show()
+            val r = withContext(Dispatchers.IO) {
+                val bytes = GuruImageGenerator.fetchImageBytes(webImg.imageUrl)
+                    ?: return@withContext Result.failure<DriveUploadResult>(Exception("Could not download image"))
+                val safe = sanitizeExportFileName(webImg.title, "Study_Diagram")
+                GoogleCloudConnector.uploadBytesToDrive(
+                    context = context,
+                    bytes = bytes,
+                    sourceMimeType = "image/jpeg",
+                    targetName = "${safe}_${System.currentTimeMillis() % 10000}.jpg"
+                )
+            }
+            Toast.makeText(
+                context,
+                if (r.isSuccess) "Saved to Drive → Smart Focus AI"
+                else "Drive save failed: ${r.exceptionOrNull()?.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val exportChatToPdfAction: (GuruChat?) -> Unit = { target ->
+        if (target == null || target.messages.isEmpty()) {
+            Toast.makeText(context, "Start a chat first to export PDF.", Toast.LENGTH_SHORT).show()
+        } else {
+            uiScope.launch {
+                Toast.makeText(context, "Generating PDF...", Toast.LENGTH_SHORT).show()
+                val res = withContext(Dispatchers.IO) {
+                    val pdfRes = GuruPdfGenerator.createChatTranscriptPdf(context, target)
+                    if (pdfRes.isFailure) return@withContext Result.failure<Pair<File, String>>(pdfRes.exceptionOrNull()!!)
+                    val f = pdfRes.getOrThrow()
+                    val saved = GuruPdfGenerator.saveFileToDownloads(context, f, "application/pdf").getOrDefault(f.name)
+                    Result.success(f to saved)
+                }
+                if (res.isSuccess) {
+                    val (f, saved) = res.getOrThrow()
+                    Toast.makeText(context, "PDF saved to $saved", Toast.LENGTH_LONG).show()
+                    GuruPdfGenerator.openFileExternally(context, f, "application/pdf")
+                } else {
+                    Toast.makeText(context, "PDF error: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     var showApiKeys by remember { mutableStateOf(false) }
     var showTavilyKey by remember { mutableStateOf(false) }
     var expandAllProviders by remember { mutableStateOf(false) }
@@ -925,6 +1355,8 @@ fun AiTutorPage(
                         "settings" -> "AI Providers & Keys"
                         "documents" -> "Read Documents"
                         "web_search" -> "Web Search"
+                        "connectors" -> "Connectors & Cloud"
+                        "image_studio" -> "AI Image Studio"
                         "history" -> "Chat History"
                         else -> ""
                     },
@@ -1004,6 +1436,24 @@ fun AiTutorPage(
                                             fontWeight = FontWeight.Medium
                                         )
                                     }
+                                    IconButton(
+                                        onClick = {
+                                            vm.refreshConnectorState()
+                                            vm.statusMessage = ""
+                                            vm.screen = "connectors"
+                                        },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .background(FocusPalette.Card.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Extension,
+                                            contentDescription = "Connectors",
+                                            tint = if (vm.isGoogleDriveConnected) FocusPalette.Emerald else FocusPalette.Cyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
                                     IconButton(
                                         onClick = {
                                             expandAllProviders = false
@@ -1137,6 +1587,43 @@ fun AiTutorPage(
                                         expandAllProviders = false
                                         vm.statusMessage = ""
                                         vm.screen = "settings"
+                                    }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TutorFeatureCard(
+                                    title = "Connectors",
+                                    subtitle = if (vm.isGoogleDriveConnected) {
+                                        vm.googleAccountEmail.ifBlank { "15 GB Drive Connected" }
+                                    } else {
+                                        "15 GB Drive, Keep & Slides"
+                                    },
+                                    icon = Icons.Default.Extension,
+                                    gradientColors = listOf(Color(0xFF0A3A52), Color(0xFF0E1D33)),
+                                    borderColor = FocusPalette.Cyan.copy(alpha = 0.6f),
+                                    iconBg = FocusPalette.CyanDeep,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        vm.refreshConnectorState()
+                                        vm.statusMessage = ""
+                                        vm.screen = "connectors"
+                                    }
+                                )
+                                TutorFeatureCard(
+                                    title = "Image Studio",
+                                    subtitle = "Generate & download art",
+                                    icon = Icons.Default.Image,
+                                    gradientColors = listOf(Color(0xFF4A2511), Color(0xFF211626)),
+                                    borderColor = FocusPalette.Amber.copy(alpha = 0.55f),
+                                    iconBg = FocusPalette.Amber,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        vm.statusMessage = ""
+                                        vm.screen = "image_studio"
                                     }
                                 )
                             }
@@ -1406,6 +1893,16 @@ fun AiTutorPage(
 
                     if (vm.webError.isNotBlank()) {
                         item { ErrorBanner(vm.webError) }
+                    }
+
+                    if (vm.webImages.isNotEmpty()) {
+                        item {
+                            WebImageCarousel(
+                                images = vm.webImages,
+                                isDriveConnected = vm.isGoogleDriveConnected,
+                                onUploadRemoteToDrive = uploadRemoteImageToDriveAction
+                            )
+                        }
                     }
 
                     if (vm.webProviderLabel.isNotBlank() && vm.webResults.isNotEmpty()) {
@@ -2244,8 +2741,50 @@ fun AiTutorPage(
                         ) {
                             Text("Save All & Done", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                         }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                vm.refreshConnectorState()
+                                vm.screen = "connectors"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.6f))
+                        ) {
+                            Icon(Icons.Default.Extension, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Connectors (15 GB Drive, Keep, Slides)", color = FocusPalette.Cyan, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
+            }
+
+            "connectors" -> {
+                GuruConnectorsScreen(
+                    vm = vm,
+                    accent = accent,
+                    onOpenSettings = {
+                        vm.tavilyStatusMessage = ""
+                        vm.statusMessage = ""
+                        vm.screen = "settings"
+                    },
+                    onOpenImageStudio = {
+                        vm.statusMessage = ""
+                        vm.screen = "image_studio"
+                    },
+                    onExportLatestChatPdf = {
+                        val target = vm.chats.firstOrNull { it.id == vm.currentChatId } ?: vm.chats.firstOrNull()
+                        exportChatToPdfAction(target)
+                    }
+                )
+            }
+
+            "image_studio" -> {
+                GuruImageStudioScreen(
+                    vm = vm,
+                    accent = accent,
+                    onUploadFileToDrive = uploadFileToDriveAction
+                )
             }
 
             else -> {
@@ -2309,6 +2848,29 @@ fun AiTutorPage(
 
                         Spacer(Modifier.weight(1f))
 
+                        if (currentChat != null && currentChat.messages.isNotEmpty()) {
+                            IconButton(
+                                onClick = { exportChatToPdfAction(currentChat) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Export Chat PDF", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                vm.refreshConnectorState()
+                                vm.statusMessage = ""
+                                vm.screen = "connectors"
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Extension,
+                                contentDescription = "Connectors",
+                                tint = if (vm.isGoogleDriveConnected) FocusPalette.Emerald else FocusPalette.Cyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 expandAllProviders = false
@@ -2316,16 +2878,16 @@ fun AiTutorPage(
                                 vm.statusMessage = ""
                                 vm.screen = "settings"
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(Icons.Default.Settings, contentDescription = "API Settings", tint = FocusPalette.TextSecondary, modifier = Modifier.size(18.dp))
                         }
                         if (currentChat != null) {
-                            IconButton(onClick = { chatToDelete = currentChat }, modifier = Modifier.size(36.dp)) {
+                            IconButton(onClick = { chatToDelete = currentChat }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete Chat", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
                             }
                         }
-                        IconButton(onClick = { vm.createNewChat() }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { vm.createNewChat() }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Default.Add, contentDescription = "New Chat", tint = FocusPalette.TextPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
@@ -2428,12 +2990,75 @@ fun AiTutorPage(
                                         accent = accent,
                                         isLastMessage = index == currentChat.messages.lastIndex,
                                         isLoading = vm.loading,
+                                        isDriveConnected = vm.isGoogleDriveConnected,
                                         onCopy = {
                                             val cleanCopy = GuruMathAndMarkdown.toCleanPlainText(message.text)
                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                             clipboard.setPrimaryClip(ClipData.newPlainText("AI Response", cleanCopy))
                                             Toast.makeText(context, "Copied clean answer", Toast.LENGTH_SHORT).show()
                                         },
+                                        onExportPdf = {
+                                            Toast.makeText(context, "Creating PDF...", Toast.LENGTH_SHORT).show()
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(48).orEmpty()
+                                            vm.attachPdfToMessage(currentChat.id, index, hint) { info ->
+                                                Toast.makeText(context, info, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        onExportSlides = {
+                                            Toast.makeText(context, "Creating Google Slides deck...", Toast.LENGTH_SHORT).show()
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(48).orEmpty()
+                                            vm.attachSlidesToMessage(currentChat.id, index, hint) { info, file, cloudLink ->
+                                                Toast.makeText(context, info, Toast.LENGTH_LONG).show()
+                                                if (!cloudLink.isNullOrBlank()) {
+                                                    openExternalWebUrlSafe(context, cloudLink)
+                                                } else if (file != null) {
+                                                    GuruPdfGenerator.openFileExternally(
+                                                        context,
+                                                        file,
+                                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                                        targetPackage = if (GoogleCloudConnector.isPackageInstalled(context, GoogleCloudConnector.PKG_GOOGLE_SLIDES)) {
+                                                            GoogleCloudConnector.PKG_GOOGLE_SLIDES
+                                                        } else null
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onSendToKeep = {
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(60)
+                                                ?: currentChat.title
+                                            val ok = GoogleCloudConnector.sendNoteToGoogleKeep(context, hint, message.text)
+                                            if (!ok) {
+                                                Toast.makeText(context, "Could not open Google Keep / Notes", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onSaveToDrive = {
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(52)
+                                                ?: currentChat.title
+                                            if (vm.isGoogleDriveConnected) {
+                                                uiScope.launch {
+                                                    Toast.makeText(context, "Saving Google Doc to your 15 GB Drive...", Toast.LENGTH_SHORT).show()
+                                                    val r = withContext(Dispatchers.IO) {
+                                                        GoogleCloudConnector.saveNoteAsGoogleDoc(context, hint, message.text)
+                                                    }
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (r.isSuccess) "Saved to Drive → Smart Focus AI"
+                                                        else "Drive save failed: ${r.exceptionOrNull()?.message}",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            } else {
+                                                vm.refreshConnectorState()
+                                                vm.screen = "connectors"
+                                                Toast.makeText(context, "Connect Google Drive (15 GB) here", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onUploadFileToDrive = uploadFileToDriveAction,
+                                        onUploadRemoteImageToDrive = uploadRemoteImageToDriveAction,
                                         onRegenerate = { vm.regenerateLastResponse(currentChat) }
                                     )
                                 }
@@ -2447,7 +3072,7 @@ fun AiTutorPage(
                             item { LoadingPill("Reading document...", FocusPalette.Pink) }
                         }
                         if (vm.loading) {
-                            item { LoadingPill("Thinking...", accent) }
+                            item { LoadingPill(vm.loadingStage, accent) }
                         }
                     }
 
@@ -2535,10 +3160,99 @@ fun AiTutorPage(
                             !vm.selectedDocumentText.isNullOrBlank()
                         )
 
+                    // Compact quick-controls strip: Auto Web Search · Real Web Images · Image Studio · Connectors
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 2.dp)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 4.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val webOn = vm.autoWebSearchEnabled
+                        Surface(
+                            color = if (webOn) FocusPalette.Blue.copy(alpha = 0.2f) else FocusPalette.Surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (webOn) FocusPalette.Blue.copy(alpha = 0.7f) else FocusPalette.Border),
+                            modifier = Modifier.clickable { vm.toggleAutoWebSearch(!webOn) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Language, contentDescription = null, tint = if (webOn) FocusPalette.Cyan else FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
+                                Text(
+                                    text = if (webOn) "Auto Web · ON" else "Auto Web · OFF",
+                                    color = if (webOn) FocusPalette.Cyan else FocusPalette.TextMuted,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        val imgOn = vm.autoWebImagesEnabled
+                        Surface(
+                            color = if (imgOn) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (imgOn) FocusPalette.Emerald.copy(alpha = 0.6f) else FocusPalette.Border),
+                            modifier = Modifier.clickable { vm.toggleAutoWebImages(!imgOn) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Image, contentDescription = null, tint = if (imgOn) FocusPalette.Emerald else FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
+                                Text(
+                                    text = if (imgOn) "Web Photos · ON" else "Web Photos · OFF",
+                                    color = if (imgOn) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = FocusPalette.Surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.45f)),
+                            modifier = Modifier.clickable { vm.screen = "image_studio" }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(12.dp))
+                                Text("Generate Image", color = FocusPalette.Violet, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        Surface(
+                            color = FocusPalette.Surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Border),
+                            modifier = Modifier.clickable {
+                                vm.refreshConnectorState()
+                                vm.screen = "connectors"
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Extension, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(12.dp))
+                                Text("Connectors", color = FocusPalette.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 2.dp)
                             .background(FocusPalette.Card, RoundedCornerShape(26.dp))
                             .border(
                                 1.dp,
@@ -2752,10 +3466,18 @@ private fun AssistantMessageBubble(
     accent: Color,
     isLastMessage: Boolean,
     isLoading: Boolean,
+    isDriveConnected: Boolean,
     onCopy: () -> Unit,
+    onExportPdf: () -> Unit,
+    onExportSlides: () -> Unit,
+    onSendToKeep: () -> Unit,
+    onSaveToDrive: () -> Unit,
+    onUploadFileToDrive: (File, String, String) -> Unit,
+    onUploadRemoteImageToDrive: (GuruWebImage) -> Unit,
     onRegenerate: () -> Unit
 ) {
-    // Open, ChatGPT-style editorial layout with crisp Markdown & Unicode math formulas
+    // Open, ChatGPT-style editorial layout with crisp Markdown, Unicode math, real web diagrams,
+    // downloadable AI-generated images, inline PDF/Slides exports, and Google Keep/Slides/Drive actions.
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2789,50 +3511,94 @@ private fun AssistantMessageBubble(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.2.sp
             )
+            if (message.webSources.isNotEmpty()) {
+                Surface(
+                    color = FocusPalette.Blue.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "Web Grounded",
+                        color = FocusPalette.Cyan,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    )
+                }
+            }
         }
 
-        GuruMarkdownText(
-            text = message.text,
-            accent = accent,
-            modifier = Modifier.padding(start = 2.dp, end = 2.dp)
-        )
+        // 1. Real web educational diagrams/photos (fetched via Tavily / Wikipedia / Wikimedia — NEVER AI-generated)
+        if (message.webImages.isNotEmpty()) {
+            WebImageCarousel(
+                images = message.webImages,
+                isDriveConnected = isDriveConnected,
+                onUploadRemoteToDrive = onUploadRemoteImageToDrive
+            )
+        }
 
+        // 2. Explicitly generated AI image (when user asked to generate/draw an image)
+        if (message.isGeneratedImage && !message.imagePath.isNullOrBlank()) {
+            GeneratedLocalImageCard(
+                localPath = message.imagePath,
+                engineLabel = message.imageEngineLabel.orEmpty(),
+                caption = message.text.take(80),
+                isDriveConnected = isDriveConnected,
+                onUploadFileToDrive = onUploadFileToDrive
+            )
+        }
+
+        // 3. Rich Markdown + Unicode Math / Formula Cards
+        if (message.text.isNotBlank()) {
+            GuruMarkdownText(
+                text = message.text,
+                accent = accent,
+                modifier = Modifier.padding(start = 2.dp, end = 2.dp)
+            )
+        }
+
+        // 4. Web citation source chips
+        if (message.webSources.isNotEmpty()) {
+            WebSourcesChipRow(sources = message.webSources)
+        }
+
+        // 5. Inline generated PDF download/open card (when requested or exported)
+        if (!message.pdfFilePath.isNullOrBlank() && File(message.pdfFilePath).exists()) {
+            ExportedFileAttachmentCard(
+                filePath = message.pdfFilePath,
+                title = message.pdfTitle ?: File(message.pdfFilePath).name,
+                isSlides = false,
+                isDriveConnected = isDriveConnected,
+                onUploadFileToDrive = onUploadFileToDrive
+            )
+        }
+
+        // 6. Inline generated Google Slides (.pptx) card (when requested or exported)
+        if (!message.slidesFilePath.isNullOrBlank() && File(message.slidesFilePath).exists()) {
+            ExportedFileAttachmentCard(
+                filePath = message.slidesFilePath,
+                title = File(message.slidesFilePath).name,
+                isSlides = true,
+                isDriveConnected = isDriveConnected,
+                onUploadFileToDrive = onUploadFileToDrive
+            )
+        }
+
+        // 7. Scrollable per-message export & connector action bar
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 2.dp)
         ) {
-            Surface(
-                color = FocusPalette.Surface,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, FocusPalette.Border.copy(alpha = 0.75f)),
-                modifier = Modifier.clickable(onClick = onCopy)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
-                    Text("Copy", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                }
-            }
+            MiniActionChip(icon = Icons.Default.ContentCopy, label = "Copy", tint = FocusPalette.TextSecondary, onClick = onCopy)
+            MiniActionChip(icon = Icons.Default.PictureAsPdf, label = "PDF", tint = FocusPalette.Rose, onClick = onExportPdf)
+            MiniActionChip(icon = Icons.Default.Slideshow, label = "Slides", tint = FocusPalette.Amber, onClick = onExportSlides)
+            MiniActionChip(icon = Icons.Default.NoteAdd, label = "Keep", tint = Color(0xFFFBBF24), onClick = onSendToKeep)
+            MiniActionChip(icon = Icons.Default.CloudUpload, label = "Drive", tint = FocusPalette.Cyan, onClick = onSaveToDrive)
             if (isLastMessage && !isLoading) {
-                Surface(
-                    color = FocusPalette.Surface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, FocusPalette.Border.copy(alpha = 0.75f)),
-                    modifier = Modifier.clickable(onClick = onRegenerate)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Regenerate", tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
-                        Text("Regenerate", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+                MiniActionChip(icon = Icons.Default.Refresh, label = "Regenerate", tint = FocusPalette.TextSecondary, onClick = onRegenerate)
             }
         }
     }

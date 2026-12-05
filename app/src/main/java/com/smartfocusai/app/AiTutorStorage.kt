@@ -196,6 +196,41 @@ internal object AiTutorStorage {
                 val messages = mutableListOf<GuruChatMessage>()
                 for (j in 0 until msgArray.length()) {
                     val msg = msgArray.optJSONObject(j) ?: continue
+                    val webImages = mutableListOf<GuruWebImage>()
+                    val imgArr = msg.optJSONArray("webImages")
+                    if (imgArr != null) {
+                        for (k in 0 until imgArr.length()) {
+                            val io = imgArr.optJSONObject(k) ?: continue
+                            val u = io.optString("imageUrl").trim()
+                            if (u.isNotBlank()) {
+                                webImages.add(
+                                    GuruWebImage(
+                                        imageUrl = u,
+                                        title = io.optString("title"),
+                                        sourceUrl = io.optString("sourceUrl"),
+                                        sourceName = io.optString("sourceName")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val webSources = mutableListOf<GuruWebSource>()
+                    val srcArr = msg.optJSONArray("webSources")
+                    if (srcArr != null) {
+                        for (k in 0 until srcArr.length()) {
+                            val so = srcArr.optJSONObject(k) ?: continue
+                            val u = so.optString("url").trim()
+                            if (u.isNotBlank()) {
+                                webSources.add(
+                                    GuruWebSource(
+                                        title = so.optString("title").ifBlank { u },
+                                        snippet = so.optString("snippet"),
+                                        url = u
+                                    )
+                                )
+                            }
+                        }
+                    }
                     messages.add(
                         GuruChatMessage(
                             text = msg.optString("text"),
@@ -203,7 +238,14 @@ internal object AiTutorStorage {
                             imagePath = msg.optString("imagePath").takeIf { it.isNotBlank() && it != "null" },
                             imageMimeType = msg.optString("imageMimeType").takeIf { it.isNotBlank() && it != "null" },
                             documentName = msg.optString("documentName").takeIf { it.isNotBlank() && it != "null" },
-                            documentText = msg.optString("documentText").takeIf { it.isNotBlank() && it != "null" }
+                            documentText = msg.optString("documentText").takeIf { it.isNotBlank() && it != "null" },
+                            webImages = webImages,
+                            webSources = webSources,
+                            pdfFilePath = msg.optString("pdfFilePath").takeIf { it.isNotBlank() && it != "null" },
+                            pdfTitle = msg.optString("pdfTitle").takeIf { it.isNotBlank() && it != "null" },
+                            slidesFilePath = msg.optString("slidesFilePath").takeIf { it.isNotBlank() && it != "null" },
+                            isGeneratedImage = msg.optBoolean("isGeneratedImage", false),
+                            imageEngineLabel = msg.optString("imageEngineLabel").takeIf { it.isNotBlank() && it != "null" }
                         )
                     )
                 }
@@ -227,15 +269,44 @@ internal object AiTutorStorage {
         chats.forEach { chat ->
             val msgArray = JSONArray()
             chat.messages.forEach { msg ->
-                msgArray.put(
-                    JSONObject()
-                        .put("text", msg.text)
-                        .put("isUser", msg.isUser)
-                        .put("imagePath", msg.imagePath ?: "")
-                        .put("imageMimeType", msg.imageMimeType ?: "")
-                        .put("documentName", msg.documentName ?: "")
-                        .put("documentText", msg.documentText ?: "")
-                )
+                val obj = JSONObject()
+                    .put("text", msg.text)
+                    .put("isUser", msg.isUser)
+                    .put("imagePath", msg.imagePath ?: "")
+                    .put("imageMimeType", msg.imageMimeType ?: "")
+                    .put("documentName", msg.documentName ?: "")
+                    .put("documentText", msg.documentText ?: "")
+                if (msg.webImages.isNotEmpty()) {
+                    val imgArr = JSONArray()
+                    msg.webImages.forEach { wi ->
+                        imgArr.put(
+                            JSONObject()
+                                .put("imageUrl", wi.imageUrl)
+                                .put("title", wi.title)
+                                .put("sourceUrl", wi.sourceUrl)
+                                .put("sourceName", wi.sourceName)
+                        )
+                    }
+                    obj.put("webImages", imgArr)
+                }
+                if (msg.webSources.isNotEmpty()) {
+                    val srcArr = JSONArray()
+                    msg.webSources.forEach { ws ->
+                        srcArr.put(
+                            JSONObject()
+                                .put("title", ws.title)
+                                .put("snippet", ws.snippet)
+                                .put("url", ws.url)
+                        )
+                    }
+                    obj.put("webSources", srcArr)
+                }
+                if (!msg.pdfFilePath.isNullOrBlank()) obj.put("pdfFilePath", msg.pdfFilePath)
+                if (!msg.pdfTitle.isNullOrBlank()) obj.put("pdfTitle", msg.pdfTitle)
+                if (!msg.slidesFilePath.isNullOrBlank()) obj.put("slidesFilePath", msg.slidesFilePath)
+                if (msg.isGeneratedImage) obj.put("isGeneratedImage", true)
+                if (!msg.imageEngineLabel.isNullOrBlank()) obj.put("imageEngineLabel", msg.imageEngineLabel)
+                msgArray.put(obj)
             }
             array.put(
                 JSONObject()

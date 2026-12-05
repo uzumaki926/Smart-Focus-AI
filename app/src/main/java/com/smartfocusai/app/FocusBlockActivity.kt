@@ -105,8 +105,11 @@ class FocusBlockActivity : ComponentActivity() {
             !FocusSessionStore.isPermissionSetupInProgress()
         ) {
             val snap = FocusSessionStore.getSnapshot(applicationContext)
-            FocusOverlayLockManager.showFullScreenLock(applicationContext, snap, blockedPackageState)
-            FocusTimerService.bringFocusTimerToFront(applicationContext, "Focus")
+            if (AccessibilityHelper.hasOverlayPermission(applicationContext)) {
+                FocusOverlayLockManager.showFullScreenLock(applicationContext, snap, blockedPackageState)
+            } else {
+                FocusTimerService.bringFocusTimerToFront(applicationContext, "Focus")
+            }
         }
     }
 
