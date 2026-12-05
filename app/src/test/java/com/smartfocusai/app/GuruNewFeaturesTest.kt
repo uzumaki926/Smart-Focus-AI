@@ -351,4 +351,64 @@ class GuruNewFeaturesTest {
         assertTrue(parsedLegacy[0].messages[0].webImages.isEmpty())
         assertFalse(parsedLegacy[0].messages[0].isGeneratedImage)
     }
+
+    @Test
+    fun installedAiAppBridgeRotationLimitDetectionRefinementAndLoadClassification() {
+        // 1. Rate-limit banner detection (English / Hinglish / Hindi)
+        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("You've reached your daily image generation limit. Try again tomorrow."))
+        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("Free limit reached — upgrade to Plus to generate more images"))
+        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("Too many requests. Quota exceeded."))
+        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("आपकी आज की सीमा समाप्त हो गई है"))
+        assertFalse(InstalledAiAppBridge.isRateLimitScreenText("Here is your cute cat image!"))
+
+        // 2. Refinement follow-up detection ("nahi aur badhiya banao")
+        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("nahi aur badhiya banao"))
+        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("achha nahi hai aur acche se banao"))
+        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("make it better and more realistic"))
+        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("नहीं और बढ़िया बनाओ"))
+        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("dusre ai se banao"))
+        assertTrue(InstalledAiAppBridge.wantsSwitchToDifferentAiApp("dusre app se try karo"))
+        assertTrue(InstalledAiAppBridge.wantsSwitchToDifferentAiApp("limit aa gayi next ai se banao"))
+        assertFalse(InstalledAiAppBridge.isImageRefinementRequest("explain Newton's second law"))
+        assertFalse(InstalledAiAppBridge.isImageRefinementRequest("iska pdf bana do"))
+
+        // 3. Multi-app rotation & limit cooldown persistence
+        val prefs = InMemorySharedPreferences()
+        val now = 1_700_000_000_000L
+        InstalledAiAppBridge.markAppLimitReached(prefs, "com.google.android.apps.bard", cooldownMs = 3_600_000L, nowMs = now)
+        val activeLimits = InstalledAiAppBridge.readLimitExpiries(prefs, now + 10_000L)
+        assertTrue(activeLimits.containsKey("com.google.android.apps.bard"))
+        val expiredLimits = InstalledAiAppBridge.readLimitExpiries(prefs, now + 4_000_000L)
+        assertTrue(expiredLimits.isEmpty())
+
+        val apps = listOf(
+            InstalledAiAppInfo("com.google.android.apps.bard", "Gemini", isLimited = true, isPreinstalled = true),
+            InstalledAiAppInfo("com.openai.chatgpt", "ChatGPT", isLimited = false),
+            InstalledAiAppInfo("com.microsoft.copilot", "Copilot", isLimited = false)
+        )
+        assertEquals("com.openai.chatgpt", InstalledAiAppBridge.selectNextAvailableApp(apps)?.packageName)
+        assertEquals(
+            "com.microsoft.copilot",
+            InstalledAiAppBridge.selectNextAvailableApp(apps, excludePackages = setOf("com.openai.chatgpt"))?.packageName
+        )
+        assertEquals(
+            null,
+            InstalledAiAppBridge.selectNextAvailableApp(
+                apps,
+                excludePackages = setOf("com.openai.chatgpt", "com.microsoft.copilot")
+            )
+        )
+
+        // 4. Refined prompt enrichment
+        val refined = InstalledAiAppBridge.buildRefinedImagePrompt("golden lion on mountain", "aur realistic banao", 2)
+        assertTrue(refined.contains("golden lion on mountain"))
+        assertTrue(refined.contains("aur realistic banao"))
+
+        // 5. Device RAM load classification for Flash Screen
+        val gb = 1024L * 1024L * 1024L
+        assertEquals(DeviceLoadLevel.LOW, InstalledAiAppBridge.classifyDeviceLoad(4 * gb, 8 * gb, false).level)
+        assertEquals(DeviceLoadLevel.MODERATE, InstalledAiAppBridge.classifyDeviceLoad(2 * gb, 8 * gb, false).level)
+        assertEquals(DeviceLoadLevel.HIGH, InstalledAiAppBridge.classifyDeviceLoad(1 * gb, 8 * gb, false).level)
+        assertEquals(DeviceLoadLevel.HIGH, InstalledAiAppBridge.classifyDeviceLoad(4 * gb, 8 * gb, true).level)
+    }
 }

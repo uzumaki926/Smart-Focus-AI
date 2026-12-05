@@ -29,11 +29,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
@@ -45,12 +47,16 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +75,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,12 +91,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -1454,14 +1464,24 @@ internal fun GuruConnectorsScreen(
             }
         }
 
-        // 5. AI IMAGE ENGINE (MERGED INTO AI CHAT)
+        // 5. AI IMAGE ENGINE (MERGED INTO AI CHAT — DELEGATES TO INSTALLED PHONE AI APPS)
         item {
+            var aiAppsRefreshTick by remember { mutableIntStateOf(0) }
+            val installedAiApps = remember(aiAppsRefreshTick) {
+                InstalledAiAppBridge.discoverInstalledAiApps(context)
+            }
+            val anyLimited = installedAiApps.any { it.isLimited }
+
             ConnectorSectionCard(
                 title = "AI Image Engine (In-Chat)",
-                subtitle = "Auto in AI Chat (no toggle needed) — just ask in Hindi, English, or any language",
+                subtitle = "Auto in AI Chat (no toggle needed) — hands off to installed AI apps & switches on limit",
                 icon = Icons.Default.Image,
                 tint = FocusPalette.Violet,
-                badgeText = "BUILT-IN",
+                badgeText = if (vm.imageGenEngine == ImageGenEngine.PHONE_AI_APPS) {
+                    "${installedAiApps.size} AI APPS"
+                } else {
+                    "BUILT-IN"
+                },
                 badgeColor = FocusPalette.Violet
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1485,6 +1505,133 @@ internal fun GuruConnectorsScreen(
                                 }
                                 if (selected) {
                                     Icon(Icons.Default.Check, contentDescription = "Selected", tint = FocusPalette.Violet, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = FocusPalette.Border.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Detected AI Apps on Phone (${installedAiApps.size})",
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (anyLimited) {
+                                MiniActionChip(
+                                    icon = Icons.Default.Refresh,
+                                    label = "Reset Limits",
+                                    tint = FocusPalette.Amber
+                                ) {
+                                    InstalledAiAppBridge.clearAllLimits(context)
+                                    aiAppsRefreshTick++
+                                    Toast.makeText(context, "Cleared AI app limit cooldowns", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            MiniActionChip(
+                                icon = Icons.Default.Refresh,
+                                label = "Scan",
+                                tint = FocusPalette.Cyan
+                            ) {
+                                aiAppsRefreshTick++
+                            }
+                        }
+                    }
+
+                    if (installedAiApps.isEmpty()) {
+                        Text(
+                            text = "No supported AI apps detected on this phone yet (Gemini, ChatGPT, Copilot, Grok, Meta AI, Canva, etc.). AI Tutor will automatically use the built-in image generator.",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.5.sp
+                        )
+                    } else {
+                        Text(
+                            text = "Tap any app to make it #1 primary. If an app hits its daily limit, AI Tutor automatically switches to the next app in this list.",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.5.sp
+                        )
+                        installedAiApps.forEachIndexed { idx, app ->
+                            val isPrimary = idx == 0 && !app.isLimited
+                            Surface(
+                                color = if (app.isLimited) FocusPalette.Rose.copy(alpha = 0.08f) else FocusPalette.BgElevated,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        app.isLimited -> FocusPalette.Rose.copy(alpha = 0.45f)
+                                        isPrimary -> FocusPalette.Emerald.copy(alpha = 0.55f)
+                                        else -> FocusPalette.Border
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (app.isLimited) {
+                                            InstalledAiAppBridge.clearAppLimit(context, app.packageName)
+                                            Toast.makeText(context, "${app.displayName} limit cleared", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            InstalledAiAppBridge.setPreferredAiApp(context, app.packageName)
+                                            Toast.makeText(context, "${app.displayName} set as primary AI app", Toast.LENGTH_SHORT).show()
+                                        }
+                                        aiAppsRefreshTick++
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        color = if (isPrimary) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(24.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = app.displayName + if (app.isPreinstalled) " · Preinstalled" else "",
+                                            color = FocusPalette.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (app.isLimited) {
+                                                "Limit reached · ${InstalledAiAppBridge.formatCooldownRemaining(app.limitExpiresAtMs)} (tap to reset)"
+                                            } else if (isPrimary) {
+                                                "Primary image generator"
+                                            } else {
+                                                "Auto-backup on limit"
+                                            },
+                                            color = if (app.isLimited) FocusPalette.Rose else FocusPalette.TextMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (app.isLimited) FocusPalette.Rose.copy(alpha = 0.2f) else FocusPalette.Emerald.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = if (app.isLimited) "LIMIT" else if (isPrimary) "ACTIVE" else "READY",
+                                            color = if (app.isLimited) FocusPalette.Rose else FocusPalette.Emerald,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1593,3 +1740,515 @@ private fun connectorTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = FocusPalette.BgElevated,
     unfocusedContainerColor = FocusPalette.BgElevated
 )
+
+/**
+ * Full-screen Device Load Warning Flash Screen displayed before AI Tutor hands off image
+ * generation to an installed AI app on the phone (e.g. Gemini, ChatGPT, Copilot, Grok).
+ * Shows real-time RAM usage, clear Hinglish/English load notice, installed AI app backup queue,
+ * and an automatic launch countdown (plus 1-tap Switch App / Use Light Built-in AI / Cancel).
+ */
+@Composable
+internal fun AiDelegationFlashOverlay(
+    pending: PendingFlashDelegation,
+    onLaunchApp: (InstalledAiAppInfo) -> Unit,
+    onUseBuiltInLightAi: () -> Unit,
+    onCancel: () -> Unit
+) {
+    var selectedApp by remember(pending) { mutableStateOf(pending.targetApp) }
+    var autoLaunchPaused by remember(pending) { mutableStateOf(false) }
+    val totalCountdownMs = if (pending.loadInfo.level == DeviceLoadLevel.HIGH) 4_200L else 2_400L
+    var progress by remember(pending) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(pending, selectedApp, autoLaunchPaused) {
+        if (autoLaunchPaused) return@LaunchedEffect
+        val steps = 30
+        val stepDelay = totalCountdownMs / steps
+        for (i in 1..steps) {
+            delay(stepDelay)
+            progress = i.toFloat() / steps.toFloat()
+        }
+        onLaunchApp(selectedApp)
+    }
+
+    val loadTint = when (pending.loadInfo.level) {
+        DeviceLoadLevel.HIGH -> FocusPalette.Rose
+        DeviceLoadLevel.MODERATE -> FocusPalette.Amber
+        DeviceLoadLevel.LOW -> FocusPalette.Emerald
+    }
+    val nextAlternative = pending.allInstalledApps.firstOrNull {
+        !it.isLimited && it.packageName != selectedApp.packageName
+    }
+
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xF5070B14),
+                            Color(0xF80D1528),
+                            Color(0xFA060A12)
+                        )
+                    )
+                )
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .background(FocusPalette.Surface, RoundedCornerShape(26.dp))
+                    .border(1.5.dp, loadTint.copy(alpha = 0.65f), RoundedCornerShape(26.dp))
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Warning Flash Pill
+                Surface(
+                    color = loadTint.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, loadTint.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (pending.loadInfo.level == DeviceLoadLevel.HIGH) Icons.Default.Warning else Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = loadTint,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "DEVICE LOAD NOTICE · ${pending.loadInfo.level.label.uppercase()}",
+                            color = loadTint,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.6.sp
+                        )
+                    }
+                }
+
+                // Glowing icon badge
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    FocusPalette.Violet.copy(alpha = 0.35f),
+                                    loadTint.copy(alpha = 0.28f)
+                                )
+                            ),
+                            RoundedCornerShape(20.dp)
+                        )
+                        .border(1.5.dp, FocusPalette.Violet.copy(alpha = 0.7f), RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+
+                // Headline
+                Text(
+                    text = if (pending.isRefinement) {
+                        "Re-generating via ${selectedApp.displayName}"
+                    } else {
+                        "Opening ${selectedApp.displayName}"
+                    },
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+
+                // Bilingual phone load warning explanation
+                Text(
+                    text = "Aapke phone par thoda extra load (RAM, CPU & battery) aa sakta hai kyunki AI Tutor installed AI app (${selectedApp.displayName}) ko run karke image generate karwa raha hai.",
+                    color = FocusPalette.TextSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.5.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                if (pending.reasonBanner.isNotBlank()) {
+                    Surface(
+                        color = FocusPalette.Cyan.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = pending.reasonBanner,
+                            color = FocusPalette.Cyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                // Live Phone RAM & Load card
+                Surface(
+                    color = FocusPalette.BgElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Memory, contentDescription = null, tint = loadTint, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = "Live Phone RAM",
+                                    color = FocusPalette.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = if (pending.loadInfo.totalBytes > 0L) {
+                                    "${pending.loadInfo.freeGbText} free / ${pending.loadInfo.totalGbText}"
+                                } else {
+                                    pending.loadInfo.level.label
+                                },
+                                color = loadTint,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (pending.loadInfo.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { (pending.loadInfo.usedPercent / 100f).coerceIn(0f, 1f) },
+                                color = loadTint,
+                                trackColor = FocusPalette.Card,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                        }
+                        Text(
+                            text = when (pending.loadInfo.level) {
+                                DeviceLoadLevel.HIGH -> "High memory usage detected — heavy lag ho to neeche “Light Built-in AI” choose karein."
+                                DeviceLoadLevel.MODERATE -> "Moderate load — background apps thode slow ho sakte hain jab image ban rahi ho."
+                                DeviceLoadLevel.LOW -> "Plenty of free RAM available — smooth image handoff ready."
+                            },
+                            color = FocusPalette.TextMuted,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.5.sp
+                        )
+                    }
+                }
+
+                // Prompt preview
+                Surface(
+                    color = FocusPalette.Card,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Border.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (pending.attemptNumber > 1) {
+                                "IMPROVED PROMPT · ATTEMPT #${pending.attemptNumber}"
+                            } else {
+                                "IMAGE PROMPT (AUTO-COPIED)"
+                            },
+                            color = FocusPalette.Violet,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        )
+                        Text(
+                            text = pending.fullImagePrompt,
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                // Installed AI apps queue selector (tap any app to switch)
+                if (pending.allInstalledApps.size > 1) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "Installed AI Queue (auto-switches on limit):",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pending.allInstalledApps.forEach { app ->
+                                val isChosen = app.packageName == selectedApp.packageName
+                                Surface(
+                                    color = when {
+                                        app.isLimited -> FocusPalette.Rose.copy(alpha = 0.1f)
+                                        isChosen -> FocusPalette.Violet.copy(alpha = 0.25f)
+                                        else -> FocusPalette.BgElevated
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            app.isLimited -> FocusPalette.Rose.copy(alpha = 0.4f)
+                                            isChosen -> FocusPalette.Violet
+                                            else -> FocusPalette.Border
+                                        }
+                                    ),
+                                    modifier = Modifier.clickable {
+                                        autoLaunchPaused = true
+                                        selectedApp = app
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (app.isLimited) "${app.displayName} (Limit)" else app.displayName,
+                                        color = when {
+                                            app.isLimited -> FocusPalette.Rose
+                                            isChosen -> Color.White
+                                            else -> FocusPalette.TextSecondary
+                                        },
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Smooth auto-launch countdown bar
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { if (autoLaunchPaused) 0f else progress },
+                        color = FocusPalette.Violet,
+                        trackColor = FocusPalette.BgElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                    Text(
+                        text = if (autoLaunchPaused) {
+                            "Auto-launch paused — tap below when ready."
+                        } else {
+                            "Auto-opening ${selectedApp.displayName} shortly… (Image banne par Save ya Share → Smart Focus AI karein)"
+                        },
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Primary launch button
+                Button(
+                    onClick = { onLaunchApp(selectedApp) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = FocusPalette.Violet)
+                ) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = "Open ${selectedApp.displayName} Now",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp
+                    )
+                }
+
+                // Secondary controls row: Switch Next AI + Light Built-in AI
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (nextAlternative != null) {
+                        OutlinedButton(
+                            onClick = {
+                                autoLaunchPaused = true
+                                selectedApp = nextAlternative
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
+                        ) {
+                            Icon(Icons.Default.SwapHoriz, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = nextAlternative.displayName,
+                                color = FocusPalette.Cyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onUseBuiltInLightAi,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "Light Built-in AI",
+                            color = FocusPalette.Emerald,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                TextButton(
+                    onClick = onCancel,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
+                ) {
+                    Text("Cancel", color = FocusPalette.TextMuted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact inline banner inside AI Tutor chat while waiting for an image created in an installed AI app.
+ * Lets the user auto-import / pick the generated image, re-open the AI app, mark its limit reached
+ * to instantly auto-switch to the next installed AI app, or fall back to lightweight built-in AI.
+ */
+@Composable
+internal fun ActiveAiDelegationBannerCard(
+    session: ActiveAiDelegationSession,
+    onImportImage: () -> Unit,
+    onReopenApp: () -> Unit,
+    onMarkLimitSwitchNext: () -> Unit,
+    onUseBuiltInFallback: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = FocusPalette.Card,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Image via ${session.targetAppName}" + if (session.attemptNumber > 1) " (#${session.attemptNumber})" else "",
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = session.lastStatusNote.ifBlank {
+                            "Download/Save image or tap Share → Smart Focus AI to show it in chat."
+                        },
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = FocusPalette.TextMuted, modifier = Modifier.size(15.dp))
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MiniActionChip(
+                    icon = Icons.Default.PhotoLibrary,
+                    label = "Show Image",
+                    tint = FocusPalette.Emerald,
+                    onClick = onImportImage
+                )
+                MiniActionChip(
+                    icon = Icons.Default.OpenInNew,
+                    label = "Re-open ${session.targetAppName}",
+                    tint = FocusPalette.Violet,
+                    onClick = onReopenApp
+                )
+                MiniActionChip(
+                    icon = Icons.Default.SwapHoriz,
+                    label = "Limit → Next AI",
+                    tint = FocusPalette.Amber,
+                    onClick = onMarkLimitSwitchNext
+                )
+                MiniActionChip(
+                    icon = Icons.Default.Bolt,
+                    label = "Built-in AI",
+                    tint = FocusPalette.Cyan,
+                    onClick = onUseBuiltInFallback
+                )
+            }
+        }
+    }
+}

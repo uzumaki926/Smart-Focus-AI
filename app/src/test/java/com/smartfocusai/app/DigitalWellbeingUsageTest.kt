@@ -50,4 +50,71 @@ class DigitalWellbeingUsageTest {
 
         assertEquals(2, DigitalWellbeingUsage.getSavedHistoryCount90Days(prefs, today + 600_000L))
     }
+
+    @Test
+    fun eventReplayClampsMidnightHandlesMultiActivityAndClosesOnScreenOffOrSwitch() {
+        val m = 60_000L
+        val midnight = 1_700_000_000_000L
+        val now = midnight + 120 * m // 02:00 AM
+        val tracked = setOf("com.youtube", "com.instagram", "com.smartfocusai.app")
+        val ime = setOf("com.google.android.inputmethod.latin")
+
+        val events = listOf(
+            // Midnight-crossing YouTube session: started 15m BEFORE midnight, ended 20m AFTER midnight -> counts 20m today!
+            RawUsageEvent("com.youtube", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight - 15 * m),
+            RawUsageEvent("com.youtube", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 20 * m),
+
+            // Instagram opens Activity1 at +30m, Activity2 at +35m, Activity1 pauses at +36m (overlap!), Activity2 pauses at +50m
+            // MUST count exactly 20m (not 5m, not 26m double-count!)
+            RawUsageEvent("com.instagram", "Act1", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 30 * m),
+            // Keyboard pops up inside Instagram -> must NOT cut off Instagram session
+            RawUsageEvent("com.google.android.inputmethod.latin", "IME", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 32 * m),
+            RawUsageEvent("com.instagram", "Act2", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 35 * m),
+            RawUsageEvent("com.instagram", "Act1", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 36 * m),
+            RawUsageEvent("com.instagram", "Act2", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 50 * m),
+
+            // YouTube resumes at +60m, user locks phone at +70m WITHOUT ACTIVITY_PAUSED (common OEM behavior)
+            // Must close at +70m (+10m) and NOT count while screen is off!
+            RawUsageEvent("com.youtube", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 60 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_NON_INTERACTIVE, midnight + 70 * m),
+            // Spurious wake resume while screen off -> MUST be ignored
+            RawUsageEvent("com.instagram", "BgAct", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 80 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_INTERACTIVE, midnight + 90 * m),
+
+            // Instagram resumes at +90m, user presses Home launcher at +100m WITHOUT Instagram PAUSED -> must close at +100m (+10m)
+            RawUsageEvent("com.instagram", "Act1", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 90 * m),
+            RawUsageEvent("com.google.android.apps.nexuslauncher", "Launcher", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 100 * m),
+
+            // Smart Focus AI itself is currently open from +110m to now (+120m) -> MUST be included (+10m)!
+            RawUsageEvent("com.smartfocusai.app", "MainActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 110 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now,
+            imePackages = ime,
+            carryOpenAtRangeEnd = true,
+            streamEndMs = now,
+            selfPackage = "com.smartfocusai.app"
+        )
+
+        // YouTube: 20m (midnight-cross) + 10m = 30m
+        assertEquals(30 * m, result.perAppMs["com.youtube"])
+        // Instagram: 20m (multi-activity) + 10m (closed by Home) = 30m
+        assertEquals(30 * m, result.perAppMs["com.instagram"])
+        // Smart Focus AI (self): 10m live session
+        assertEquals(10 * m, result.perAppMs["com.smartfocusai.app"])
+        // Home launcher excluded, total screen time = 30 + 30 + 10 = 70m (no double-count, no phantom carry)
+        assertEquals(70 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun mergeIntervalsDeduplicatesOverlappingWallClockTime() {
+        val merged = DigitalWellbeingUsage.mergeIntervals(
+            listOf(100L to 500L, 300L to 700L, 900L to 1200L, 1200L to 1500L)
+        )
+        assertEquals(listOf(100L to 700L, 900L to 1500L), merged)
+    }
 }

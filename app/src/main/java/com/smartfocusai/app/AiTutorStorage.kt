@@ -245,7 +245,8 @@ internal object AiTutorStorage {
                             pdfTitle = msg.optString("pdfTitle").takeIf { it.isNotBlank() && it != "null" },
                             slidesFilePath = msg.optString("slidesFilePath").takeIf { it.isNotBlank() && it != "null" },
                             isGeneratedImage = msg.optBoolean("isGeneratedImage", false),
-                            imageEngineLabel = msg.optString("imageEngineLabel").takeIf { it.isNotBlank() && it != "null" }
+                            imageEngineLabel = msg.optString("imageEngineLabel").takeIf { it.isNotBlank() && it != "null" },
+                            imagePromptUsed = msg.optString("imagePromptUsed").takeIf { it.isNotBlank() && it != "null" }
                         )
                     )
                 }
@@ -306,6 +307,7 @@ internal object AiTutorStorage {
                 if (!msg.slidesFilePath.isNullOrBlank()) obj.put("slidesFilePath", msg.slidesFilePath)
                 if (msg.isGeneratedImage) obj.put("isGeneratedImage", true)
                 if (!msg.imageEngineLabel.isNullOrBlank()) obj.put("imageEngineLabel", msg.imageEngineLabel)
+                if (!msg.imagePromptUsed.isNullOrBlank()) obj.put("imagePromptUsed", msg.imagePromptUsed)
                 msgArray.put(obj)
             }
             array.put(

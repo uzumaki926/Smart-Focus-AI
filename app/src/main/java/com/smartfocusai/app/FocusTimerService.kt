@@ -720,16 +720,6 @@ class FocusTimerService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(0, "+5 min", add5Pi)
-
-            if (!snapshot.strictMode) {
-                val exitPi = PendingIntent.getService(
-                    this,
-                    512,
-                    Intent(this, FocusTimerService::class.java).apply { action = ACTION_EXIT },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                builder.addAction(0, "End", exitPi)
-            }
         }
 
         return builder.build()

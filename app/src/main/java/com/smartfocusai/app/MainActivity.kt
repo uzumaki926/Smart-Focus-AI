@@ -178,6 +178,9 @@ class MainActivity : ComponentActivity() {
         var oauthCallbackNonce by mutableIntStateOf(0)
             private set
 
+        var sharedImageNonce by mutableIntStateOf(0)
+            private set
+
         fun releaseScreenPinIfActive(forAllowedLaunch: Boolean) {
             val act = activeRef?.get() ?: return
             try {
@@ -212,7 +215,7 @@ class MainActivity : ComponentActivity() {
         override fun handleOnBackPressed() {
             Toast.makeText(
                 this@MainActivity,
-                "Focus screen locked — tap End on screen to stop the timer.",
+                "Focus screen locked — unlocks automatically when the timer reaches 00:00.",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -408,6 +411,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNavigationIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            val sharedUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (sharedUri != null) {
+                InstalledAiAppBridge.pendingSharedImageUri = sharedUri
+                sharedImageNonce++
+                requestedTabState = "AI Tutor"
+                requestedTabNonce++
+                return
+            }
+        }
         val dataUri = intent?.data
         if (dataUri != null && dataUri.scheme == "com.smartfocusai.app") {
             GoogleCloudConnector.pendingOAuthCallbackUri = dataUri

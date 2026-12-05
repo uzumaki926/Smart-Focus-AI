@@ -399,6 +399,14 @@ object AccessibilityHelper {
         className: String = "",
         blockMode: FocusBlockMode = FocusSessionStore.getCurrentBlockMode(context)
     ): PackageLockAction {
+        // Temporarily allow the active delegated AI app ONLY while launched from AI Tutor for image handoff
+        val delegatedPkg = InstalledAiAppBridge.getActiveAllowedPackage()
+        if (!delegatedPkg.isNullOrBlank() &&
+            packageName == delegatedPkg &&
+            FocusSessionStore.hasActiveAllowedExternalSession()
+        ) {
+            return PackageLockAction.ALLOW
+        }
         refreshDynamicCacheIfNeeded(context)
         val slots = if (blockMode == FocusBlockMode.ALLOWLIST_SLOTS) {
             getSlotPackages(context).toSet()

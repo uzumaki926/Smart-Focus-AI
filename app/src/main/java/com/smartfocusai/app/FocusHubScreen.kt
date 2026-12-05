@@ -16,8 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +56,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -172,7 +169,6 @@ internal fun FocusHubPage(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCustomDurationDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
-    var showEndConfirmDialog by remember { mutableStateOf(false) }
     var showCustomLabelDialog by remember { mutableStateOf(false) }
 
     val presetDurations = listOf(5, 15, 25, 30, 45, 60, 90, 120)
@@ -521,27 +517,6 @@ internal fun FocusHubPage(
                     context, selectedMinutes, lbl, selectedBlockMode, strictMode
                 )
                 showCustomLabelDialog = false
-            }
-        )
-    }
-
-    if (showEndConfirmDialog) {
-        EndSessionDialog(
-            isStrict = snapshot.strictMode,
-            sessionLabel = snapshot.label,
-            remainingSeconds = snapshot.remainingSeconds,
-            onDismiss = { showEndConfirmDialog = false },
-            onConfirmEnd = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                val credited = FocusTimerService.exitSession(context)
-                showEndConfirmDialog = false
-                syncFromStore()
-                val msg = if (credited >= 1) {
-                    "Session ended · $credited min saved to today's focus."
-                } else {
-                    "Session cancelled."
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -1161,7 +1136,7 @@ internal fun FocusHubPage(
                             }
                         }
 
-                        // +5m Extend button
+                        // +5m Extend button (End Focus intentionally removed — unlocks automatically at 00:00)
                         OutlinedButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1169,33 +1144,27 @@ internal fun FocusHubPage(
                                 syncFromStore()
                                 Toast.makeText(context, "Added 5 minutes", Toast.LENGTH_SHORT).show()
                             },
-                            modifier = Modifier.height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
-                        ) {
-                            Text("+5m", color = FocusPalette.Emerald, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-
-                        // End Session button
-                        OutlinedButton(
-                            onClick = { showEndConfirmDialog = true },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.6f))
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
                         ) {
-                            Icon(Icons.Default.Stop, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (snapshot.strictMode) "Unlock" else "End",
-                                color = FocusPalette.Rose,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
+                            Text("+5m Extend", color = FocusPalette.Emerald, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
+                    Text(
+                        text = if (snapshot.strictMode) {
+                            "Strict Focus · Unlocks automatically when timer reaches 00:00"
+                        } else {
+                            "Focus Active · Unlocks automatically when timer reaches 00:00"
+                        },
+                        color = FocusPalette.TextMuted,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -1933,108 +1902,6 @@ private fun CustomLabelDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = FocusPalette.TextMuted)
-            }
-        }
-    )
-}
-
-@Composable
-private fun EndSessionDialog(
-    isStrict: Boolean,
-    sessionLabel: String,
-    remainingSeconds: Int,
-    onDismiss: () -> Unit,
-    onConfirmEnd: () -> Unit
-) {
-    val holdInteraction = remember { MutableInteractionSource() }
-    val isPressed by holdInteraction.collectIsPressedAsState()
-    var holdProgress by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(isPressed, isStrict) {
-        if (!isStrict) return@LaunchedEffect
-        if (isPressed) {
-            val steps = 60
-            val totalMs = 3000L
-            for (i in 1..steps) {
-                delay(totalMs / steps)
-                holdProgress = i.toFloat() / steps.toFloat()
-            }
-            onConfirmEnd()
-        } else {
-            holdProgress = 0f
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FocusPalette.Surface,
-        title = {
-            Text(
-                text = if (isStrict) "Strict Mode Lock" else "End Focus Session?",
-                color = FocusPalette.TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = if (isStrict) {
-                        "You still have ${formatCountdownClock(remainingSeconds)} left in $sessionLabel. Press and hold the button below for 3 seconds to unlock and end early."
-                    } else {
-                        "You still have ${formatCountdownClock(remainingSeconds)} left in $sessionLabel. Completed full minutes will still count toward today's focus."
-                    },
-                    color = FocusPalette.TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-
-                if (isStrict) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(FocusPalette.Card)
-                            .border(1.dp, FocusPalette.Rose.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                            .clickable(
-                                interactionSource = holdInteraction,
-                                indication = null,
-                                onClick = {}
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxHeight()
-                                .fillMaxWidth(holdProgress)
-                                .background(FocusPalette.Rose.copy(alpha = 0.55f))
-                        )
-                        Text(
-                            text = if (isPressed) {
-                                "Holding... ${String.format(Locale.getDefault(), "%.1fs", ((1f - holdProgress) * 3f).coerceAtLeast(0.1f))}"
-                            } else {
-                                "HOLD 3 SECONDS TO END"
-                            },
-                            color = FocusPalette.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.7.sp
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (!isStrict) {
-                TextButton(onClick = onConfirmEnd) {
-                    Text("End Session", color = FocusPalette.Rose, fontWeight = FontWeight.Bold)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Keep Focusing", color = FocusPalette.Cyan, fontWeight = FontWeight.Bold)
             }
         }
     )

@@ -14,6 +14,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Optional: auto-detects newly saved images from installed AI apps during image handoff -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
 
     <queries>
         <intent>
@@ -62,6 +67,27 @@
         <package android:name="com.google.android.apps.docs" />
         <package android:name="com.google.android.apps.docs.editors.slides" />
         <package android:name="com.google.android.apps.docs.editors.docs" />
+        <!-- Installed AI apps for automatic image-generation handoff & limit rotation -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="com.microsoft.copilot" />
+        <package android:name="ai.x.grok" />
+        <package android:name="com.facebook.stella" />
+        <package android:name="ai.leonardo.leonardo" />
+        <package android:name="com.vyroai.aiart" />
+        <package android:name="com.microsoft.bing" />
+        <package android:name="com.canva.editor" />
+        <package android:name="com.adobe.spark.post" />
+        <package android:name="com.poe.android" />
+        <package android:name="ai.perplexity.app.android" />
+        <package android:name="ai.mistral.lechat" />
+        <package android:name="com.deepseek.chat" />
+        <package android:name="com.anthropic.claude" />
+        <package android:name="com.google.android.googlequicksearchbox" />
     </queries>
 
     <application
@@ -91,6 +117,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.smartfocusai.app" />
+            </intent-filter>
+
+            <!-- Receive images shared back from installed AI apps (Gemini, ChatGPT, Copilot, etc.) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
 
         </activity>

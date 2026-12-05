@@ -110,6 +110,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +176,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var createPdfMode by mutableStateOf(false)
     var imageGenEngine by mutableStateOf(GoogleCloudConnector.getPreferredImageEngine(appCtx))
         private set
+    var pendingFlashDelegation by mutableStateOf<PendingFlashDelegation?>(null)
+    var activeDelegationUi by mutableStateOf<ActiveAiDelegationSession?>(InstalledAiAppBridge.getActiveSession())
+        private set
+    private val lastImageAttemptByChat = HashMap<String, Int>()
+    private val lastDelegatedPkgByChat = HashMap<String, String>()
     var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
         private set
     var googleAccountEmail by mutableStateOf(GoogleCloudConnector.getState(appCtx).email)
@@ -728,11 +735,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
             lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
 
+        // Check if user is asking to improve/redo the previous generated image ("nahi aur badhiya banao", "dusre ai se banao")
+        val lastChatDelegation = activeDelegationUi?.takeIf { existingChat != null && it.chatId == existingChat.id }
+        val prevMsgWasGeneratedImg = lastAssistantMsg?.isGeneratedImage == true || lastChatDelegation != null
+        val isImageRefinement = !hasAttachment && !pdfModeActive && !isWholeChatPdf && !isPrevAnswerPdf &&
+            prevMsgWasGeneratedImg && InstalledAiAppBridge.isImageRefinementRequest(effectiveQuestion)
+
         // Auto-detect explicit image generation in English, Hindi, Hinglish & 20+ languages (no toggle needed!).
         // Any other language, dialect, typo, or conversational follow-up ("isko night view banao") is
         // automatically caught inside executeEnrichedAiTurn via the AI's `[GENERATE_IMAGE: ...]` tag.
         val isExplicitImageGen = !hasAttachment && !pdfModeActive && !isWholeChatPdf && !isPrevAnswerPdf &&
-            GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion)
+            (isImageRefinement || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
         val providerConnected = isProviderSavedConnected(provider.id)
@@ -868,14 +881,109 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (isExplicitImageGen) {
-            loadingStage = "Generating AI image..."
+            val prevPromptSeed = if (isImageRefinement) {
+                lastAssistantMsg?.imagePromptUsed?.takeIf { it.isNotBlank() }
+                    ?: lastChatDelegation?.displayPrompt?.takeIf { it.isNotBlank() }
+                    ?: baseMessages.lastOrNull { it.isUser }?.text?.let {
+                        GuruIntentRouter.extractImageGenerationPrompt(it)
+                    }.orEmpty()
+            } else {
+                ""
+            }
+            val nextAttempt = if (isImageRefinement) {
+                (lastImageAttemptByChat[targetChatId] ?: 1) + 1
+            } else {
+                1
+            }
+            lastImageAttemptByChat[targetChatId] = nextAttempt
+            val wantsSwitchApp = isImageRefinement && InstalledAiAppBridge.wantsSwitchToDifferentAiApp(effectiveQuestion)
+            val prevUsedPkg = lastChatDelegation?.targetPackage ?: lastDelegatedPkgByChat[targetChatId]
+
+            if (wantsSwitchApp && !prevUsedPkg.isNullOrBlank() &&
+                effectiveQuestion.lowercase().let {
+                    it.contains("limit") || it.contains("quota") || it.contains("लिमिट")
+                }
+            ) {
+                InstalledAiAppBridge.markAppLimitReached(appCtx, prevUsedPkg)
+            }
+
+            loadingStage = if (selectedEngine == ImageGenEngine.PHONE_AI_APPS) {
+                "Preparing installed AI app..."
+            } else {
+                "Generating AI image..."
+            }
             viewModelScope.launch {
+                val baseDisplay = if (isImageRefinement && prevPromptSeed.isNotBlank()) {
+                    prevPromptSeed
+                } else {
+                    GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
+                }
+                val combinedRaw = if (isImageRefinement && prevPromptSeed.isNotBlank()) {
+                    InstalledAiAppBridge.buildRefinedImagePrompt(prevPromptSeed, effectiveQuestion, nextAttempt)
+                } else {
+                    effectiveQuestion
+                }
+
+                // Translate non-English / Hinglish prompt into crisp English if a provider key is connected
+                var refinedPrompt = if (isImageRefinement && prevPromptSeed.isNotBlank()) {
+                    combinedRaw
+                } else {
+                    baseDisplay
+                }
+                if (providerConnected && apiKey.isNotBlank() &&
+                    (isImageRefinement || GuruIntentRouter.shouldTranslateImagePrompt(combinedRaw))
+                ) {
+                    loadingStage = "Understanding prompt..."
+                    val translated = withContext(Dispatchers.IO) {
+                        translatePromptForImageGen(
+                            providerId = provider.id,
+                            apiKey = apiKey,
+                            model = model,
+                            customApiUrl = customEndpoint,
+                            rawPrompt = combinedRaw
+                        )
+                    }
+                    if (!translated.isNullOrBlank()) {
+                        refinedPrompt = translated
+                    }
+                }
+
+                // Preferred flow: delegate to installed AI apps on phone (with Device Load Flash Screen & limit rotation)
+                if (selectedEngine == ImageGenEngine.PHONE_AI_APPS) {
+                    val reason = when {
+                        wantsSwitchApp && !prevUsedPkg.isNullOrBlank() ->
+                            "Switching to another installed AI app on your phone..."
+                        isImageRefinement ->
+                            "Attempt #$nextAttempt · Aur badhiya aur high-detail image ke liye prompt upgrade kiya gaya hai."
+                        else -> ""
+                    }
+                    val prepared = prepareFlashDelegationIfAvailable(
+                        chatId = targetChatId,
+                        userPrompt = effectiveQuestion,
+                        displayPrompt = baseDisplay,
+                        fullImagePrompt = refinedPrompt,
+                        attemptNumber = nextAttempt,
+                        isRefinement = isImageRefinement,
+                        excludePackages = if (wantsSwitchApp && !prevUsedPkg.isNullOrBlank()) setOf(prevUsedPkg) else emptySet(),
+                        preferPreinstalled = isImageRefinement && !wantsSwitchApp,
+                        reasonBanner = reason
+                    )
+                    if (prepared) {
+                        loading = false
+                        loadingStage = "Thinking..."
+                        return@launch
+                    }
+                    // No installed AI app available (or all hit daily limit) -> seamless fallback to built-in AI!
+                }
+
                 val outcome = generateImageTurn(
                     rawQuestion = effectiveQuestion,
-                    preferredEngine = selectedEngine,
+                    displayOverride = baseDisplay,
+                    precomputedEnginePrompt = refinedPrompt,
+                    preferredEngine = if (selectedEngine == ImageGenEngine.PHONE_AI_APPS) ImageGenEngine.AUTO else selectedEngine,
                     geminiApiKey = geminiKeyCopy,
                     openAiApiKey = openAiKeyCopy,
-                    canTranslate = providerConnected && apiKey.isNotBlank(),
+                    canTranslate = false,
                     providerId = provider.id,
                     providerApiKey = apiKey,
                     providerModel = model,
@@ -901,6 +1009,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         loadingStage = if (shouldAutoWeb) "Searching the web..." else "Thinking..."
         viewModelScope.launch {
             val outcome = executeEnrichedAiTurn(
+                targetChatId = targetChatId,
                 providerId = provider.id,
                 apiKey = apiKey,
                 model = model,
@@ -933,6 +1042,332 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private suspend fun prepareFlashDelegationIfAvailable(
+        chatId: String,
+        userPrompt: String,
+        displayPrompt: String,
+        fullImagePrompt: String,
+        attemptNumber: Int,
+        isRefinement: Boolean,
+        excludePackages: Set<String> = emptySet(),
+        preferPreinstalled: Boolean = false,
+        reasonBanner: String = "",
+        triedPackages: List<String> = emptyList()
+    ): Boolean {
+        val (installed, loadInfo) = withContext(Dispatchers.IO) {
+            InstalledAiAppBridge.discoverInstalledAiApps(appCtx) to InstalledAiAppBridge.readDeviceLoadInfo(appCtx)
+        }
+        if (installed.isEmpty()) return false
+        val picked = InstalledAiAppBridge.selectNextAvailableApp(
+            installedApps = installed,
+            excludePackages = excludePackages,
+            preferPreinstalled = preferPreinstalled
+        ) ?: return false
+
+        pendingFlashDelegation = PendingFlashDelegation(
+            chatId = chatId,
+            userPrompt = userPrompt,
+            displayPrompt = displayPrompt.ifBlank { fullImagePrompt },
+            fullImagePrompt = fullImagePrompt.ifBlank { displayPrompt },
+            targetApp = picked,
+            allInstalledApps = installed,
+            attemptNumber = attemptNumber,
+            isRefinement = isRefinement,
+            loadInfo = loadInfo,
+            reasonBanner = reasonBanner,
+            triedPackages = triedPackages
+        )
+        return true
+    }
+
+    fun confirmLaunchFlashDelegation(chosenApp: InstalledAiAppInfo) {
+        val pending = pendingFlashDelegation ?: return
+        pendingFlashDelegation = null
+        // Clear limit cooldown if user explicitly tapped a previously-limited app chip
+        if (chosenApp.isLimited) {
+            InstalledAiAppBridge.clearAppLimit(appCtx, chosenApp.packageName)
+        }
+        val session = InstalledAiAppBridge.startSession(
+            chatId = pending.chatId,
+            displayPrompt = pending.displayPrompt,
+            fullImagePrompt = pending.fullImagePrompt,
+            targetApp = chosenApp,
+            attemptNumber = pending.attemptNumber,
+            triedPackages = pending.triedPackages
+        )
+        activeDelegationUi = session
+        lastDelegatedPkgByChat[pending.chatId] = chosenApp.packageName
+        statusMessage = ""
+
+        val launchRes = InstalledAiAppBridge.launchInstalledAiApp(appCtx, chosenApp, pending.fullImagePrompt)
+        if (launchRes.isFailure) {
+            // If launching this app failed, automatically rotate to next installed AI app or built-in
+            val next = InstalledAiAppBridge.rotateAfterLimit(
+                context = appCtx,
+                limitedPackage = chosenApp.packageName,
+                alreadyTried = session.triedPackages.toSet()
+            )
+            if (next != null) {
+                viewModelScope.launch {
+                    prepareFlashDelegationIfAvailable(
+                        chatId = pending.chatId,
+                        userPrompt = pending.userPrompt,
+                        displayPrompt = pending.displayPrompt,
+                        fullImagePrompt = pending.fullImagePrompt,
+                        attemptNumber = pending.attemptNumber,
+                        isRefinement = pending.isRefinement,
+                        excludePackages = (session.triedPackages + chosenApp.packageName).toSet(),
+                        reasonBanner = "${chosenApp.displayName} open nahi ho paya — switching to ${next.displayName}.",
+                        triedPackages = session.triedPackages
+                    )
+                }
+            } else {
+                InstalledAiAppBridge.clearSession()
+                activeDelegationUi = null
+                runBuiltInImageFallback(pending.chatId, pending.displayPrompt, pending.fullImagePrompt)
+            }
+        }
+    }
+
+    fun cancelFlashDelegation() {
+        pendingFlashDelegation = null
+    }
+
+    fun fallbackFlashDelegationToBuiltIn() {
+        val pending = pendingFlashDelegation ?: return
+        pendingFlashDelegation = null
+        InstalledAiAppBridge.clearSession()
+        activeDelegationUi = null
+        runBuiltInImageFallback(pending.chatId, pending.displayPrompt, pending.fullImagePrompt)
+    }
+
+    fun reopenActiveDelegatedApp(): Boolean {
+        val session = InstalledAiAppBridge.getActiveSession() ?: run {
+            activeDelegationUi = null
+            return false
+        }
+        val appInfo = InstalledAiAppInfo(packageName = session.targetPackage, displayName = session.targetAppName)
+        val res = InstalledAiAppBridge.launchInstalledAiApp(appCtx, appInfo, session.fullImagePrompt)
+        if (res.isFailure) {
+            statusMessage = res.exceptionOrNull()?.message ?: "Could not re-open ${session.targetAppName}."
+            return false
+        }
+        return true
+    }
+
+    fun markActiveDelegationLimitAndSwitchNext() {
+        val session = InstalledAiAppBridge.getActiveSession() ?: run {
+            activeDelegationUi = null
+            return
+        }
+        val oldName = session.targetAppName
+        val oldPkg = session.targetPackage
+        val next = InstalledAiAppBridge.rotateAfterLimit(
+            context = appCtx,
+            limitedPackage = oldPkg,
+            alreadyTried = session.triedPackages.toSet()
+        )
+        if (next != null) {
+            InstalledAiAppBridge.clearSession()
+            activeDelegationUi = null
+            viewModelScope.launch {
+                val ok = prepareFlashDelegationIfAvailable(
+                    chatId = session.chatId,
+                    userPrompt = session.displayPrompt,
+                    displayPrompt = session.displayPrompt,
+                    fullImagePrompt = session.fullImagePrompt,
+                    attemptNumber = session.attemptNumber,
+                    isRefinement = session.attemptNumber > 1,
+                    excludePackages = (session.triedPackages + oldPkg).toSet(),
+                    reasonBanner = "$oldName ki limit aa gayi — automatically switching to ${next.displayName}!",
+                    triedPackages = session.triedPackages
+                )
+                if (!ok) {
+                    runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+                }
+            }
+        } else {
+            InstalledAiAppBridge.clearSession()
+            activeDelegationUi = null
+            statusMessage = "Sabhi installed AI apps ki limit full hai — built-in AI se image bana rahe hain..."
+            runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+        }
+    }
+
+    fun useBuiltInForActiveDelegation() {
+        val session = InstalledAiAppBridge.getActiveSession() ?: run {
+            activeDelegationUi = null
+            return
+        }
+        InstalledAiAppBridge.clearSession()
+        activeDelegationUi = null
+        runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+    }
+
+    fun dismissActiveDelegation() {
+        InstalledAiAppBridge.clearSession()
+        activeDelegationUi = null
+    }
+
+    fun tryAutoDetectDelegatedImage(onNeedManualPicker: () -> Unit) {
+        val session = InstalledAiAppBridge.getActiveSession()
+        if (session == null) {
+            activeDelegationUi = null
+            onNeedManualPicker()
+            return
+        }
+        viewModelScope.launch {
+            val newestUri = withContext(Dispatchers.IO) {
+                InstalledAiAppBridge.findNewestExternalImageSince(appCtx, session.startedAtMs)
+            }
+            if (newestUri != null) {
+                importDelegatedImageUri(newestUri)
+            } else {
+                onNeedManualPicker()
+            }
+        }
+    }
+
+    fun syncActiveDelegationOnResume() {
+        val session = InstalledAiAppBridge.getActiveSession()
+        activeDelegationUi = session
+        if (session == null) return
+
+        // If Accessibility detected ALL installed AI apps hit their limit, automatically fall back now
+        if (session.allAppsLimitedFallback) {
+            InstalledAiAppBridge.clearSession()
+            activeDelegationUi = null
+            if (!loading) {
+                runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+            }
+            return
+        }
+
+        // If MediaStore read access is already granted, auto-import any newly saved image from the AI app
+        if (InstalledAiAppBridge.hasMediaImagesPermission(appCtx) && !processingImage) {
+            viewModelScope.launch {
+                val newestUri = withContext(Dispatchers.IO) {
+                    InstalledAiAppBridge.findNewestExternalImageSince(appCtx, session.startedAtMs)
+                }
+                if (newestUri != null && InstalledAiAppBridge.getActiveSession()?.id == session.id) {
+                    importDelegatedImageUri(newestUri)
+                }
+            }
+        }
+    }
+
+    fun importDelegatedImageUri(uri: Uri) {
+        val session = InstalledAiAppBridge.getActiveSession()
+        val targetChatId = session?.chatId ?: currentChatId
+        if (targetChatId == null) {
+            // No open chat yet -> fall back to attaching as user image input in a fresh chat
+            createNewChat()
+            attachGalleryUri(uri)
+            return
+        }
+        if (processingImage) return
+        processingImage = true
+        statusMessage = ""
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { AiTutorStorage.saveCompressedImageFromUri(appCtx, uri) }
+            }
+            processingImage = false
+            if (saved.isSuccess) {
+                val (localPath, mime) = saved.getOrThrow()
+                val latestChat = chats.firstOrNull { it.id == targetChatId }
+                if (latestChat != null) {
+                    val appName = session?.targetAppName ?: "Installed AI App"
+                    val promptLabel = session?.displayPrompt?.takeIf { it.isNotBlank() } ?: "your request"
+                    val rotatedPrefix = session?.rotatedFromAppName?.let {
+                        "*($it limit reached — auto-switched to $appName)*\n\n"
+                    }.orEmpty()
+                    val caption = buildString {
+                        append(rotatedPrefix)
+                        append("Here is your generated image via **")
+                        append(appName)
+                        append("** for **")
+                        append(promptLabel.take(120))
+                        append("**.\n\n*Agar aur badhiya chahiye to likhein: “nahi aur badhiya banao” ya “dusre AI se banao”.*")
+                    }
+                    val updatedChat = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + GuruChatMessage(
+                            text = caption,
+                            isUser = false,
+                            imagePath = localPath,
+                            imageMimeType = mime,
+                            isGeneratedImage = true,
+                            imageEngineLabel = "Via $appName (Phone App)",
+                            imagePromptUsed = session?.displayPrompt ?: promptLabel
+                        )
+                    )
+                    updateAndPersistChats(listOf(updatedChat) + chats.filterNot { it.id == targetChatId })
+                    currentChatId = targetChatId
+                    screen = "chat"
+                }
+                InstalledAiAppBridge.clearSession()
+                activeDelegationUi = null
+            } else {
+                statusMessage = "Could not import image: ${saved.exceptionOrNull()?.message ?: "Unknown error"}"
+            }
+        }
+    }
+
+    private fun runBuiltInImageFallback(
+        targetChatId: String,
+        displayPrompt: String,
+        enginePrompt: String
+    ) {
+        if (loading) return
+        val geminiKeyCopy = savedKeys["gemini"].orEmpty()
+        val openAiKeyCopy = savedKeys["openai"].orEmpty()
+        loading = true
+        loadingStage = "Generating AI image (built-in)..."
+        viewModelScope.launch {
+            val genRes = withContext(Dispatchers.IO) {
+                GuruImageGenerator.generate(
+                    context = appCtx,
+                    prompt = enginePrompt.ifBlank { displayPrompt },
+                    preferredEngine = ImageGenEngine.AUTO,
+                    geminiApiKey = geminiKeyCopy,
+                    openAiApiKey = openAiKeyCopy
+                )
+            }
+            val latestChat = chats.firstOrNull { it.id == targetChatId }
+            if (genRes.isSuccess && latestChat != null) {
+                val out = genRes.getOrThrow()
+                val caption = buildString {
+                    append("Here is your generated image for **")
+                    append(displayPrompt.take(120))
+                    append("**.")
+                    if (out.revisedPrompt.isNotBlank()) {
+                        append("\n\n")
+                        append(out.revisedPrompt.take(260))
+                    }
+                }
+                val finalChat = latestChat.copy(
+                    updatedAt = System.currentTimeMillis(),
+                    messages = latestChat.messages + GuruChatMessage(
+                        text = caption,
+                        isUser = false,
+                        imagePath = out.localPath,
+                        imageMimeType = "image/jpeg",
+                        isGeneratedImage = true,
+                        imageEngineLabel = out.engineLabel,
+                        imagePromptUsed = displayPrompt
+                    )
+                )
+                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                statusMessage = ""
+            } else if (genRes.isFailure) {
+                statusMessage = "Image generation failed: ${genRes.exceptionOrNull()?.message ?: "Unknown error"}"
+            }
+            loading = false
+            loadingStage = "Thinking..."
+        }
+    }
+
     private suspend fun generateImageTurn(
         rawQuestion: String,
         preferredEngine: ImageGenEngine,
@@ -942,14 +1377,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         providerId: String,
         providerApiKey: String,
         providerModel: String,
-        customEndpoint: String
+        customEndpoint: String,
+        displayOverride: String? = null,
+        precomputedEnginePrompt: String? = null
     ): Result<GuruChatMessage> {
-        val displayPrompt = GuruIntentRouter.extractImageGenerationPrompt(rawQuestion)
-        var enginePrompt = displayPrompt
+        val displayPrompt = displayOverride?.takeIf { it.isNotBlank() }
+            ?: GuruIntentRouter.extractImageGenerationPrompt(rawQuestion)
+        var enginePrompt = precomputedEnginePrompt?.takeIf { it.isNotBlank() } ?: displayPrompt
 
         // Translate Hindi / Hinglish / any non-English prompt into crisp English via the connected LLM
         // for far more accurate image generation (gracefully falls back to raw prompt on any failure).
-        if (canTranslate && GuruIntentRouter.shouldTranslateImagePrompt(rawQuestion)) {
+        if (precomputedEnginePrompt.isNullOrBlank() && canTranslate && GuruIntentRouter.shouldTranslateImagePrompt(rawQuestion)) {
             loadingStage = "Understanding prompt..."
             val translated = withContext(Dispatchers.IO) {
                 translatePromptForImageGen(
@@ -994,12 +1432,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 imagePath = out.localPath,
                 imageMimeType = "image/jpeg",
                 isGeneratedImage = true,
-                imageEngineLabel = out.engineLabel
+                imageEngineLabel = out.engineLabel,
+                imagePromptUsed = displayPrompt
             )
         )
     }
 
     private suspend fun executeEnrichedAiTurn(
+        targetChatId: String,
         providerId: String,
         apiKey: String,
         model: String,
@@ -1065,35 +1505,55 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (promptToGenerate != null) {
-            loadingStage = "Generating AI image..."
-            val genRes = withContext(Dispatchers.IO) {
-                GuruImageGenerator.generate(
-                    context = appCtx,
-                    prompt = promptToGenerate,
-                    preferredEngine = preferredImageEngine,
-                    geminiApiKey = geminiApiKey,
-                    openAiApiKey = openAiApiKey
+            var delegatedToPhoneApp = false
+            if (preferredImageEngine == ImageGenEngine.PHONE_AI_APPS && !wantsPdf) {
+                val nextAttempt = (lastImageAttemptByChat[targetChatId] ?: 0) + 1
+                lastImageAttemptByChat[targetChatId] = nextAttempt
+                delegatedToPhoneApp = prepareFlashDelegationIfAvailable(
+                    chatId = targetChatId,
+                    userPrompt = userQuestion,
+                    displayPrompt = GuruIntentRouter.extractImageGenerationPrompt(userQuestion),
+                    fullImagePrompt = promptToGenerate,
+                    attemptNumber = nextAttempt,
+                    isRefinement = nextAttempt > 1
                 )
             }
-            if (genRes.isSuccess) {
-                val out = genRes.getOrThrow()
-                generatedImagePath = out.localPath
-                generatedEngineLabel = out.engineLabel
+            if (delegatedToPhoneApp) {
                 if (cleanText.isBlank()) {
-                    cleanText = "Here is your generated image."
+                    cleanText = "Installed AI app ke zariye image taiyar ki ja rahi hai…"
                 }
-                // Keep generated-artwork replies clean without unrelated search snippets
                 webSources = emptyList()
             } else {
-                val errMsg = genRes.exceptionOrNull()?.message ?: "Unknown error"
-                cleanText = buildString {
-                    if (cleanText.isNotBlank()) {
-                        append(cleanText)
-                        append("\n\n")
+                loadingStage = "Generating AI image..."
+                val genRes = withContext(Dispatchers.IO) {
+                    GuruImageGenerator.generate(
+                        context = appCtx,
+                        prompt = promptToGenerate,
+                        preferredEngine = if (preferredImageEngine == ImageGenEngine.PHONE_AI_APPS) ImageGenEngine.AUTO else preferredImageEngine,
+                        geminiApiKey = geminiApiKey,
+                        openAiApiKey = openAiApiKey
+                    )
+                }
+                if (genRes.isSuccess) {
+                    val out = genRes.getOrThrow()
+                    generatedImagePath = out.localPath
+                    generatedEngineLabel = out.engineLabel
+                    if (cleanText.isBlank()) {
+                        cleanText = "Here is your generated image."
                     }
-                    append("*Image generation failed: ")
-                    append(errMsg)
-                    append(" — tap Regenerate to try again or switch engine in Connectors.*")
+                    // Keep generated-artwork replies clean without unrelated search snippets
+                    webSources = emptyList()
+                } else {
+                    val errMsg = genRes.exceptionOrNull()?.message ?: "Unknown error"
+                    cleanText = buildString {
+                        if (cleanText.isNotBlank()) {
+                            append(cleanText)
+                            append("\n\n")
+                        }
+                        append("*Image generation failed: ")
+                        append(errMsg)
+                        append(" — tap Regenerate to try again or switch engine in Connectors.*")
+                    }
                 }
             }
         }
@@ -1180,7 +1640,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 pdfTitle = pdfTitle,
                 slidesFilePath = slidesPath,
                 isGeneratedImage = generatedImagePath != null,
-                imageEngineLabel = generatedEngineLabel
+                imageEngineLabel = generatedEngineLabel,
+                imagePromptUsed = if (generatedImagePath != null) promptToGenerate else null
             )
         )
     }
@@ -1315,10 +1776,31 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val targetId = targetChat.id
 
         viewModelScope.launch {
+            if (isExplicitImageGen && selectedEngine == ImageGenEngine.PHONE_AI_APPS) {
+                val nextAttempt = (lastImageAttemptByChat[targetId] ?: 1) + 1
+                lastImageAttemptByChat[targetId] = nextAttempt
+                val display = GuruIntentRouter.extractImageGenerationPrompt(lastQuestion)
+                val upgraded = InstalledAiAppBridge.buildRefinedImagePrompt(display, "", nextAttempt)
+                val prepared = prepareFlashDelegationIfAvailable(
+                    chatId = targetId,
+                    userPrompt = lastQuestion,
+                    displayPrompt = display,
+                    fullImagePrompt = upgraded,
+                    attemptNumber = nextAttempt,
+                    isRefinement = true,
+                    preferPreinstalled = true,
+                    reasonBanner = "Attempt #$nextAttempt · Regenerating higher-quality image via installed AI app."
+                )
+                if (prepared) {
+                    loading = false
+                    loadingStage = "Thinking..."
+                    return@launch
+                }
+            }
             val outcome = if (isExplicitImageGen) {
                 generateImageTurn(
                     rawQuestion = lastQuestion,
-                    preferredEngine = selectedEngine,
+                    preferredEngine = if (selectedEngine == ImageGenEngine.PHONE_AI_APPS) ImageGenEngine.AUTO else selectedEngine,
                     geminiApiKey = geminiKeyCopy,
                     openAiApiKey = openAiKeyCopy,
                     canTranslate = providerConnected && apiKey.isNotBlank(),
@@ -1329,6 +1811,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 )
             } else {
                 executeEnrichedAiTurn(
+                    targetChatId = targetId,
                     providerId = provider.id,
                     apiKey = apiKey,
                     model = model,
@@ -1376,6 +1859,21 @@ fun AiTutorPage(
         if (GoogleCloudConnector.pendingOAuthCallbackUri != null) {
             vm.screen = "connectors"
         }
+    }
+
+    val sharedImgNonce = MainActivity.sharedImageNonce
+    LaunchedEffect(sharedImgNonce) {
+        val sharedUri = InstalledAiAppBridge.pendingSharedImageUri
+        if (sharedUri != null) {
+            InstalledAiAppBridge.pendingSharedImageUri = null
+            vm.screen = "chat"
+            vm.importDelegatedImageUri(sharedUri)
+            Toast.makeText(context, "Image imported into AI Tutor chat!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.syncActiveDelegationOnResume()
     }
 
     val uploadFileToDriveAction: (File, String, String) -> Unit = { file, mime, targetName ->
@@ -1432,6 +1930,34 @@ fun AiTutorPage(
         ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) vm.attachGalleryUri(uri)
+    }
+
+    val delegatedImagePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            vm.importDelegatedImageUri(uri)
+        }
+    }
+
+    val pendingFlash = vm.pendingFlashDelegation
+    if (pendingFlash != null) {
+        AiDelegationFlashOverlay(
+            pending = pendingFlash,
+            onLaunchApp = { chosenApp ->
+                Toast.makeText(
+                    context,
+                    "Prompt copied · Opening ${chosenApp.displayName}...",
+                    Toast.LENGTH_SHORT
+                ).show()
+                vm.confirmLaunchFlashDelegation(chosenApp)
+            },
+            onUseBuiltInLightAi = {
+                Toast.makeText(context, "Using lightweight built-in AI...", Toast.LENGTH_SHORT).show()
+                vm.fallbackFlashDelegationToBuiltIn()
+            },
+            onCancel = { vm.cancelFlashDelegation() }
+        )
     }
 
     val documentLauncher = rememberLauncherForActivityResult(
@@ -3304,6 +3830,42 @@ fun AiTutorPage(
                             !vm.selectedDocumentText.isNullOrBlank() ||
                             (vm.createPdfMode && hasPrevAiReply)
                         )
+
+                    val waitingDelegation = vm.activeDelegationUi
+                    if (waitingDelegation != null &&
+                        (currentChat == null || waitingDelegation.chatId == currentChat.id)
+                    ) {
+                        ActiveAiDelegationBannerCard(
+                            session = waitingDelegation,
+                            onImportImage = {
+                                vm.tryAutoDetectDelegatedImage(
+                                    onNeedManualPicker = {
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                        FocusSessionStore.markAllowedExternalLaunch()
+                                        delegatedImagePickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+                            },
+                            onReopenApp = {
+                                if (vm.reopenActiveDelegatedApp()) {
+                                    Toast.makeText(
+                                        context,
+                                        "Prompt copied · Opening ${waitingDelegation.targetAppName}...",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onMarkLimitSwitchNext = {
+                                vm.markActiveDelegationLimitAndSwitchNext()
+                            },
+                            onUseBuiltInFallback = {
+                                vm.useBuiltInForActiveDelegation()
+                            },
+                            onDismiss = { vm.dismissActiveDelegation() }
+                        )
+                    }
 
                     // Compact quick-controls strip inside chat (AI image generation is automatic in any language — no toggle needed)
                     Row(

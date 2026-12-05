@@ -58,8 +58,6 @@ object FocusOverlayLockManager {
     private var sessionLabelText: TextView? = null
     private var progressFillView: View? = null
     private var progressTrackView: FrameLayout? = null
-    private var endButtonText: TextView? = null
-    private var endConfirmArmedAtRt: Long = 0L
     private var lastBlockedPkgShown: String = ""
 
     private var returnPillView: View? = null
@@ -115,7 +113,6 @@ object FocusOverlayLockManager {
             }
 
             try {
-                endConfirmArmedAtRt = 0L
                 val root = buildFullScreenOverlayView(appCtx, snapshot, lastBlockedPkgShown)
                 val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -235,11 +232,16 @@ object FocusOverlayLockManager {
                         MotionEvent.ACTION_UP -> {
                             if (!moved) {
                                 v.performClick()
+                                val delegating = InstalledAiAppBridge.getActiveSession() != null
                                 FocusSessionStore.clearAllowedExternalSession()
-                                FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
-                                val latest = FocusSessionStore.getSnapshot(appCtx)
-                                if (latest.isActive && latest.remainingMs > 0L) {
-                                    showFullScreenLock(appCtx, latest)
+                                if (delegating) {
+                                    FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
+                                } else {
+                                    FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
+                                    val latest = FocusSessionStore.getSnapshot(appCtx)
+                                    if (latest.isActive && latest.remainingMs > 0L) {
+                                        showFullScreenLock(appCtx, latest)
+                                    }
                                 }
                             }
                             true
@@ -330,7 +332,6 @@ object FocusOverlayLockManager {
         sessionLabelText = null
         progressFillView = null
         progressTrackView = null
-        endButtonText = null
         isFullScreenShowing = false
         if (view != null) {
             try {
@@ -357,6 +358,10 @@ object FocusOverlayLockManager {
 
     private fun buildPillLabel(snapshot: FocusSessionSnapshot): String {
         val time = formatCountdownClock(snapshot.remainingSeconds)
+        val delegation = InstalledAiAppBridge.getActiveSession()
+        if (delegation != null) {
+            return "↩ AI Tutor · $time"
+        }
         return if (snapshot.isPaused) "⏸ $time · Focus" else "🔒 $time · Focus"
     }
 
@@ -738,7 +743,7 @@ object FocusOverlayLockManager {
         }
         content.addView(essentialsCard)
 
-        // Spacer + bottom safe exit (2-tap confirm in Normal Mode; auto-unlock notice in Strict Mode)
+        // Spacer + bottom auto-unlock notice (End Focus Session removed during active focus)
         val bottomSpacer = View(appCtx).apply {
             layoutParams = LinearLayout.LayoutParams(1, 0, 1f).apply {
                 topMargin = dp(appCtx, 20)
@@ -746,50 +751,20 @@ object FocusOverlayLockManager {
         }
         content.addView(bottomSpacer)
 
-        if (!snapshot.strictMode) {
-            val endBtn = makeActionButton(
-                ctx = appCtx,
-                label = "End Focus Session",
-                bgColor = Color.argb(26, 244, 63, 94),
-                textColor = Color.parseColor("#FDA4AF"),
-                strokeColor = Color.argb(120, 244, 63, 94)
-            ) {
-                val nowRt = SystemClock.elapsedRealtime()
-                if (endConfirmArmedAtRt > 0L && (nowRt - endConfirmArmedAtRt) <= 4_000L) {
-                    endConfirmArmedAtRt = 0L
-                    FocusTimerService.exitSession(appCtx)
-                    hideAll(appCtx)
-                    Toast.makeText(appCtx, "Focus session ended", Toast.LENGTH_SHORT).show()
+        content.addView(
+            TextView(appCtx).apply {
+                text = if (snapshot.strictMode) {
+                    "Strict Mode · Unlocks automatically when timer reaches 00:00"
                 } else {
-                    endConfirmArmedAtRt = nowRt
-                    endButtonText?.text = "Tap again to confirm End"
-                    mainHandler.postDelayed({
-                        if (SystemClock.elapsedRealtime() - endConfirmArmedAtRt >= 3_900L) {
-                            endConfirmArmedAtRt = 0L
-                            endButtonText?.text = "End Focus Session"
-                        }
-                    }, 4_000L)
+                    "Focus Locked · Unlocks automatically when timer reaches 00:00"
                 }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(appCtx, 44)
-                )
+                setTextColor(if (snapshot.strictMode) Color.parseColor("#A78BFA") else Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(Typeface.DEFAULT_BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(appCtx, 12), dp(appCtx, 10), dp(appCtx, 12), dp(appCtx, 10))
             }
-            endButtonText = endBtn
-            content.addView(endBtn)
-        } else {
-            content.addView(
-                TextView(appCtx).apply {
-                    text = "Strict Mode · Unlocks automatically when timer reaches 00:00"
-                    setTextColor(Color.parseColor("#A78BFA"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setTypeface(Typeface.DEFAULT_BOLD)
-                    gravity = Gravity.CENTER
-                    setPadding(dp(appCtx, 12), dp(appCtx, 10), dp(appCtx, 12), dp(appCtx, 10))
-                }
-            )
-        }
+        )
 
         scroll.addView(content)
         root.addView(scroll)

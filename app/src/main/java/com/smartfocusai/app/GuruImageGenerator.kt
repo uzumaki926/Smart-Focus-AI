@@ -18,14 +18,15 @@ import java.net.URL
 import java.net.URLEncoder
 
 enum class ImageGenEngine(val id: String, val label: String, val subtitle: String) {
-    AUTO("auto", "Auto (Best Available)", "Uses Gemini/OpenAI key if saved, else Free Pollinations"),
-    FREE_POLLINATIONS("pollinations", "Free (Pollinations AI)", "No API key needed · fast HD generation"),
-    GEMINI("gemini", "Google Gemini Image", "Uses your saved Google Gemini API key"),
-    OPENAI("openai", "OpenAI GPT Image", "Uses your saved OpenAI API key");
+    PHONE_AI_APPS("phone_ai", "Phone AI Apps (Auto-Switch)", "Uses installed Gemini / ChatGPT / Copilot / Grok; switches on limit, falls back to built-in"),
+    AUTO("auto", "Built-in Auto (Cloud)", "Uses Gemini/OpenAI API key if saved, else Free Pollinations"),
+    FREE_POLLINATIONS("pollinations", "Built-in Free (Pollinations)", "No API key needed · fast lightweight generation"),
+    GEMINI("gemini", "Google Gemini API Image", "Uses your saved Google Gemini API key"),
+    OPENAI("openai", "OpenAI GPT Image API", "Uses your saved OpenAI API key");
 
     companion object {
         fun fromId(raw: String?): ImageGenEngine =
-            entries.firstOrNull { it.id == raw } ?: AUTO
+            entries.firstOrNull { it.id == raw } ?: PHONE_AI_APPS
     }
 }
 
@@ -85,7 +86,8 @@ object GuruImageGenerator {
             ImageGenEngine.FREE_POLLINATIONS -> {
                 generateViaPollinations(context, finalPrompt, width, height)
             }
-            ImageGenEngine.AUTO -> {
+            ImageGenEngine.AUTO,
+            ImageGenEngine.PHONE_AI_APPS -> {
                 val errors = mutableListOf<String>()
                 if (gKey.isNotBlank()) {
                     val res = generateViaGemini(context, gKey, finalPrompt)

@@ -674,7 +674,8 @@ internal fun AccessibilityPrivacyView(
             accent = FocusPalette.Emerald,
             bullets = listOf(
                 "No passwords, keystrokes, or typed text (zero keylogging).",
-                "No messages, notifications, contacts, or screen text (canRetrieveWindowContent = false).",
+                "No personal messages, notifications, contacts, banking, or browsing screens are ever read.",
+                "Window controls are checked strictly in memory ONLY inside your selected AI app during an active AI Tutor image handoff (to insert the prompt and detect rate-limit banners).",
                 "No screenshots or audio/video capture.",
                 "No telemetry: foreground app events, usage stats, and session logs are never sent to any Smart Focus AI server."
             )

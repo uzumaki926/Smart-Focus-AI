@@ -22,7 +22,8 @@ data class GuruChatMessage(
     val pdfTitle: String? = null,
     val slidesFilePath: String? = null,
     val isGeneratedImage: Boolean = false,
-    val imageEngineLabel: String? = null
+    val imageEngineLabel: String? = null,
+    val imagePromptUsed: String? = null
 )
 
 data class GuruChat(

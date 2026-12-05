@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
@@ -8,8 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -111,7 +114,104 @@ private val usageBarPalette = listOf(
     FocusPalette.Indigo
 )
 
+internal data class RawUsageEvent(
+    val packageName: String,
+    val className: String,
+    val eventType: Int,
+    val timestampMs: Long
+)
+
+internal data class ComputedUsageResult(
+    val perAppMs: Map<String, Long>,
+    val totalScreenTimeMs: Long
+)
+
 internal object DigitalWellbeingUsage {
+
+    // Canonical android.app.usage.UsageEvents.Event type codes (API 26–35 compatible)
+    internal const val EVT_ACTIVITY_RESUMED = 1       // MOVE_TO_FOREGROUND / ACTIVITY_RESUMED
+    internal const val EVT_ACTIVITY_PAUSED = 2        // MOVE_TO_BACKGROUND / ACTIVITY_PAUSED
+    internal const val EVT_SCREEN_INTERACTIVE = 15    // SCREEN_INTERACTIVE (API 28+)
+    internal const val EVT_SCREEN_NON_INTERACTIVE = 16 // SCREEN_NON_INTERACTIVE (API 28+)
+    internal const val EVT_KEYGUARD_SHOWN = 17        // KEYGUARD_SHOWN (API 28+)
+    internal const val EVT_KEYGUARD_HIDDEN = 18       // KEYGUARD_HIDDEN (API 28+)
+    internal const val EVT_ACTIVITY_STOPPED = 23      // ACTIVITY_STOPPED (API 29+)
+    internal const val EVT_ACTIVITY_DESTROYED = 24    // ACTIVITY_DESTROYED (API 29+)
+    internal const val EVT_DEVICE_SHUTDOWN = 26       // DEVICE_SHUTDOWN (API 28+)
+    internal const val EVT_DEVICE_STARTUP = 27        // DEVICE_STARTUP (API 28+)
+    internal const val EVT_USER_STOPPED = 29          // USER_STOPPED (API 29+)
+
+    private const val EVENT_LOOKBACK_MS = 12L * 60L * 60L * 1000L
+    private const val MAX_ORPHAN_OPEN_CARRY_MS = 2L * 60L * 60L * 1000L
+    private const val MIN_MEANINGFUL_INTERVAL_MS = 1_000L
+
+    private val excludedSystemPackages = setOf(
+        "android",
+        "com.android.systemui",
+        "com.android.keyguard",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.samsung.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.samsung.android.packageinstaller",
+        "com.miui.packageinstaller",
+        "com.android.wallpaper",
+        "com.android.wallpapercropper",
+        "com.google.android.apps.wallpaper",
+        "com.android.aod",
+        "com.samsung.android.app.aodservice",
+        "com.miui.aod",
+        "com.oneplus.aod",
+        "com.oplus.aod",
+        "com.android.intentresolver",
+        "com.android.internal.systemui.navbar"
+    )
+
+    private val transientOverlayPackages = setOf(
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.samsung.android.permissioncontroller",
+        "com.android.intentresolver"
+    )
+
+    private val excludedLauncherPrefixes = listOf(
+        "com.google.android.apps.nexuslauncher",
+        "com.android.launcher",
+        "com.sec.android.app.launcher",
+        "com.sec.android.app.easylauncher",
+        "com.miui.home",
+        "com.mi.android.globallauncher",
+        "com.poco.launcher",
+        "com.oneplus.launcher",
+        "com.oppo.launcher",
+        "com.oplus.launcher",
+        "com.realme.launcher",
+        "com.bbk.launcher",
+        "com.vivo.launcher",
+        "com.vivo.upslide",
+        "com.iqoo.launcher",
+        "com.nothing.launcher",
+        "com.motorola.launcher",
+        "com.transsion.launcher",
+        "com.transsion.hilauncher",
+        "com.transsion.XOSLauncher",
+        "com.transsion.itel.launcher",
+        "com.huawei.android.launcher",
+        "com.hihonor.android.launcher",
+        "com.asus.launcher",
+        "com.lenovo.launcher",
+        "com.zui.launcher",
+        "com.sonyericsson.home",
+        "com.lge.launcher",
+        "com.hmdglobal.launcher",
+        "com.teslacoilsw.launcher",
+        "ch.deletescape.lawnchair",
+        "app.lawnchair",
+        "com.microsoft.launcher",
+        "bitpit.launcher",
+        "com.android.dreams"
+    )
 
     fun hasUsageAccess(context: Context): Boolean {
         return try {
@@ -157,155 +257,446 @@ internal object DigitalWellbeingUsage {
         }.timeInMillis
     }
 
-    private fun resolveLauncherPackages(context: Context): Set<String> {
+    private fun resolveExcludedHomeAndImePackages(context: Context): Pair<Set<String>, Set<String>> {
+        val pm = context.packageManager
+        val homePkgs = HashSet<String>()
+        try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            pm.queryIntentActivities(homeIntent, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .forEach { homePkgs.add(it) }
+        } catch (_: Exception) {
+        }
+        val imePkgs = HashSet<String>()
+        try {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.enabledInputMethodList?.mapNotNull { it.packageName }?.forEach { imePkgs.add(it) }
+            imm?.inputMethodList?.mapNotNull { it.packageName }?.forEach { imePkgs.add(it) }
+        } catch (_: Exception) {
+        }
+        return homePkgs to imePkgs
+    }
+
+    /**
+     * Resolves user-facing apps matching Google Digital Wellbeing rules:
+     * - Includes all CATEGORY_LAUNCHER apps INCLUDING Smart Focus AI itself (Digital Wellbeing counts it!).
+     * - Excludes Home launchers, SystemUI, PermissionController, PackageInstaller, AOD, and IME keyboards.
+     */
+    private fun resolveTrackedPackages(
+        context: Context,
+        homePackages: Set<String>,
+        imePackages: Set<String>
+    ): Set<String> {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return try {
+        val result = HashSet<String>()
+        try {
             pm.queryIntentActivities(intent, 0)
                 .mapNotNull { it.activityInfo?.packageName }
-                .filter { it != context.packageName }
-                .toSet()
+                .forEach { pkg ->
+                    if (!isExcludedFromWellbeing(pkg, homePackages, imePackages)) {
+                        result.add(pkg)
+                    }
+                }
         } catch (_: Exception) {
-            emptySet()
+        }
+        // Always include Smart Focus AI itself just like Android Digital Wellbeing does.
+        result.add(context.packageName)
+        return result
+    }
+
+    private fun isExcludedFromWellbeing(
+        packageName: String,
+        homePackages: Set<String>,
+        imePackages: Set<String>
+    ): Boolean {
+        if (packageName in excludedSystemPackages) return true
+        if (packageName in homePackages) return true
+        if (packageName in imePackages) return true
+        val lower = packageName.lowercase(Locale.ROOT)
+        return excludedLauncherPrefixes.any { lower == it || lower.startsWith("$it.") }
+    }
+
+    private fun isDeviceInteractiveAndUnlocked(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            val interactive = pm?.isInteractive != false
+            val locked = km?.isKeyguardLocked == true
+            interactive && !locked
+        } catch (_: Exception) {
+            true
         }
     }
 
     /**
-     * Computes accurate foreground milliseconds per launcher app inside [rangeStart, rangeEnd]
-     * using UsageEvents (avoiding UsageStatsManager overlapping daily buckets).
+     * Loads raw UsageEvents from [queryStart, queryEnd] once so daily, weekly, and 7-day trend
+     * views all derive from the exact same timeline (zero rounding/bucket mismatch).
      */
-    private fun queryForegroundByEvents(
+    private fun loadRawUsageEvents(
         manager: UsageStatsManager,
-        launcherPackages: Set<String>,
-        rangeStart: Long,
-        rangeEnd: Long
-    ): Map<String, Long> {
-        if (rangeEnd <= rangeStart) return emptyMap()
-        val totals = LinkedHashMap<String, Long>()
-        val activeSince = HashMap<String, Long>()
-
+        queryStart: Long,
+        queryEnd: Long
+    ): List<RawUsageEvent> {
+        if (queryEnd <= queryStart) return emptyList()
         val events = try {
-            manager.queryEvents(rangeStart, rangeEnd)
+            manager.queryEvents(queryStart, queryEnd)
         } catch (_: Exception) {
-            return emptyMap()
-        } ?: return emptyMap()
+            return emptyList()
+        } ?: return emptyList()
 
-        val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            UsageEvents.Event.ACTIVITY_RESUMED
-        } else {
-            @Suppress("DEPRECATION")
-            UsageEvents.Event.MOVE_TO_FOREGROUND
-        }
-        val pausedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            UsageEvents.Event.ACTIVITY_PAUSED
-        } else {
-            @Suppress("DEPRECATION")
-            UsageEvents.Event.MOVE_TO_BACKGROUND
-        }
-        val stoppedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            UsageEvents.Event.ACTIVITY_STOPPED
-        } else {
-            -1
-        }
-        val screenOffType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            UsageEvents.Event.SCREEN_NON_INTERACTIVE
-        } else {
-            -1
-        }
-
+        val out = ArrayList<RawUsageEvent>(512)
         val evt = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(evt)
-            val pkg = evt.packageName ?: continue
-            val ts = evt.timeStamp.coerceIn(rangeStart, rangeEnd)
-
-            when (evt.eventType) {
-                resumedType -> {
-                    if (pkg in launcherPackages) {
-                        val key = "$pkg/${evt.className.orEmpty()}"
-                        activeSince[key] = ts
-                    }
-                }
-                pausedType, stoppedType -> {
-                    val key = "$pkg/${evt.className.orEmpty()}"
-                    val start = activeSince.remove(key)
-                    if (start != null && ts > start && pkg in launcherPackages) {
-                        totals[pkg] = (totals[pkg] ?: 0L) + (ts - start)
-                    }
-                }
-                screenOffType -> {
-                    // Close any open sessions when the screen turns off.
-                    activeSince.entries.forEach { (key, start) ->
-                        val p = key.substringBefore('/')
-                        if (ts > start && p in launcherPackages) {
-                            totals[p] = (totals[p] ?: 0L) + (ts - start)
-                        }
-                    }
-                    activeSince.clear()
+            val t = evt.eventType
+            if (t == EVT_ACTIVITY_RESUMED ||
+                t == EVT_ACTIVITY_PAUSED ||
+                t == EVT_ACTIVITY_STOPPED ||
+                t == EVT_ACTIVITY_DESTROYED ||
+                t == EVT_SCREEN_INTERACTIVE ||
+                t == EVT_SCREEN_NON_INTERACTIVE ||
+                t == EVT_KEYGUARD_SHOWN ||
+                t == EVT_KEYGUARD_HIDDEN ||
+                t == EVT_DEVICE_SHUTDOWN ||
+                t == EVT_DEVICE_STARTUP ||
+                t == EVT_USER_STOPPED
+            ) {
+                val pkg = evt.packageName ?: ""
+                if (evt.timeStamp in queryStart..queryEnd) {
+                    out.add(
+                        RawUsageEvent(
+                            packageName = pkg,
+                            className = evt.className.orEmpty(),
+                            eventType = t,
+                            timestampMs = evt.timeStamp
+                        )
+                    )
                 }
             }
         }
-
-        // Attribute still-open session up to rangeEnd (capped to avoid stale orphaned events).
-        val maxOpenCarryMs = 4L * 60L * 60L * 1000L
-        activeSince.entries.forEach { (key, start) ->
-            val p = key.substringBefore('/')
-            val delta = (rangeEnd - start).coerceIn(0L, maxOpenCarryMs)
-            if (delta > 0L && p in launcherPackages) {
-                totals[p] = (totals[p] ?: 0L) + delta
+        // Guarantee monotonic chronological ordering on OEMs whose event ring can emit equal/slightly skewed timestamps.
+        if (out.size > 1) {
+            var sorted = true
+            for (i in 1 until out.size) {
+                if (out[i].timestampMs < out[i - 1].timestampMs) {
+                    sorted = false
+                    break
+                }
+            }
+            if (!sorted) {
+                out.sortBy { it.timestampMs }
             }
         }
-
-        return totals
+        return out
     }
 
     /**
-     * Fallback / long-range (30d) bucketed query using consistent launcher-package filtering.
+     * Pure, JVM-testable event-replay engine modeled after Android Digital Wellbeing:
+     * 1. Replays pre-midnight lookback events so midnight-crossing sessions are clamped accurately.
+     * 2. Tracks active `(packageName -> setOf(className))` with ONE start timestamp per package so
+     *    Activity1 -> Activity2 overlaps within an app neither drop time nor double-count.
+     * 3. Closes other open packages immediately when a different app OR Home launcher resumes
+     *    (eliminating orphaned multi-hour phantom sessions when an OEM misses ACTIVITY_PAUSED).
+     * 4. Closes all sessions on SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN, DEVICE_SHUTDOWN, DEVICE_STARTUP, USER_STOPPED.
+     * 5. Merges overlapping wall-clock intervals per app AND globally for `totalScreenTimeMs`.
      */
-    private fun queryForegroundByBuckets(
+    internal fun computeAccurateUsageFromEvents(
+        events: List<RawUsageEvent>,
+        trackedPackages: Set<String>,
+        rangeStart: Long,
+        rangeEnd: Long,
+        imePackages: Set<String> = emptySet(),
+        carryOpenAtRangeEnd: Boolean = true,
+        streamEndMs: Long = rangeEnd,
+        selfPackage: String = ""
+    ): ComputedUsageResult {
+        if (rangeEnd <= rangeStart) return ComputedUsageResult(emptyMap(), 0L)
+
+        val openActivities = HashMap<String, MutableSet<String>>()
+        val pkgSessionStart = HashMap<String, Long>()
+        val perAppIntervals = HashMap<String, MutableList<Pair<Long, Long>>>()
+        var isScreenOff = false
+
+        fun emitInterval(pkg: String, startMs: Long, endMs: Long) {
+            if (pkg !in trackedPackages) return
+            val clampedStart = maxOf(startMs, rangeStart)
+            val clampedEnd = minOf(endMs, rangeEnd)
+            if (clampedEnd > clampedStart) {
+                perAppIntervals.getOrPut(pkg) { ArrayList() }.add(clampedStart to clampedEnd)
+            }
+        }
+
+        fun closePackage(pkg: String, atMs: Long) {
+            openActivities.remove(pkg)
+            val start = pkgSessionStart.remove(pkg) ?: return
+            if (atMs > start) {
+                emitInterval(pkg, start, atMs)
+            }
+        }
+
+        fun closeAll(atMs: Long) {
+            if (pkgSessionStart.isEmpty()) {
+                openActivities.clear()
+                return
+            }
+            val snapshotEntries = pkgSessionStart.entries.toList()
+            openActivities.clear()
+            pkgSessionStart.clear()
+            for ((pkg, start) in snapshotEntries) {
+                if (atMs > start) {
+                    emitInterval(pkg, start, atMs)
+                }
+            }
+        }
+
+        for (evt in events) {
+            val ts = evt.timestampMs
+            if (ts > streamEndMs) break
+            val pkg = evt.packageName
+
+            when (evt.eventType) {
+                EVT_SCREEN_NON_INTERACTIVE -> {
+                    closeAll(ts)
+                    isScreenOff = true
+                }
+                EVT_SCREEN_INTERACTIVE -> {
+                    isScreenOff = false
+                }
+                EVT_KEYGUARD_SHOWN,
+                EVT_DEVICE_SHUTDOWN,
+                EVT_DEVICE_STARTUP,
+                EVT_USER_STOPPED -> {
+                    closeAll(ts)
+                    if (evt.eventType == EVT_DEVICE_SHUTDOWN) {
+                        isScreenOff = true
+                    } else if (evt.eventType == EVT_DEVICE_STARTUP) {
+                        isScreenOff = false
+                    }
+                }
+                EVT_KEYGUARD_HIDDEN -> {
+                    isScreenOff = false
+                }
+                EVT_ACTIVITY_RESUMED -> {
+                    if (pkg.isEmpty()) continue
+                    // Ignore keyboards & transient system permission popups so the underlying app stays continuous.
+                    if (pkg in imePackages || pkg in transientOverlayPackages) continue
+                    // Skip spurious background wake-up resumes while the display is explicitly off.
+                    if (isScreenOff) continue
+
+                    // Close any previously active OTHER package (handles missed PAUSED & switches to Home/SystemUI).
+                    if (pkgSessionStart.isNotEmpty()) {
+                        val others = pkgSessionStart.keys.filter { it != pkg }
+                        for (other in others) {
+                            closePackage(other, ts)
+                        }
+                    }
+
+                    if (pkg in trackedPackages) {
+                        val clsKey = evt.className
+                        val set = openActivities.getOrPut(pkg) { HashSet() }
+                        set.add(clsKey)
+                        // Preserve the earliest open timestamp when a second activity opens inside the same app!
+                        if (!pkgSessionStart.containsKey(pkg)) {
+                            pkgSessionStart[pkg] = ts
+                        }
+                    }
+                }
+                EVT_ACTIVITY_PAUSED,
+                EVT_ACTIVITY_STOPPED,
+                EVT_ACTIVITY_DESTROYED -> {
+                    if (pkg.isEmpty()) continue
+                    val set = openActivities[pkg] ?: continue
+                    val clsKey = evt.className
+                    if (!set.remove(clsKey)) {
+                        if (clsKey.isEmpty() || set.contains("")) {
+                            set.remove("")
+                        } else if (evt.eventType == EVT_ACTIVITY_PAUSED && set.size == 1 &&
+                            pkgSessionStart[pkg]?.let { ts - it >= 0L } == true
+                        ) {
+                            // Some OEMs omit/alter alias activity class names between RESUMED and PAUSED.
+                            set.clear()
+                        }
+                    }
+                    if (set.isEmpty()) {
+                        closePackage(pkg, ts)
+                    }
+                }
+            }
+        }
+
+        // Handle any session still active at streamEndMs (e.g. currently open app at `now` or crossing midnight).
+        if (carryOpenAtRangeEnd && !isScreenOff && pkgSessionStart.isNotEmpty()) {
+            for ((pkg, start) in pkgSessionStart.entries) {
+                val capEnd = if (pkg == selfPackage || streamEndMs > rangeEnd) {
+                    streamEndMs
+                } else {
+                    minOf(streamEndMs, start + MAX_ORPHAN_OPEN_CARRY_MS)
+                }
+                if (capEnd > start) {
+                    emitInterval(pkg, start, capEnd)
+                }
+            }
+        }
+
+        val perAppTotals = LinkedHashMap<String, Long>()
+        val allMergedIntervals = ArrayList<Pair<Long, Long>>()
+        for ((pkg, rawList) in perAppIntervals) {
+            val merged = mergeIntervals(rawList)
+            var sum = 0L
+            for ((s, e) in merged) {
+                sum += (e - s)
+                allMergedIntervals.add(s to e)
+            }
+            if (sum >= MIN_MEANINGFUL_INTERVAL_MS) {
+                perAppTotals[pkg] = sum
+            }
+        }
+
+        val globalMerged = mergeIntervals(allMergedIntervals)
+        var totalWallMs = 0L
+        for ((s, e) in globalMerged) {
+            totalWallMs += (e - s)
+        }
+        totalWallMs = totalWallMs.coerceAtMost(rangeEnd - rangeStart)
+
+        return ComputedUsageResult(
+            perAppMs = perAppTotals,
+            totalScreenTimeMs = totalWallMs
+        )
+    }
+
+    internal fun mergeIntervals(intervals: List<Pair<Long, Long>>): List<Pair<Long, Long>> {
+        if (intervals.size <= 1) return intervals.filter { it.second > it.first }
+        val sorted = intervals.filter { it.second > it.first }.sortedBy { it.first }
+        if (sorted.isEmpty()) return emptyList()
+        val out = ArrayList<Pair<Long, Long>>(sorted.size)
+        var curStart = sorted[0].first
+        var curEnd = sorted[0].second
+        for (i in 1 until sorted.size) {
+            val (s, e) = sorted[i]
+            if (s <= curEnd) {
+                if (e > curEnd) curEnd = e
+            } else {
+                out.add(curStart to curEnd)
+                curStart = s
+                curEnd = e
+            }
+        }
+        out.add(curStart to curEnd)
+        return out
+    }
+
+    /**
+     * Bucketed fallback ONLY for days older than Android's retained UsageEvents history (~7–10 days).
+     * Deduplicates overlapping UsageStats buckets by (packageName, firstTimeStamp, lastTimeStamp)
+     * and requires the bucket midpoint to fall strictly inside [rangeStart, rangeEnd).
+     */
+    private fun queryOlderForegroundByBuckets(
         manager: UsageStatsManager,
-        launcherPackages: Set<String>,
-        intervalType: Int,
+        trackedPackages: Set<String>,
         rangeStart: Long,
         rangeEnd: Long
     ): Map<String, Long> {
         if (rangeEnd <= rangeStart) return emptyMap()
         val aggregated = LinkedHashMap<String, Long>()
+        val seenBuckets = HashSet<String>()
         val rawStats: List<UsageStats> = try {
-            manager.queryUsageStats(intervalType, rangeStart, rangeEnd) ?: emptyList()
+            manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, rangeStart, rangeEnd) ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
 
         for (stat in rawStats) {
             val pkg = stat.packageName ?: continue
-            if (pkg !in launcherPackages) continue
-            // Ignore buckets that ended strictly before our rangeStart.
-            if (stat.lastTimeStamp > 0L && stat.lastTimeStamp < rangeStart) continue
+            if (pkg !in trackedPackages) continue
+            val firstTs = stat.firstTimeStamp
+            val lastTs = stat.lastTimeStamp
+            if (lastTs <= rangeStart || firstTs >= rangeEnd) continue
+            val midpoint = firstTs + ((lastTs - firstTs) / 2L)
+            if (midpoint !in rangeStart until rangeEnd) continue
+            val bucketKey = "$pkg|$firstTs|$lastTs"
+            if (!seenBuckets.add(bucketKey)) continue
             val timeMs = stat.totalTimeInForeground.coerceAtLeast(0L)
-            if (timeMs <= 0L) continue
+            if (timeMs < MIN_MEANINGFUL_INTERVAL_MS) continue
             aggregated[pkg] = (aggregated[pkg] ?: 0L) + timeMs
         }
         return aggregated
     }
 
-    private fun queryRangeUsageMap(
+    private fun queryHybridRange(
         manager: UsageStatsManager,
-        launcherPackages: Set<String>,
+        cachedEvents: List<RawUsageEvent>,
+        earliestEventTs: Long?,
+        trackedPackages: Set<String>,
+        imePackages: Set<String>,
         rangeStart: Long,
         rangeEnd: Long,
-        preferEvents: Boolean
-    ): Map<String, Long> {
-        if (preferEvents) {
-            val byEvents = queryForegroundByEvents(manager, launcherPackages, rangeStart, rangeEnd)
-            if (byEvents.isNotEmpty()) return byEvents
+        streamEndMs: Long,
+        carryOpenAtStreamEnd: Boolean,
+        selfPackage: String
+    ): ComputedUsageResult {
+        if (rangeEnd <= rangeStart) return ComputedUsageResult(emptyMap(), 0L)
+        if (cachedEvents.isEmpty() || earliestEventTs == null) {
+            val bucketMap = queryOlderForegroundByBuckets(manager, trackedPackages, rangeStart, rangeEnd)
+            return ComputedUsageResult(
+                perAppMs = bucketMap,
+                totalScreenTimeMs = bucketMap.values.sum().coerceAtMost(rangeEnd - rangeStart)
+            )
         }
-        val spanDays = ((rangeEnd - rangeStart) / (24L * 60L * 60L * 1000L)).coerceAtLeast(1L)
-        val interval = when {
-            spanDays >= 21L -> UsageStatsManager.INTERVAL_WEEKLY
-            else -> UsageStatsManager.INTERVAL_DAILY
+        // Android always retains recent UsageEvents (at least today & past several days).
+        // Even if the user didn't unlock the phone between 00:00 and 08:00 AM today, UsageEvents is exact!
+        val recentFloorMs = startOfDayMs(streamEndMs, -2)
+        val effectiveEventFloor = minOf(startOfDayMs(earliestEventTs, 0), recentFloorMs)
+        if (effectiveEventFloor <= rangeStart) {
+            return computeAccurateUsageFromEvents(
+                events = cachedEvents,
+                trackedPackages = trackedPackages,
+                rangeStart = rangeStart,
+                rangeEnd = rangeEnd,
+                imePackages = imePackages,
+                carryOpenAtRangeEnd = carryOpenAtStreamEnd,
+                streamEndMs = streamEndMs,
+                selfPackage = selfPackage
+            )
         }
-        return queryForegroundByBuckets(manager, launcherPackages, interval, rangeStart, rangeEnd)
+        // Long range (e.g. Monthly 30d): use deduplicated daily buckets for days strictly before retained events,
+        // and exact UsageEvents from splitDay..rangeEnd.
+        if (effectiveEventFloor < rangeEnd) {
+            val splitDay = effectiveEventFloor.coerceIn(rangeStart, rangeEnd)
+            val olderMap = if (splitDay > rangeStart) {
+                queryOlderForegroundByBuckets(manager, trackedPackages, rangeStart, splitDay)
+            } else {
+                emptyMap()
+            }
+            val recentRes = if (rangeEnd > splitDay) {
+                computeAccurateUsageFromEvents(
+                    events = cachedEvents,
+                    trackedPackages = trackedPackages,
+                    rangeStart = splitDay,
+                    rangeEnd = rangeEnd,
+                    imePackages = imePackages,
+                    carryOpenAtRangeEnd = carryOpenAtStreamEnd,
+                    streamEndMs = streamEndMs,
+                    selfPackage = selfPackage
+                )
+            } else {
+                ComputedUsageResult(emptyMap(), 0L)
+            }
+            val combined = LinkedHashMap<String, Long>(olderMap)
+            for ((pkg, ms) in recentRes.perAppMs) {
+                combined[pkg] = (combined[pkg] ?: 0L) + ms
+            }
+            val total = (olderMap.values.sum() + recentRes.totalScreenTimeMs)
+                .coerceAtMost(rangeEnd - rangeStart)
+            return ComputedUsageResult(combined, total)
+        }
+
+        val bucketMap = queryOlderForegroundByBuckets(manager, trackedPackages, rangeStart, rangeEnd)
+        return ComputedUsageResult(
+            perAppMs = bucketMap,
+            totalScreenTimeMs = bucketMap.values.sum().coerceAtMost(rangeEnd - rangeStart)
+        )
     }
 
     fun autoSaveAndPruneReport(context: Context, snapshot: UsageReportSnapshot) {
@@ -387,7 +778,10 @@ internal object DigitalWellbeingUsage {
         }
 
         val pm = context.packageManager
-        val launcherPackages = resolveLauncherPackages(context)
+        val (homePackages, imePackages) = resolveExcludedHomeAndImePackages(context)
+        val trackedPackages = resolveTrackedPackages(context, homePackages, imePackages)
+        val selfPkg = context.packageName
+        val interactiveNow = isDeviceInteractiveAndUnlocked(context)
 
         val rangeStart = when (period) {
             UsagePeriod.DAILY -> startOfDayMs(now, 0)
@@ -395,11 +789,29 @@ internal object DigitalWellbeingUsage {
             UsagePeriod.MONTHLY -> startOfDayMs(now, -29)
         }
 
-        val preferEvents = period != UsagePeriod.MONTHLY
-        val currentMap = queryRangeUsageMap(manager, launcherPackages, rangeStart, now, preferEvents)
+        // Load one shared UsageEvents timeline covering 7-day trend + pre-midnight lookback
+        // (Android typically retains 7–10 days of granular UsageEvents).
+        val trendStart = startOfDayMs(now, -6)
+        val eventWindowStart = minOf(rangeStart, trendStart) - EVENT_LOOKBACK_MS
+        val clampedEventStart = maxOf(eventWindowStart, startOfDayMs(now, -14))
+        val rawEvents = loadRawUsageEvents(manager, clampedEventStart, now)
+        val earliestEventTs = rawEvents.firstOrNull()?.timestampMs
 
-        val apps = currentMap.entries
-            .filter { it.value > 0L }
+        val currentResult = queryHybridRange(
+            manager = manager,
+            cachedEvents = rawEvents,
+            earliestEventTs = earliestEventTs,
+            trackedPackages = trackedPackages,
+            imePackages = imePackages,
+            rangeStart = rangeStart,
+            rangeEnd = now,
+            streamEndMs = now,
+            carryOpenAtStreamEnd = interactiveNow,
+            selfPackage = selfPkg
+        )
+
+        val apps = currentResult.perAppMs.entries
+            .filter { it.value >= MIN_MEANINGFUL_INTERVAL_MS }
             .sortedByDescending { it.value }
             .map { (pkg, ms) ->
                 val label = try {
@@ -411,9 +823,10 @@ internal object DigitalWellbeingUsage {
                 AppUsageEntry(pkg, label, ms)
             }
 
-        val totalMs = apps.sumOf { it.foregroundTimeMs }
+        // Wall-clock merged screen time (prevents overlap double-counting, matches Digital Wellbeing)
+        val totalMs = currentResult.totalScreenTimeMs
 
-        // Apples-to-apples previous period query using the exact same launcher filter & method.
+        // Apples-to-apples previous period query using the exact same tracked-package filter & method.
         val prevStart = when (period) {
             UsagePeriod.DAILY -> startOfDayMs(now, -1)
             UsagePeriod.WEEKLY -> startOfDayMs(now, -13)
@@ -421,25 +834,39 @@ internal object DigitalWellbeingUsage {
         }
         val prevElapsedInWindow = (now - rangeStart).coerceAtLeast(60_000L)
         val prevEnd = minOf(rangeStart, prevStart + prevElapsedInWindow)
-        val prevMap = queryRangeUsageMap(
+        val prevResult = queryHybridRange(
             manager = manager,
-            launcherPackages = launcherPackages,
+            cachedEvents = rawEvents,
+            earliestEventTs = earliestEventTs,
+            trackedPackages = trackedPackages,
+            imePackages = imePackages,
             rangeStart = prevStart,
             rangeEnd = prevEnd,
-            preferEvents = period == UsagePeriod.DAILY
+            streamEndMs = now,
+            carryOpenAtStreamEnd = interactiveNow,
+            selfPackage = selfPkg
         )
-        val prevTotal = prevMap.values.sum()
-        val previousPeriodMs = if (prevTotal > 0L) prevTotal else null
+        val previousPeriodMs = if (prevResult.totalScreenTimeMs > 0L) prevResult.totalScreenTimeMs else null
 
-        // DST-safe 7-day trend using the same launcher-package filter.
+        // DST-safe 7-day trend computed from the exact same event stream (so today's bar == Daily total).
         val dayFormatter = SimpleDateFormat("EEE", Locale.getDefault())
         val trendList = mutableListOf<Pair<String, Long>>()
         for (offset in 6 downTo 0) {
             val dStart = startOfDayMs(now, -offset)
-            val dEnd = if (offset == 0) now else startOfDayMs(now, -(offset - 1)) - 1L
+            val dEnd = if (offset == 0) now else startOfDayMs(now, -(offset - 1))
             val label = dayFormatter.format(Date(dStart))
-            val dayMs = queryRangeUsageMap(manager, launcherPackages, dStart, dEnd, preferEvents = true)
-                .values.sum()
+            val dayMs = queryHybridRange(
+                manager = manager,
+                cachedEvents = rawEvents,
+                earliestEventTs = earliestEventTs,
+                trackedPackages = trackedPackages,
+                imePackages = imePackages,
+                rangeStart = dStart,
+                rangeEnd = dEnd,
+                streamEndMs = now,
+                carryOpenAtStreamEnd = interactiveNow,
+                selfPackage = selfPkg
+            ).totalScreenTimeMs
             trendList.add(label to dayMs)
         }
 
@@ -458,13 +885,14 @@ internal object DigitalWellbeingUsage {
 
     fun formatDurationShort(ms: Long): String {
         val safeMs = ms.coerceAtLeast(0L)
-        val totalMinutes = safeMs / 60_000L
+        if (safeMs < 1_000L) return "0m"
+        if (safeMs < 60_000L) return "<1m"
+        val totalMinutes = (safeMs + 30_000L) / 60_000L
         val hours = totalMinutes / 60L
         val mins = totalMinutes % 60L
         return when {
             hours > 0L && mins > 0L -> "${hours}h ${mins}m"
             hours > 0L -> "${hours}h"
-            totalMinutes == 0L && safeMs >= 1000L -> "<1m"
             else -> "${mins}m"
         }
     }
@@ -599,12 +1027,19 @@ fun AppUsagePage(accent: Color) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Screen Time",
-                    color = FocusPalette.TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Column {
+                    Text(
+                        text = "Screen Time",
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Exact UsageEvents · includes this app, excludes launcher & lock screen",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.5.sp
+                    )
+                }
                 IconButton(
                     onClick = { refreshTick++ },
                     enabled = !loading,
