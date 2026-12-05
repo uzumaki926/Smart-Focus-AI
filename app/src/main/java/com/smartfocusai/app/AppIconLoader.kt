@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -69,19 +72,20 @@ internal fun AppIconBadge(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val cached = AppIconCache.get(packageName)
-    val icon by produceState(initialValue = cached, key1 = packageName) {
-        if (value == null && packageName.isNotBlank()) {
-            value = withContext(Dispatchers.IO) {
+    var icon by remember(packageName) { mutableStateOf(AppIconCache.get(packageName)) }
+    LaunchedEffect(packageName) {
+        if (icon == null && packageName.isNotBlank()) {
+            icon = withContext(Dispatchers.IO) {
                 AppIconCache.loadOrNull(context.applicationContext, packageName)
             }
         }
     }
 
     val shape = RoundedCornerShape(cornerRadius)
-    if (icon != null) {
+    val currentIcon = icon
+    if (currentIcon != null) {
         Image(
-            bitmap = icon!!,
+            bitmap = currentIcon,
             contentDescription = appName,
             modifier = modifier
                 .size(size)

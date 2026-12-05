@@ -80,7 +80,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1999,14 +1998,18 @@ private fun AsyncChatThumbnail(
     maxDimPx: Int,
     modifier: Modifier = Modifier
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = path) {
-        value = withContext(Dispatchers.IO) {
+    var bitmap by remember(path, maxDimPx) { mutableStateOf<Bitmap?>(null) }
+    var isLoaded by remember(path, maxDimPx) { mutableStateOf(false) }
+    LaunchedEffect(path, maxDimPx) {
+        bitmap = withContext(Dispatchers.IO) {
             AiTutorStorage.decodeThumbnail(path, maxDimPx)
         }
+        isLoaded = true
     }
-    if (bitmap != null) {
+    val currentBitmap = bitmap
+    if (currentBitmap != null) {
         Image(
-            bitmap = bitmap!!.asImageBitmap(),
+            bitmap = currentBitmap.asImageBitmap(),
             contentDescription = "Attached photo",
             modifier = modifier
         )
@@ -2015,7 +2018,15 @@ private fun AsyncChatThumbnail(
             modifier = modifier.background(FocusPalette.Bg),
             contentAlignment = Alignment.Center
         ) {
-            Text("Image unavailable", color = FocusPalette.TextMuted, fontSize = 10.sp)
+            if (isLoaded) {
+                Text("Image unavailable", color = FocusPalette.TextMuted, fontSize = 10.sp)
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = FocusPalette.AccentCyan
+                )
+            }
         }
     }
 }
