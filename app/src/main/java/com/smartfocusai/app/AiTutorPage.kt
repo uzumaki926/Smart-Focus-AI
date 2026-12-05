@@ -171,6 +171,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
         private set
+    var createImageMode by mutableStateOf(false)
+    var createPdfMode by mutableStateOf(false)
     var imageGenEngine by mutableStateOf(GoogleCloudConnector.getPreferredImageEngine(appCtx))
         private set
     var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
@@ -705,14 +707,35 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val docText = selectedDocumentText
 
         val hasAttachment = !imagePath.isNullOrBlank() || !docText.isNullOrBlank()
-        if (question.isEmpty() && !hasAttachment) return
+        val existingChat = chats.firstOrNull { it.id == currentChatId }
+        val baseMessagesPreview = if (editIdx != null && existingChat != null) {
+            existingChat.messages.take(editIdx)
+        } else {
+            existingChat?.messages.orEmpty()
+        }
+        val lastAssistantMsg = baseMessagesPreview.lastOrNull { !it.isUser && it.text.isNotBlank() }
+
+        val pdfModeActive = createPdfMode
+        val imageModeActive = createImageMode
+        val emptyQuickPdf = question.isEmpty() && !hasAttachment && pdfModeActive && lastAssistantMsg != null
+
+        if (question.isEmpty() && !hasAttachment && !emptyQuickPdf) return
         if (loading || readingDocument || processingImage) return
 
-        // ONLY trigger AI image generation when the user EXPLICITLY asks to generate/create/draw an image.
-        val isExplicitImageGen = !hasAttachment && GuruIntentRouter.isExplicitImageGenerationRequest(question)
+        val effectiveQuestion = if (emptyQuickPdf) "Make a PDF of the previous answer" else question
+
+        // Instant in-chat PDF export for whole chat or follow-up ("iska pdf bana do" / "is chat ka pdf bana do")
+        val isWholeChatPdf = !hasAttachment && !imageModeActive &&
+            baseMessagesPreview.isNotEmpty() && GuruIntentRouter.isWholeChatPdfRequest(effectiveQuestion)
+        val isPrevAnswerPdf = !hasAttachment && !imageModeActive && !isWholeChatPdf &&
+            lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
+
+        // ONLY trigger AI image generation when user toggled Create Image OR explicitly asked to generate/create/draw an image.
+        val isExplicitImageGen = !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf &&
+            (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        if (!isExplicitImageGen && !isProviderSavedConnected(provider.id)) {
+        if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !isProviderSavedConnected(provider.id)) {
             statusMessage = "Please add and save an API key in Settings first."
             screen = "settings"
             return
@@ -725,19 +748,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val geminiKeyCopy = savedKeys["gemini"].orEmpty()
         val openAiKeyCopy = savedKeys["openai"].orEmpty()
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
-            question,
+            effectiveQuestion,
             hasAttachedDocument = !docText.isNullOrBlank(),
             hasAttachedImage = !imagePath.isNullOrBlank()
         )
         val shouldAttachWebImages = autoWebImagesEnabled
-        val wantsPdf = GuruIntentRouter.isPdfExportRequest(question)
-        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(question)
+        val wantsPdf = pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)
+        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(effectiveQuestion)
         val selectedEngine = imageGenEngine
 
-        val existingChat = chats.firstOrNull { it.id == currentChatId }
         val chat = existingChat ?: GuruChat(
             id = UUID.randomUUID().toString(),
-            title = buildChatTitle(question, imagePath, docName),
+            title = buildChatTitle(effectiveQuestion, imagePath, docName),
             updatedAt = System.currentTimeMillis(),
             messages = emptyList()
         ).also { currentChatId = it.id }
@@ -750,7 +772,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val baseMessages = if (editIdx != null) chat.messages.take(editIdx) else chat.messages
 
         val updatedMessages = baseMessages + GuruChatMessage(
-            text = question,
+            text = effectiveQuestion,
             isUser = true,
             imagePath = imagePath,
             imageMimeType = imageMime,
@@ -760,7 +782,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val updatedChat = chat.copy(
             title = if (editIdx == 0 || chat.messages.isEmpty()) {
-                buildChatTitle(question, imagePath, docName)
+                buildChatTitle(effectiveQuestion, imagePath, docName)
             } else {
                 chat.title
             },
@@ -788,13 +810,67 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         selectedDocumentName = null
         selectedDocumentText = null
         editingMessageIndex = null
+        createImageMode = false
+        createPdfMode = false
         loading = true
         statusMessage = ""
+
+        if (isWholeChatPdf || isPrevAnswerPdf) {
+            loadingStage = "Creating PDF..."
+            val snapshotForChat = chat.copy(messages = baseMessages)
+            val prevMsg = lastAssistantMsg
+            viewModelScope.launch {
+                val pdfOut = withContext(Dispatchers.IO) {
+                    val res = if (isWholeChatPdf || prevMsg == null) {
+                        GuruPdfGenerator.createChatTranscriptPdf(appCtx, snapshotForChat)
+                    } else {
+                        val titleFromPrevUser = baseMessages
+                            .dropLastWhile { !it.isUser }
+                            .lastOrNull()?.text?.take(56)
+                            ?.ifBlank { chatTitleHint }
+                            ?: chatTitleHint
+                        GuruPdfGenerator.createNotesPdf(
+                            context = appCtx,
+                            title = titleFromPrevUser.ifBlank { "Study Notes" },
+                            markdownBody = prevMsg.text,
+                            localImagePaths = listOfNotNull(prevMsg.imagePath),
+                            remoteImages = prevMsg.webImages.take(2),
+                            sources = prevMsg.webSources
+                        )
+                    }
+                    if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
+                    val file = res.getOrThrow()
+                    val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
+                        .getOrDefault("Downloads/SmartFocusAI/${file.name}")
+                    Result.success(file to savedWhere)
+                }
+                val latestChat = chats.firstOrNull { it.id == targetChatId }
+                if (pdfOut.isSuccess && latestChat != null) {
+                    val (file, savedWhere) = pdfOut.getOrThrow()
+                    val label = if (isWholeChatPdf) "full chat" else "previous answer"
+                    val finalChat = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + GuruChatMessage(
+                            text = "Here is the PDF of the **$label** (saved to `$savedWhere`).",
+                            isUser = false,
+                            pdfFilePath = file.absolutePath,
+                            pdfTitle = file.name
+                        )
+                    )
+                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                } else if (pdfOut.isFailure) {
+                    statusMessage = "PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}"
+                }
+                loading = false
+                loadingStage = "Thinking..."
+            }
+            return
+        }
 
         if (isExplicitImageGen) {
             loadingStage = "Generating AI image..."
             viewModelScope.launch {
-                val cleanPrompt = GuruIntentRouter.extractImageGenerationPrompt(question)
+                val cleanPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
                 val genRes = withContext(Dispatchers.IO) {
                     GuruImageGenerator.generate(
                         context = appCtx,
@@ -846,7 +922,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 customEndpoint = customEndpoint,
                 tavilyKey = tavilyKeyCopy,
                 conversation = updatedMessages,
-                userQuestion = question,
+                userQuestion = effectiveQuestion,
                 titleHint = chatTitleHint,
                 runAutoWeb = shouldAutoWeb,
                 fetchRealImages = shouldAttachWebImages,
@@ -1207,29 +1283,6 @@ fun AiTutorPage(
         }
     }
 
-    val exportChatToPdfAction: (GuruChat?) -> Unit = { target ->
-        if (target == null || target.messages.isEmpty()) {
-            Toast.makeText(context, "Start a chat first to export PDF.", Toast.LENGTH_SHORT).show()
-        } else {
-            uiScope.launch {
-                Toast.makeText(context, "Generating PDF...", Toast.LENGTH_SHORT).show()
-                val res = withContext(Dispatchers.IO) {
-                    val pdfRes = GuruPdfGenerator.createChatTranscriptPdf(context, target)
-                    if (pdfRes.isFailure) return@withContext Result.failure<Pair<File, String>>(pdfRes.exceptionOrNull()!!)
-                    val f = pdfRes.getOrThrow()
-                    val saved = GuruPdfGenerator.saveFileToDownloads(context, f, "application/pdf").getOrDefault(f.name)
-                    Result.success(f to saved)
-                }
-                if (res.isSuccess) {
-                    val (f, saved) = res.getOrThrow()
-                    Toast.makeText(context, "PDF saved to $saved", Toast.LENGTH_LONG).show()
-                    GuruPdfGenerator.openFileExternally(context, f, "application/pdf")
-                } else {
-                    Toast.makeText(context, "PDF error: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
     var showApiKeys by remember { mutableStateOf(false) }
     var showTavilyKey by remember { mutableStateOf(false) }
     var expandAllProviders by remember { mutableStateOf(false) }
@@ -1357,7 +1410,6 @@ fun AiTutorPage(
                         "documents" -> "Read Documents"
                         "web_search" -> "Web Search"
                         "connectors" -> "Connectors & Cloud"
-                        "image_studio" -> "AI Image Studio"
                         "history" -> "Chat History"
                         else -> ""
                     },
@@ -1532,7 +1584,7 @@ fun AiTutorPage(
                             ) {
                                 TutorFeatureCard(
                                     title = "Chat with AI",
-                                    subtitle = "Ask & solve doubts",
+                                    subtitle = "Doubts, photos, PDF & images",
                                     icon = Icons.AutoMirrored.Filled.Send,
                                     gradientColors = listOf(Color(0xFF3B1D7A), Color(0xFF1D1638)),
                                     borderColor = accent.copy(alpha = 0.55f),
@@ -1592,42 +1644,24 @@ fun AiTutorPage(
                                 )
                             }
 
-                            Row(
+                            TutorFeatureCard(
+                                title = "Connectors",
+                                subtitle = if (vm.isGoogleDriveConnected) {
+                                    vm.googleAccountEmail.ifBlank { "15 GB Google Drive Connected" }
+                                } else {
+                                    "15 GB Google Drive, Keep & Slides"
+                                },
+                                icon = Icons.Default.Extension,
+                                gradientColors = listOf(Color(0xFF0A3A52), Color(0xFF0E1D33)),
+                                borderColor = FocusPalette.Cyan.copy(alpha = 0.6f),
+                                iconBg = FocusPalette.CyanDeep,
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                TutorFeatureCard(
-                                    title = "Connectors",
-                                    subtitle = if (vm.isGoogleDriveConnected) {
-                                        vm.googleAccountEmail.ifBlank { "15 GB Drive Connected" }
-                                    } else {
-                                        "15 GB Drive, Keep & Slides"
-                                    },
-                                    icon = Icons.Default.Extension,
-                                    gradientColors = listOf(Color(0xFF0A3A52), Color(0xFF0E1D33)),
-                                    borderColor = FocusPalette.Cyan.copy(alpha = 0.6f),
-                                    iconBg = FocusPalette.CyanDeep,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        vm.refreshConnectorState()
-                                        vm.statusMessage = ""
-                                        vm.screen = "connectors"
-                                    }
-                                )
-                                TutorFeatureCard(
-                                    title = "Image Studio",
-                                    subtitle = "Generate & download art",
-                                    icon = Icons.Default.Image,
-                                    gradientColors = listOf(Color(0xFF4A2511), Color(0xFF211626)),
-                                    borderColor = FocusPalette.Amber.copy(alpha = 0.55f),
-                                    iconBg = FocusPalette.Amber,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        vm.statusMessage = ""
-                                        vm.screen = "image_studio"
-                                    }
-                                )
-                            }
+                                onClick = {
+                                    vm.refreshConnectorState()
+                                    vm.statusMessage = ""
+                                    vm.screen = "connectors"
+                                }
+                            )
                         }
                     }
 
@@ -2763,28 +2797,11 @@ fun AiTutorPage(
             "connectors" -> {
                 GuruConnectorsScreen(
                     vm = vm,
-                    accent = accent,
                     onOpenSettings = {
                         vm.tavilyStatusMessage = ""
                         vm.statusMessage = ""
                         vm.screen = "settings"
-                    },
-                    onOpenImageStudio = {
-                        vm.statusMessage = ""
-                        vm.screen = "image_studio"
-                    },
-                    onExportLatestChatPdf = {
-                        val target = vm.chats.firstOrNull { it.id == vm.currentChatId } ?: vm.chats.firstOrNull()
-                        exportChatToPdfAction(target)
                     }
-                )
-            }
-
-            "image_studio" -> {
-                GuruImageStudioScreen(
-                    vm = vm,
-                    accent = accent,
-                    onUploadFileToDrive = uploadFileToDriveAction
                 )
             }
 
@@ -2849,14 +2866,6 @@ fun AiTutorPage(
 
                         Spacer(Modifier.weight(1f))
 
-                        if (currentChat != null && currentChat.messages.isNotEmpty()) {
-                            IconButton(
-                                onClick = { exportChatToPdfAction(currentChat) },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Export Chat PDF", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
-                            }
-                        }
                         IconButton(
                             onClick = {
                                 vm.refreshConnectorState()
@@ -3155,13 +3164,15 @@ fun AiTutorPage(
                         }
                     }
 
+                    val hasPrevAiReply = currentChat?.messages?.any { !it.isUser && it.text.isNotBlank() } == true
                     val canSend = !vm.loading && !vm.readingDocument && !vm.processingImage && (
                         vm.messageInput.isNotBlank() ||
                             !vm.selectedImagePath.isNullOrBlank() ||
-                            !vm.selectedDocumentText.isNullOrBlank()
+                            !vm.selectedDocumentText.isNullOrBlank() ||
+                            (vm.createPdfMode && hasPrevAiReply)
                         )
 
-                    // Compact quick-controls strip: Auto Web Search · Real Web Images · Image Studio · Connectors
+                    // Compact quick-controls strip inside chat: Auto Web · Web Photos · Create Image · Create PDF · Connectors
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3214,19 +3225,53 @@ fun AiTutorPage(
                             }
                         }
 
+                        val genImgOn = vm.createImageMode
                         Surface(
-                            color = FocusPalette.Surface,
+                            color = if (genImgOn) FocusPalette.Violet.copy(alpha = 0.25f) else FocusPalette.Surface,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.45f)),
-                            modifier = Modifier.clickable { vm.screen = "image_studio" }
+                            border = BorderStroke(1.dp, if (genImgOn) FocusPalette.Violet else FocusPalette.Violet.copy(alpha = 0.4f)),
+                            modifier = Modifier.clickable {
+                                vm.createImageMode = !genImgOn
+                                if (vm.createImageMode) vm.createPdfMode = false
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(12.dp))
-                                Text("Generate Image", color = FocusPalette.Violet, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = if (genImgOn) Color.White else FocusPalette.Violet, modifier = Modifier.size(12.dp))
+                                Text(
+                                    text = if (genImgOn) "Image · ON" else "Create Image",
+                                    color = if (genImgOn) Color.White else FocusPalette.Violet,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        val pdfOn = vm.createPdfMode
+                        Surface(
+                            color = if (pdfOn) FocusPalette.Rose.copy(alpha = 0.22f) else FocusPalette.Surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (pdfOn) FocusPalette.Rose else FocusPalette.Rose.copy(alpha = 0.4f)),
+                            modifier = Modifier.clickable {
+                                vm.createPdfMode = !pdfOn
+                                if (vm.createPdfMode) vm.createImageMode = false
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = if (pdfOn) Color.White else FocusPalette.Rose, modifier = Modifier.size(12.dp))
+                                Text(
+                                    text = if (pdfOn) "PDF · ON" else "Create PDF",
+                                    color = if (pdfOn) Color.White else FocusPalette.Rose,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
 
@@ -3323,7 +3368,15 @@ fun AiTutorPage(
                             onValueChange = { vm.messageInput = it },
                             modifier = Modifier.weight(1f),
                             textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.5.sp, lineHeight = 22.sp),
-                            placeholder = { Text("Message AI Tutor...", fontSize = 15.sp) },
+                            placeholder = {
+                                val hint = when {
+                                    vm.createImageMode -> "Describe the image to generate..."
+                                    vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
+                                    vm.createPdfMode -> "Enter topic for PDF notes..."
+                                    else -> "Message AI Tutor..."
+                                }
+                                Text(hint, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { vm.sendMessage() }),
@@ -3346,8 +3399,12 @@ fun AiTutorPage(
                             modifier = Modifier
                                 .size(40.dp)
                                 .background(
-                                    if (canSend) Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
-                                    else Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border)),
+                                    when {
+                                        !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
+                                        vm.createImageMode -> Brush.linearGradient(listOf(FocusPalette.Violet, FocusPalette.Pink))
+                                        vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
+                                        else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
+                                    },
                                     CircleShape
                                 )
                         ) {

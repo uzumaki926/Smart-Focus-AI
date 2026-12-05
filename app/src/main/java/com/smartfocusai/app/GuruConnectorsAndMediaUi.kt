@@ -519,7 +519,7 @@ internal fun GeneratedLocalImageCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(14.dp))
                 Text(
-                    text = "AI Generated · ${engineLabel.ifBlank { "Image Studio" }}",
+                    text = "AI Generated · ${engineLabel.ifBlank { "AI Tutor" }}",
                     color = FocusPalette.TextSecondary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold
@@ -832,16 +832,12 @@ internal fun MiniActionChip(
  * - Auto Web Search & Real Web Images connector
  * - Google Keep Notes connector
  * - Google Slides connector
- * - AI Image Generator connector
- * - PDF Study Notes exporter
+ * - AI Image Engine preference (used directly inside AI Chat)
  */
 @Composable
 internal fun GuruConnectorsScreen(
     vm: AiTutorViewModel,
-    accent: Color,
-    onOpenSettings: () -> Unit,
-    onOpenImageStudio: () -> Unit,
-    onExportLatestChatPdf: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1138,7 +1134,29 @@ internal fun GuruConnectorsScreen(
                             }
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MiniActionChip(
+                                icon = Icons.Default.Download,
+                                label = "Offline Backup (JSON)",
+                                tint = FocusPalette.TextSecondary,
+                                onClick = {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val f = GoogleCloudConnector.exportLocalBackupFile(context, vm.chats).getOrThrow()
+                                            GuruPdfGenerator.saveFileToDownloads(context, f, "application/json")
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            if (res.isSuccess) "Saved to ${res.getOrThrow()}" else "Export failed",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            )
                             TextButton(
                                 onClick = {
                                     GoogleCloudConnector.signOut(context)
@@ -1436,14 +1454,14 @@ internal fun GuruConnectorsScreen(
             }
         }
 
-        // 5. AI IMAGE GENERATOR CONNECTOR
+        // 5. AI IMAGE ENGINE (MERGED INTO AI CHAT)
         item {
             ConnectorSectionCard(
-                title = "AI Image Generator",
-                subtitle = "Runs ONLY when you explicitly ask (“generate image” / “photo banao”) or use Studio",
+                title = "AI Image Engine (In-Chat)",
+                subtitle = "Merged into AI Chat — ask “photo banao” or tap “Create Image” above the chat box",
                 icon = Icons.Default.Image,
                 tint = FocusPalette.Violet,
-                badgeText = "ACTIVE",
+                badgeText = "BUILT-IN",
                 badgeColor = FocusPalette.Violet
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1471,56 +1489,6 @@ internal fun GuruConnectorsScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(2.dp))
-                    Button(
-                        onClick = onOpenImageStudio,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent),
-                        shape = RoundedCornerShape(11.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open AI Image Studio", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // 6. PDF DOCUMENT EXPORTER
-        item {
-            ConnectorSectionCard(
-                title = "PDF Study Notes Generator",
-                subtitle = "A4 multi-page PDFs with formula cards, diagrams & citations → Downloads/SmartFocusAI",
-                icon = Icons.Default.PictureAsPdf,
-                tint = FocusPalette.Rose,
-                badgeText = "BUILT-IN",
-                badgeColor = FocusPalette.Emerald
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniActionChip(
-                        icon = Icons.Default.PictureAsPdf,
-                        label = "Export Latest Chat as PDF",
-                        tint = FocusPalette.Rose,
-                        onClick = onExportLatestChatPdf
-                    )
-                    MiniActionChip(
-                        icon = Icons.Default.Download,
-                        label = "Offline Backup (JSON)",
-                        tint = FocusPalette.TextSecondary,
-                        onClick = {
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    val f = GoogleCloudConnector.exportLocalBackupFile(context, vm.chats).getOrThrow()
-                                    GuruPdfGenerator.saveFileToDownloads(context, f, "application/json")
-                                }
-                                Toast.makeText(
-                                    context,
-                                    if (res.isSuccess) "Saved to ${res.getOrThrow()}" else "Export failed",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    )
                 }
             }
         }
@@ -1608,177 +1576,6 @@ private fun ConnectorToggleRow(
                 uncheckedTrackColor = FocusPalette.Card
             )
         )
-    }
-}
-
-/** Dedicated AI Image Generator Studio screen with presets, download to Gallery & Drive upload. */
-@Composable
-internal fun GuruImageStudioScreen(
-    vm: AiTutorViewModel,
-    accent: Color,
-    onUploadFileToDrive: (File, String, String) -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var prompt by remember { mutableStateOf("") }
-    var selectedStyle by remember { mutableStateOf("Default") }
-    var selectedRatio by remember { mutableStateOf("1:1") }
-    var generating by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf("") }
-    var lastResult by remember { mutableStateOf<GeneratedImageResult?>(null) }
-
-    val styles = listOf("Default", "Realistic Photo", "Clean Illustration", "Digital Art", "Minimal Poster", "3D Render", "Watercolor")
-    val ratios = listOf(
-        Triple("1:1", 1024, 1024),
-        Triple("16:9", 1280, 720),
-        Triple("4:5", 896, 1120)
-    )
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
-    ) {
-        item {
-            Surface(
-                color = FocusPalette.Surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Describe the image you want to create", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Engine: ${vm.imageGenEngine.label} · For real topic photos, ask in AI Chat instead.",
-                        color = FocusPalette.TextMuted,
-                        fontSize = 11.sp
-                    )
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        placeholder = { Text("e.g., Futuristic calm study desk at sunset, rain outside window, warm lamp", fontSize = 12.5.sp) },
-                        minLines = 3,
-                        maxLines = 5,
-                        colors = connectorTextFieldColors(),
-                        shape = RoundedCornerShape(13.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Text("Style", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        styles.forEach { st ->
-                            val active = st == selectedStyle
-                            Surface(
-                                color = if (active) FocusPalette.Violet.copy(alpha = 0.25f) else FocusPalette.Card,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, if (active) FocusPalette.Violet else FocusPalette.Border),
-                                modifier = Modifier.clickable { selectedStyle = st }
-                            ) {
-                                Text(
-                                    text = st,
-                                    color = if (active) Color.White else FocusPalette.TextSecondary,
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Size:", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                        ratios.forEach { (label, _, _) ->
-                            val active = label == selectedRatio
-                            Surface(
-                                color = if (active) FocusPalette.Cyan.copy(alpha = 0.2f) else FocusPalette.Card,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (active) FocusPalette.Cyan else FocusPalette.Border),
-                                modifier = Modifier.clickable { selectedRatio = label }
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (active) FocusPalette.Cyan else FocusPalette.TextSecondary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Button(
-                        enabled = !generating && prompt.isNotBlank(),
-                        onClick = {
-                            val dims = ratios.firstOrNull { it.first == selectedRatio } ?: ratios.first()
-                            generating = true
-                            errorMsg = ""
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    GuruImageGenerator.generate(
-                                        context = context,
-                                        prompt = prompt,
-                                        preferredEngine = vm.imageGenEngine,
-                                        geminiApiKey = vm.savedKeys["gemini"].orEmpty(),
-                                        openAiApiKey = vm.savedKeys["openai"].orEmpty(),
-                                        styleHint = selectedStyle,
-                                        width = dims.second,
-                                        height = dims.third
-                                    )
-                                }
-                                generating = false
-                                if (res.isSuccess) {
-                                    lastResult = res.getOrThrow()
-                                } else {
-                                    errorMsg = res.exceptionOrNull()?.message ?: "Could not generate image."
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = accent),
-                        shape = RoundedCornerShape(13.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    ) {
-                        if (generating) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Generating Image...", fontWeight = FontWeight.Bold)
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Generate Image", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (errorMsg.isNotBlank()) {
-            item {
-                Surface(
-                    color = FocusPalette.Rose.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(errorMsg, color = FocusPalette.Rose, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
-                }
-            }
-        }
-
-        lastResult?.let { generated ->
-            item {
-                GeneratedLocalImageCard(
-                    localPath = generated.localPath,
-                    engineLabel = generated.engineLabel,
-                    caption = prompt,
-                    isDriveConnected = vm.isGoogleDriveConnected,
-                    onUploadFileToDrive = onUploadFileToDrive
-                )
-            }
-        }
     }
 }
 

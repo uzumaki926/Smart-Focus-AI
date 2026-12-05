@@ -109,6 +109,34 @@ internal object GuruIntentRouter {
     fun isPdfExportRequest(prompt: String): Boolean =
         pdfRequestPatterns.any { it.containsMatchIn(prompt.trim()) }
 
+    fun isWholeChatPdfRequest(prompt: String): Boolean {
+        val clean = prompt.trim().lowercase()
+        if (!isPdfExportRequest(clean) && !clean.contains("pdf")) return false
+        return Regex("""\b(whole|entire|full|all|complete|this|is|iss|puri|poori|saari|sari)\s+(chat|conversation|transcript|baat|baatcheet|notes)\b""").containsMatchIn(clean) ||
+            Regex("""\b(chat|conversation)\s+(ka|ki|ko)\s+pdf\b""").containsMatchIn(clean) ||
+            Regex("""(पूरी|इस)\s*(चैट|बातचीत)\s*(का|की)\s*(पीडीएफ|pdf)""").containsMatchIn(clean)
+    }
+
+    /**
+     * Returns true when user wants to turn the *previous* AI reply into a PDF
+     * (e.g. "iska pdf bana do", "pdf bana do", "convert this to pdf") rather than asking
+     * for a brand-new topic ("photosynthesis ka pdf bana do").
+     */
+    fun isPreviousAnswerPdfRequest(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (!isPdfExportRequest(clean) && !clean.equals("pdf", ignoreCase = true)) return false
+        if (isWholeChatPdfRequest(clean)) return false
+        val remainder = clean.lowercase()
+            .replace(
+                Regex("""\b(please|pls|plz|bhai|sir|guru|ji|now|ab|abhi|iska|isaka|isska|eska|iski|is|iss|ye|yeh|upar|uper|wale|wala|pichle|last|previous|above|this|that|its|it|the|a|an|me|my|as|to|of|into|answer|reply|response|explanation|notes|note|message|content|text|make|create|generate|export|save|give|convert|download|send|turn|pdf|file|bana|banao|bnado|bna|bnao|banaiye|banaye|do|de|bhejo|karo|kar|karna|chahiye|ka|ki|ke|ko|in|for)\b"""),
+                " "
+            )
+            .replace(Regex("""(इसका|इसकी|इस|ऊपर|पिछले|जवाब|उत्तर|का|की|को|पीडीएफ|बना|बनाओ|बनाइए|दो|दे|डाउनलोड|भेजो|करो)"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}]"""), "")
+            .trim()
+        return remainder.isEmpty()
+    }
+
     fun isSlidesExportRequest(prompt: String): Boolean =
         slidesRequestPatterns.any { it.containsMatchIn(prompt.trim()) }
 

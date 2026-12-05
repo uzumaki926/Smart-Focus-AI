@@ -300,6 +300,7 @@ internal fun requestAiProvider(
                 "Avoid noisy raw LaTeX text clutter inside normal sentences; for important standalone formulas, place them on their own `$$ ... $$` line so they display inside a clean Formula Card.\n" +
                 "- For numerical problems, follow a crisp flow: **Given** → **Formula** → **Step-by-step calculation** → **Final Answer**.\n" +
                 "- Visual diagrams rule: When explaining a concrete science, geography, history, biology, physics, anatomy, or real-world topic where a REAL web photo or textbook diagram helps (e.g. total internal reflection / purn antarik parvartan, photosynthesis, human heart, prism dispersion, water cycle, solar system), append 1 short hidden tag on its own final line using clean English Wikipedia/Wikimedia keywords: `[WEB_IMAGE: concise English diagram query]`. The app automatically strips that tag and shows real web images (never AI-generated). Omit the tag for greetings, pure math arithmetic, or abstract text-only edits.\n" +
+                "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when the user asks for a PDF, and into a 16:9 Google Slides (.pptx) deck when they ask for slides. So NEVER say you cannot create/generate a PDF or Slides — directly write crisp, well-structured `##` heading notes ready for the file.\n" +
                 "- If a photo is attached, inspect it carefully and explain step-by-step. If a document is attached, ground your answer strictly in the document text." +
                 webBlock
 

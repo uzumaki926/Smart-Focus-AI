@@ -81,6 +81,20 @@ class GuruNewFeaturesTest {
         assertTrue(GuruIntentRouter.isPdfExportRequest("पीडीएफ बना दो"))
         assertFalse(GuruIntentRouter.isPdfExportRequest("explain Newton's laws"))
 
+        // Previous-answer vs whole-chat vs brand-new-topic PDF classification
+        assertTrue(GuruIntentRouter.isPreviousAnswerPdfRequest("iska pdf bana do"))
+        assertTrue(GuruIntentRouter.isPreviousAnswerPdfRequest("pdf bana do"))
+        assertTrue(GuruIntentRouter.isPreviousAnswerPdfRequest("convert this to pdf"))
+        assertTrue(GuruIntentRouter.isPreviousAnswerPdfRequest("पीडीएफ बना दो"))
+        assertFalse(GuruIntentRouter.isPreviousAnswerPdfRequest("Newton's laws ka pdf bana do"))
+        assertFalse(GuruIntentRouter.isPreviousAnswerPdfRequest("create a pdf on photosynthesis"))
+        assertFalse(GuruIntentRouter.isPreviousAnswerPdfRequest("is chat ka pdf bana do"))
+
+        assertTrue(GuruIntentRouter.isWholeChatPdfRequest("is chat ka pdf bana do"))
+        assertTrue(GuruIntentRouter.isWholeChatPdfRequest("export full chat as pdf"))
+        assertTrue(GuruIntentRouter.isWholeChatPdfRequest("puri chat ka pdf do"))
+        assertFalse(GuruIntentRouter.isWholeChatPdfRequest("iska pdf bana do"))
+
         assertTrue(GuruIntentRouter.isSlidesExportRequest("make google slides on photosynthesis"))
         assertTrue(GuruIntentRouter.isSlidesExportRequest("iska ppt banao"))
         assertTrue(GuruIntentRouter.isSlidesExportRequest("slides bana do"))
