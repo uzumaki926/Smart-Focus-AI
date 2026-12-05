@@ -70,7 +70,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -255,18 +254,22 @@ private fun WebImageCardItem(
     onDriveUpload: () -> Unit
 ) {
     val context = LocalContext.current
-    val loadState by produceState<Pair<Boolean, Bitmap?>>(initialValue = true to WebImageBitmapCache.get(webImg.imageUrl), key1 = webImg.imageUrl) {
+    var loadState by remember(webImg.imageUrl) {
+        val cached = WebImageBitmapCache.get(webImg.imageUrl)
+        mutableStateOf(if (cached != null) (false to cached) else (true to null))
+    }
+    LaunchedEffect(webImg.imageUrl) {
         val cached = WebImageBitmapCache.get(webImg.imageUrl)
         if (cached != null) {
-            value = false to cached
-            return@produceState
+            loadState = false to cached
+            return@LaunchedEffect
         }
         val bmp = withContext(Dispatchers.IO) {
             val bytes = GuruImageGenerator.fetchImageBytes(webImg.imageUrl, readTimeoutMs = 12_000)
             bytes?.let { GuruImageGenerator.decodeBoundedBitmap(it, 820) }
         }
         if (bmp != null) WebImageBitmapCache.put(webImg.imageUrl, bmp)
-        value = false to bmp
+        loadState = false to bmp
     }
 
     val (loading, bitmap) = loadState
@@ -377,9 +380,10 @@ private fun WebImageZoomDialog(
     onDriveUpload: () -> Unit
 ) {
     val context = LocalContext.current
-    val bmp by produceState<Bitmap?>(initialValue = WebImageBitmapCache.get(webImg.imageUrl), key1 = webImg.imageUrl) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
+    var bmp by remember(webImg.imageUrl) { mutableStateOf(WebImageBitmapCache.get(webImg.imageUrl)) }
+    LaunchedEffect(webImg.imageUrl) {
+        if (bmp == null) {
+            bmp = withContext(Dispatchers.IO) {
                 GuruImageGenerator.fetchImageBytes(webImg.imageUrl)?.let {
                     GuruImageGenerator.decodeBoundedBitmap(it, 1400)
                 }
@@ -500,8 +504,9 @@ internal fun GeneratedLocalImageCard(
     val scope = rememberCoroutineScope()
     var zoomed by remember { mutableStateOf(false) }
 
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = localPath) {
-        value = withContext(Dispatchers.IO) { AiTutorStorage.decodeThumbnail(localPath, 1080) }
+    var bmp by remember(localPath) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(localPath) {
+        bmp = withContext(Dispatchers.IO) { AiTutorStorage.decodeThumbnail(localPath, 1080) }
     }
 
     Surface(
