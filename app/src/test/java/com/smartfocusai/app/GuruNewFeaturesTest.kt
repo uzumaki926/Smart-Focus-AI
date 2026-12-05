@@ -411,4 +411,87 @@ class GuruNewFeaturesTest {
         assertEquals(DeviceLoadLevel.HIGH, InstalledAiAppBridge.classifyDeviceLoad(1 * gb, 8 * gb, false).level)
         assertEquals(DeviceLoadLevel.HIGH, InstalledAiAppBridge.classifyDeviceLoad(4 * gb, 8 * gb, true).level)
     }
+
+    @Test
+    fun phoneAiChatRankingPrefersChatGptFiltersImageOnlyAppsAndExtractsCleanReply() {
+        val installed = setOf(
+            "com.google.android.apps.bard",
+            "com.openai.chatgpt",
+            "com.canva.editor",
+            "ai.leonardo.leonardo",
+            "com.anthropic.claude",
+            "com.microsoft.copilot"
+        )
+
+        // Chat & PDF prefer ChatGPT #1 and NEVER include image-only studios (Canva / Leonardo)
+        val chatRank = InstalledAiAppBridge.rankInstalledSpecsForTask(installed, DelegationTaskType.CHAT)
+        assertEquals("com.openai.chatgpt", chatRank.first())
+        assertEquals("com.google.android.apps.bard", chatRank[1])
+        assertFalse(chatRank.contains("com.canva.editor"))
+        assertFalse(chatRank.contains("ai.leonardo.leonardo"))
+
+        val pdfRank = InstalledAiAppBridge.rankInstalledSpecsForTask(installed, DelegationTaskType.PDF)
+        assertEquals("com.openai.chatgpt", pdfRank.first())
+        assertFalse(pdfRank.contains("com.canva.editor"))
+
+        // When ChatGPT hits its limit, Gemini automatically moves to #1 for Chat
+        val chatAfterLimit = InstalledAiAppBridge.rankInstalledSpecsForTask(
+            installedPackages = installed,
+            taskType = DelegationTaskType.CHAT,
+            limitedPackages = setOf("com.openai.chatgpt")
+        )
+        assertEquals("com.google.android.apps.bard", chatAfterLimit.first())
+
+        // Image mode keeps Canva/Leonardo and excludes chat-only Claude
+        val imgRank = InstalledAiAppBridge.rankInstalledSpecsForTask(installed, DelegationTaskType.IMAGE)
+        assertTrue(imgRank.contains("com.canva.editor"))
+        assertFalse(imgRank.contains("com.anthropic.claude"))
+
+        // Route mode parsing defaults safely to API_WITH_PHONE_FALLBACK
+        assertEquals(AiChatRouteMode.API_WITH_PHONE_FALLBACK, AiChatRouteMode.fromId(null))
+        assertEquals(AiChatRouteMode.PHONE_AI, AiChatRouteMode.fromId("phone_ai"))
+        assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("api_only"))
+
+        // Prompt formatting for CHAT / PDF / IMAGE
+        assertEquals("Explain photosynthesis", InstalledAiAppBridge.formatPromptForTask("Explain photosynthesis", DelegationTaskType.CHAT))
+        assertTrue(InstalledAiAppBridge.formatPromptForTask("Photosynthesis", DelegationTaskType.PDF).contains("Markdown"))
+        assertTrue(InstalledAiAppBridge.formatPromptForTask("a blue dragon", DelegationTaskType.IMAGE).startsWith("Generate a high-quality image"))
+
+        // Login / CAPTCHA & generating signals
+        assertTrue(InstalledAiAppBridge.isLoginOrCaptchaScreenText("Verify you are human"))
+        assertTrue(InstalledAiAppBridge.isLoginOrCaptchaScreenText("Continue with Google"))
+        assertFalse(InstalledAiAppBridge.isLoginOrCaptchaScreenText("Newton's first law explains inertia."))
+        assertTrue(InstalledAiAppBridge.isStillGeneratingSignal(listOf("ChatGPT", "Stop generating")))
+        assertFalse(InstalledAiAppBridge.isStillGeneratingSignal(listOf("ChatGPT", "Copy", "Share")))
+
+        // Reply extraction drops baseline text, user prompt echo, UI chrome, and nested duplicates
+        val baseline = setOf("ChatGPT", "Previous old answer from earlier.", "Message ChatGPT")
+        val visible = listOf(
+            "ChatGPT",
+            "Previous old answer from earlier.",
+            "What is Ohm's law?",
+            "Ohm's law states that V = I × R, where V is voltage, I is current, and R is resistance.",
+            "V = I × R", // nested child substring of the paragraph above -> must be deduped!
+            "For example, a 2A current through a 5Ω resistor produces 10V.",
+            "Copy",
+            "Good response",
+            "ChatGPT can make mistakes. Check important info.",
+            "12:45 PM"
+        )
+        val extracted = InstalledAiAppBridge.extractAssistantReplyFromNodes(
+            visibleTexts = visible,
+            baselineTexts = baseline,
+            sentPrompt = "What is Ohm's law?",
+            displayPrompt = "What is Ohm's law?",
+            targetAppName = "ChatGPT"
+        )
+        assertTrue(extracted.contains("Ohm's law states that V = I × R"))
+        assertTrue(extracted.contains("2A current through a 5Ω resistor produces 10V"))
+        assertFalse(extracted.contains("Previous old answer"))
+        assertFalse(extracted.contains("can make mistakes"))
+        assertFalse(extracted.contains("Good response"))
+        assertFalse(extracted.contains("12:45 PM"))
+        // Ensure nested child snippet wasn't duplicated as its own paragraph
+        assertEquals(2, extracted.split("\n\n").size)
+    }
 }

@@ -119,11 +119,16 @@
                 <data android:scheme="com.smartfocusai.app" />
             </intent-filter>
 
-            <!-- Receive images shared back from installed AI apps (Gemini, ChatGPT, Copilot, etc.) -->
+            <!-- Receive images or text replies shared back from installed AI apps (ChatGPT, Gemini, Copilot, etc.) -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
 
         </activity>

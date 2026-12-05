@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
@@ -57,11 +58,13 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -175,6 +178,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var createPdfMode by mutableStateOf(false)
     var imageGenEngine by mutableStateOf(GoogleCloudConnector.getPreferredImageEngine(appCtx))
+        private set
+    var chatRouteMode by mutableStateOf(InstalledAiAppBridge.getChatRouteMode(appCtx))
+        private set
+    var seamlessCoverEnabled by mutableStateOf(InstalledAiAppBridge.isSeamlessCoverEnabled(appCtx))
+        private set
+    var primaryChatAiLabel by mutableStateOf(
+        InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT)
+            .firstOrNull { !it.isLimited }?.displayName
+            ?: ""
+    )
         private set
     var pendingFlashDelegation by mutableStateOf<PendingFlashDelegation?>(null)
     var activeDelegationUi by mutableStateOf<ActiveAiDelegationSession?>(InstalledAiAppBridge.getActiveSession())
@@ -737,7 +750,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         // Check if user is asking to improve/redo the previous generated image ("nahi aur badhiya banao", "dusre ai se banao")
         val lastChatDelegation = activeDelegationUi?.takeIf { existingChat != null && it.chatId == existingChat.id }
-        val prevMsgWasGeneratedImg = lastAssistantMsg?.isGeneratedImage == true || lastChatDelegation != null
+        val prevMsgWasGeneratedImg = lastAssistantMsg?.isGeneratedImage == true ||
+            lastChatDelegation?.taskType == DelegationTaskType.IMAGE
         val isImageRefinement = !hasAttachment && !pdfModeActive && !isWholeChatPdf && !isPrevAnswerPdf &&
             prevMsgWasGeneratedImg && InstalledAiAppBridge.isImageRefinementRequest(effectiveQuestion)
 
@@ -749,8 +763,21 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
         val providerConnected = isProviderSavedConnected(provider.id)
-        if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !providerConnected) {
-            statusMessage = "Please add and save an API key in Settings first."
+        val routeMode = chatRouteMode
+        val hasInstalledChatAi = InstalledAiAppBridge.discoverInstalledAiApps(
+            appCtx,
+            taskType = DelegationTaskType.CHAT
+        ).any { !it.isLimited }
+        val canRouteChatViaPhoneAi = imagePath.isNullOrBlank() && hasInstalledChatAi && (
+            routeMode == AiChatRouteMode.PHONE_AI ||
+                (routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK && !providerConnected)
+            )
+        if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canRouteChatViaPhoneAi) {
+            statusMessage = if (routeMode == AiChatRouteMode.PHONE_AI) {
+                "No available AI app found on phone (install ChatGPT/Gemini or reset limits, or add an API key in Settings)."
+            } else {
+                "Please add an API key in Settings (or install ChatGPT/Gemini on your phone to chat free)."
+            }
             screen = "settings"
             return
         }
@@ -769,7 +796,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val shouldAttachWebImages = autoWebImagesEnabled
         val wantsPdf = pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)
         val wantsSlides = GuruIntentRouter.isSlidesExportRequest(effectiveQuestion)
-        val selectedEngine = imageGenEngine
+        // When user explicitly selected Phone AI mode in chat box, route images via Phone AI apps too!
+        val selectedEngine = if (routeMode == AiChatRouteMode.PHONE_AI) {
+            ImageGenEngine.PHONE_AI_APPS
+        } else {
+            imageGenEngine
+        }
 
         val chat = existingChat ?: GuruChat(
             id = UUID.randomUUID().toString(),
@@ -1006,6 +1038,78 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
+        // Direct Phone AI route for Chat & PDF (ChatGPT preferred #1 — zero API key load!)
+        if (canRouteChatViaPhoneAi) {
+            val taskType = if (wantsPdf) DelegationTaskType.PDF else DelegationTaskType.CHAT
+            val contextualPrompt = InstalledAiAppBridge.buildConversationAwarePrompt(
+                previousMessages = baseMessages,
+                currentQuestion = effectiveQuestion,
+                docName = docName,
+                docText = docText
+            )
+            val reason = if (!providerConnected && routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK) {
+                "No API key saved — answering automatically via installed Phone AI (ChatGPT preferred)."
+            } else {
+                ""
+            }
+            loadingStage = if (wantsPdf) "Preparing PDF via Phone AI..." else "Connecting to Phone AI..."
+            viewModelScope.launch {
+                val started = prepareFlashDelegationIfAvailable(
+                    chatId = targetChatId,
+                    userPrompt = effectiveQuestion,
+                    displayPrompt = effectiveQuestion,
+                    fullImagePrompt = contextualPrompt,
+                    attemptNumber = 1,
+                    isRefinement = false,
+                    reasonBanner = reason,
+                    taskType = taskType,
+                    pdfTitleHint = chatTitleHint
+                )
+                if (started) {
+                    loading = false
+                    loadingStage = "Thinking..."
+                    return@launch
+                }
+                if (providerConnected && apiKey.isNotBlank()) {
+                    // All phone AI apps reached limit -> gracefully fall back to user's saved API key!
+                    statusMessage = "Phone AI apps limit full — using your saved API key instead."
+                    val outcome = executeEnrichedAiTurn(
+                        targetChatId = targetChatId,
+                        providerId = provider.id,
+                        apiKey = apiKey,
+                        model = model,
+                        customEndpoint = customEndpoint,
+                        tavilyKey = tavilyKeyCopy,
+                        geminiApiKey = geminiKeyCopy,
+                        openAiApiKey = openAiKeyCopy,
+                        preferredImageEngine = selectedEngine,
+                        conversation = updatedMessages,
+                        userQuestion = effectiveQuestion,
+                        titleHint = chatTitleHint,
+                        runAutoWeb = shouldAutoWeb,
+                        fetchRealImages = shouldAttachWebImages,
+                        wantsPdf = wantsPdf,
+                        wantsSlides = wantsSlides
+                    )
+                    val latestChat = chats.firstOrNull { it.id == targetChatId }
+                    if (outcome.isSuccess && latestChat != null) {
+                        val finalChat = latestChat.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latestChat.messages + outcome.getOrThrow()
+                        )
+                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                    } else if (outcome.isFailure) {
+                        statusMessage = "Failed: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
+                    }
+                } else {
+                    statusMessage = "All installed AI apps are limited or unavailable. Reset limits or add an API key in Settings."
+                }
+                loading = false
+                loadingStage = "Thinking..."
+            }
+            return
+        }
+
         loadingStage = if (shouldAutoWeb) "Searching the web..." else "Thinking..."
         viewModelScope.launch {
             val outcome = executeEnrichedAiTurn(
@@ -1035,11 +1139,60 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
                 statusMessage = ""
             } else if (outcome.isFailure) {
-                statusMessage = "Failed to get response: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
+                val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
+                // Automatic Phone AI backup if user's API key failed (quota/invalid/network)
+                val tryPhoneBackup = routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK && imagePath.isNullOrBlank()
+                val backedUp = if (tryPhoneBackup) {
+                    val taskType = if (wantsPdf) DelegationTaskType.PDF else DelegationTaskType.CHAT
+                    val contextualPrompt = InstalledAiAppBridge.buildConversationAwarePrompt(
+                        previousMessages = baseMessages,
+                        currentQuestion = effectiveQuestion,
+                        docName = docName,
+                        docText = docText
+                    )
+                    prepareFlashDelegationIfAvailable(
+                        chatId = targetChatId,
+                        userPrompt = effectiveQuestion,
+                        displayPrompt = effectiveQuestion,
+                        fullImagePrompt = contextualPrompt,
+                        attemptNumber = 1,
+                        isRefinement = false,
+                        reasonBanner = "API key failed (${errMsg.take(64)}) — switching to Phone AI automatically!",
+                        taskType = taskType,
+                        pdfTitleHint = chatTitleHint,
+                        autoFromApiFailure = true
+                    )
+                } else {
+                    false
+                }
+                statusMessage = if (backedUp) {
+                    "API key failed — answering via installed Phone AI..."
+                } else {
+                    "Failed to get response: $errMsg"
+                }
             }
             loading = false
             loadingStage = "Thinking..."
         }
+    }
+
+    fun updateChatRouteMode(mode: AiChatRouteMode) {
+        chatRouteMode = mode
+        InstalledAiAppBridge.setChatRouteMode(appCtx, mode)
+        refreshDetectedChatAiName()
+    }
+
+    fun updateSeamlessCoverEnabled(enabled: Boolean) {
+        seamlessCoverEnabled = enabled
+        InstalledAiAppBridge.setSeamlessCoverEnabled(appCtx, enabled)
+    }
+
+    fun refreshDetectedChatAiName() {
+        primaryChatAiLabel = InstalledAiAppBridge
+            .discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT)
+            .firstOrNull { !it.isLimited }
+            ?.displayName
+            .orEmpty()
     }
 
     private suspend fun prepareFlashDelegationIfAvailable(
@@ -1052,17 +1205,53 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         excludePackages: Set<String> = emptySet(),
         preferPreinstalled: Boolean = false,
         reasonBanner: String = "",
-        triedPackages: List<String> = emptyList()
+        triedPackages: List<String> = emptyList(),
+        taskType: DelegationTaskType = DelegationTaskType.IMAGE,
+        pdfTitleHint: String = "",
+        autoFromApiFailure: Boolean = false
     ): Boolean {
         val (installed, loadInfo) = withContext(Dispatchers.IO) {
-            InstalledAiAppBridge.discoverInstalledAiApps(appCtx) to InstalledAiAppBridge.readDeviceLoadInfo(appCtx)
+            InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = taskType) to
+                InstalledAiAppBridge.readDeviceLoadInfo(appCtx)
         }
         if (installed.isEmpty()) return false
         val picked = InstalledAiAppBridge.selectNextAvailableApp(
             installedApps = installed,
             excludePackages = excludePackages,
-            preferPreinstalled = preferPreinstalled
+            preferPreinstalled = preferPreinstalled,
+            taskType = taskType
         ) ?: return false
+
+        // When Accessibility + Overlay are BOTH active (Seamless No-Open Mode), launch straight
+        // behind our live Smart Focus AI processing cover (which displays the RAM load warning,
+        // live stage status, Show App, Switch AI, and Cancel) — zero jarring external app switch!
+        if (InstalledAiAppBridge.canRunSeamlessCover(appCtx)) {
+            val session = InstalledAiAppBridge.startSession(
+                chatId = chatId,
+                displayPrompt = displayPrompt.ifBlank { fullImagePrompt },
+                fullImagePrompt = fullImagePrompt.ifBlank { displayPrompt },
+                targetApp = picked,
+                attemptNumber = attemptNumber,
+                triedPackages = triedPackages,
+                taskType = taskType,
+                pdfTitleHint = pdfTitleHint,
+                useSeamlessCover = true
+            )
+            activeDelegationUi = session
+            lastDelegatedPkgByChat[chatId] = picked.packageName
+            val launchRes = InstalledAiAppBridge.launchInstalledAiApp(
+                context = appCtx,
+                targetApp = picked,
+                visualPrompt = fullImagePrompt.ifBlank { displayPrompt },
+                taskType = taskType,
+                pdfTitleHint = pdfTitleHint,
+                showSeamlessCover = true
+            )
+            if (launchRes.isSuccess) return true
+            // Launch failed — fall back to trying the next installed app via Flash dialog
+            InstalledAiAppBridge.clearSession()
+            activeDelegationUi = null
+        }
 
         pendingFlashDelegation = PendingFlashDelegation(
             chatId = chatId,
@@ -1075,7 +1264,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             isRefinement = isRefinement,
             loadInfo = loadInfo,
             reasonBanner = reasonBanner,
-            triedPackages = triedPackages
+            triedPackages = triedPackages,
+            taskType = taskType,
+            pdfTitleHint = pdfTitleHint,
+            autoFromApiFailure = autoFromApiFailure
         )
         return true
     }
@@ -1087,25 +1279,36 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (chosenApp.isLimited) {
             InstalledAiAppBridge.clearAppLimit(appCtx, chosenApp.packageName)
         }
+        val useCover = InstalledAiAppBridge.canRunSeamlessCover(appCtx)
         val session = InstalledAiAppBridge.startSession(
             chatId = pending.chatId,
             displayPrompt = pending.displayPrompt,
             fullImagePrompt = pending.fullImagePrompt,
             targetApp = chosenApp,
             attemptNumber = pending.attemptNumber,
-            triedPackages = pending.triedPackages
+            triedPackages = pending.triedPackages,
+            taskType = pending.taskType,
+            pdfTitleHint = pending.pdfTitleHint,
+            useSeamlessCover = useCover
         )
         activeDelegationUi = session
         lastDelegatedPkgByChat[pending.chatId] = chosenApp.packageName
         statusMessage = ""
 
-        val launchRes = InstalledAiAppBridge.launchInstalledAiApp(appCtx, chosenApp, pending.fullImagePrompt)
+        val launchRes = InstalledAiAppBridge.launchInstalledAiApp(
+            context = appCtx,
+            targetApp = chosenApp,
+            visualPrompt = pending.fullImagePrompt,
+            taskType = pending.taskType,
+            pdfTitleHint = pending.pdfTitleHint,
+            showSeamlessCover = useCover
+        )
         if (launchRes.isFailure) {
-            // If launching this app failed, automatically rotate to next installed AI app or built-in
             val next = InstalledAiAppBridge.rotateAfterLimit(
                 context = appCtx,
                 limitedPackage = chosenApp.packageName,
-                alreadyTried = session.triedPackages.toSet()
+                alreadyTried = session.triedPackages.toSet(),
+                taskType = pending.taskType
             )
             if (next != null) {
                 viewModelScope.launch {
@@ -1118,13 +1321,19 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         isRefinement = pending.isRefinement,
                         excludePackages = (session.triedPackages + chosenApp.packageName).toSet(),
                         reasonBanner = "${chosenApp.displayName} open nahi ho paya — switching to ${next.displayName}.",
-                        triedPackages = session.triedPackages
+                        triedPackages = session.triedPackages,
+                        taskType = pending.taskType,
+                        pdfTitleHint = pending.pdfTitleHint
                     )
                 }
             } else {
                 InstalledAiAppBridge.clearSession()
                 activeDelegationUi = null
-                runBuiltInImageFallback(pending.chatId, pending.displayPrompt, pending.fullImagePrompt)
+                if (pending.taskType == DelegationTaskType.IMAGE) {
+                    runBuiltInImageFallback(pending.chatId, pending.displayPrompt, pending.fullImagePrompt)
+                } else {
+                    statusMessage = "Could not open any installed AI app. Please retry or check API key in Settings."
+                }
             }
         }
     }
@@ -1138,7 +1347,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         pendingFlashDelegation = null
         InstalledAiAppBridge.clearSession()
         activeDelegationUi = null
-        runBuiltInImageFallback(pending.chatId, pending.displayPrompt, pending.fullImagePrompt)
+        if (pending.taskType == DelegationTaskType.IMAGE) {
+            runBuiltInImageFallback(pending.chatId, pending.displayPrompt, pending.fullImagePrompt)
+        }
     }
 
     fun reopenActiveDelegatedApp(): Boolean {
@@ -1147,7 +1358,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return false
         }
         val appInfo = InstalledAiAppInfo(packageName = session.targetPackage, displayName = session.targetAppName)
-        val res = InstalledAiAppBridge.launchInstalledAiApp(appCtx, appInfo, session.fullImagePrompt)
+        val res = InstalledAiAppBridge.launchInstalledAiApp(
+            context = appCtx,
+            targetApp = appInfo,
+            visualPrompt = session.fullImagePrompt,
+            taskType = session.taskType,
+            pdfTitleHint = session.pdfTitleHint,
+            showSeamlessCover = false // User explicitly clicked Re-open to inspect/paste/save
+        )
         if (res.isFailure) {
             statusMessage = res.exceptionOrNull()?.message ?: "Could not re-open ${session.targetAppName}."
             return false
@@ -1165,8 +1383,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val next = InstalledAiAppBridge.rotateAfterLimit(
             context = appCtx,
             limitedPackage = oldPkg,
-            alreadyTried = session.triedPackages.toSet()
+            alreadyTried = session.triedPackages.toSet(),
+            taskType = session.taskType
         )
+        refreshDetectedChatAiName()
         if (next != null) {
             InstalledAiAppBridge.clearSession()
             activeDelegationUi = null
@@ -1180,17 +1400,23 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     isRefinement = session.attemptNumber > 1,
                     excludePackages = (session.triedPackages + oldPkg).toSet(),
                     reasonBanner = "$oldName ki limit aa gayi — automatically switching to ${next.displayName}!",
-                    triedPackages = session.triedPackages
+                    triedPackages = session.triedPackages,
+                    taskType = session.taskType,
+                    pdfTitleHint = session.pdfTitleHint
                 )
-                if (!ok) {
+                if (!ok && session.taskType == DelegationTaskType.IMAGE) {
                     runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
                 }
             }
         } else {
             InstalledAiAppBridge.clearSession()
             activeDelegationUi = null
-            statusMessage = "Sabhi installed AI apps ki limit full hai — built-in AI se image bana rahe hain..."
-            runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+            if (session.taskType == DelegationTaskType.IMAGE) {
+                statusMessage = "Sabhi installed AI apps ki limit full hai — built-in AI se image bana rahe hain..."
+                runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+            } else {
+                fallbackActiveChatToApiIfPossible(session)
+            }
         }
     }
 
@@ -1201,12 +1427,227 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         InstalledAiAppBridge.clearSession()
         activeDelegationUi = null
-        runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+        if (session.taskType == DelegationTaskType.IMAGE) {
+            runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+        } else {
+            fallbackActiveChatToApiIfPossible(session)
+        }
+    }
+
+    fun hasActiveProviderApiKey(): Boolean {
+        val p = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
+        return isProviderSavedConnected(p.id) && savedKeys[p.id].orEmpty().isNotBlank()
+    }
+
+    fun fallbackActiveChatDelegationToApiKey() {
+        val session = InstalledAiAppBridge.getActiveSession() ?: run {
+            activeDelegationUi = null
+            return
+        }
+        InstalledAiAppBridge.clearSession()
+        activeDelegationUi = null
+        fallbackActiveChatToApiIfPossible(session)
+    }
+
+    private fun fallbackActiveChatToApiIfPossible(session: ActiveAiDelegationSession) {
+        val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
+        val apiKey = savedKeys[provider.id].orEmpty()
+        if (!isProviderSavedConnected(provider.id) || apiKey.isBlank()) {
+            statusMessage = "Sabhi installed AI apps ki limit full hai. Limits reset karein ya Settings mein API key add karein."
+            return
+        }
+        val targetChat = chats.firstOrNull { it.id == session.chatId } ?: return
+        val model = savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel }
+        val customEndpoint = savedCustomUrl
+        val tavilyKeyCopy = savedTavilyKey
+        val geminiKeyCopy = savedKeys["gemini"].orEmpty()
+        val openAiKeyCopy = savedKeys["openai"].orEmpty()
+        val wantsPdf = session.taskType == DelegationTaskType.PDF
+
+        loading = true
+        loadingStage = if (wantsPdf) "Creating PDF via API key..." else "Answering via API key..."
+        statusMessage = ""
+        viewModelScope.launch {
+            val outcome = executeEnrichedAiTurn(
+                targetChatId = targetChat.id,
+                providerId = provider.id,
+                apiKey = apiKey,
+                model = model,
+                customEndpoint = customEndpoint,
+                tavilyKey = tavilyKeyCopy,
+                geminiApiKey = geminiKeyCopy,
+                openAiApiKey = openAiKeyCopy,
+                preferredImageEngine = imageGenEngine,
+                conversation = targetChat.messages,
+                userQuestion = session.displayPrompt,
+                titleHint = session.pdfTitleHint.ifBlank { targetChat.title },
+                runAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(session.displayPrompt, false, false),
+                fetchRealImages = autoWebImagesEnabled,
+                wantsPdf = wantsPdf,
+                wantsSlides = false
+            )
+            val latest = chats.firstOrNull { it.id == targetChat.id }
+            if (outcome.isSuccess && latest != null) {
+                val updated = latest.copy(
+                    updatedAt = System.currentTimeMillis(),
+                    messages = latest.messages + outcome.getOrThrow()
+                )
+                updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetChat.id })
+            } else if (outcome.isFailure) {
+                statusMessage = "API fallback failed: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
+            }
+            loading = false
+            loadingStage = "Thinking..."
+        }
     }
 
     fun dismissActiveDelegation() {
+        AiDelegationOverlayManager.hide(appCtx)
         InstalledAiAppBridge.clearSession()
         activeDelegationUi = null
+    }
+
+    fun consumePendingDeliveredResult() {
+        val delivered = InstalledAiAppBridge.pendingDeliveredResult ?: return
+        InstalledAiAppBridge.pendingDeliveredResult = null
+        activeDelegationUi = InstalledAiAppBridge.getActiveSession()
+
+        when (delivered.taskType) {
+            DelegationTaskType.IMAGE -> {
+                val uri = delivered.imageUri ?: return
+                importResolvedDelegatedImage(
+                    uri = uri,
+                    targetChatId = delivered.chatId,
+                    appName = delivered.appName,
+                    displayPrompt = delivered.displayPrompt,
+                    rotatedFromAppName = delivered.rotatedFromAppName
+                )
+            }
+
+            DelegationTaskType.CHAT, DelegationTaskType.PDF -> {
+                val text = delivered.replyText?.trim().orEmpty()
+                if (text.isEmpty()) return
+                appendDeliveredTextOrPdf(
+                    targetChatId = delivered.chatId,
+                    taskType = delivered.taskType,
+                    appName = delivered.appName,
+                    replyText = text,
+                    pdfTitleHint = delivered.pdfTitleHint.ifBlank { delivered.displayPrompt.take(56) },
+                    rotatedFromAppName = delivered.rotatedFromAppName
+                )
+            }
+        }
+    }
+
+    fun importDelegatedTextReply(rawReply: String, fromExternalShare: Boolean = false) {
+        val cleaned = rawReply.trim()
+        if (cleaned.isEmpty()) {
+            statusMessage = "Clipboard is empty — copy the reply from your AI app first."
+            return
+        }
+        val session = InstalledAiAppBridge.getActiveSession()
+        if (session == null) {
+            if (fromExternalShare) {
+                // No active delegation -> drop shared text into composer so user can ask AI Tutor about it!
+                if (currentChatId == null) createNewChat()
+                messageInput = cleaned
+                screen = "chat"
+            }
+            return
+        }
+        if (cleaned == session.outboundPromptSent.trim()) {
+            statusMessage = "Clipboard still holds your sent prompt — copy the AI app's answer first."
+            return
+        }
+        InstalledAiAppBridge.clearSession()
+        activeDelegationUi = null
+        appendDeliveredTextOrPdf(
+            targetChatId = session.chatId,
+            taskType = if (session.taskType == DelegationTaskType.PDF) DelegationTaskType.PDF else DelegationTaskType.CHAT,
+            appName = session.targetAppName,
+            replyText = cleaned,
+            pdfTitleHint = session.pdfTitleHint.ifBlank { session.displayPrompt.take(56) },
+            rotatedFromAppName = session.rotatedFromAppName
+        )
+    }
+
+    private fun appendDeliveredTextOrPdf(
+        targetChatId: String,
+        taskType: DelegationTaskType,
+        appName: String,
+        replyText: String,
+        pdfTitleHint: String,
+        rotatedFromAppName: String?
+    ) {
+        val latestChat = chats.firstOrNull { it.id == targetChatId } ?: return
+        val prefix = rotatedFromAppName?.let {
+            "*($it limit reached — auto-switched to $appName)*\n\n"
+        }.orEmpty()
+        val bodyWithBadge = "${prefix}${replyText}\n\n*— Answered via $appName (Phone AI)*"
+
+        if (taskType == DelegationTaskType.PDF) {
+            loading = true
+            loadingStage = "Building A4 PDF from $appName notes..."
+            statusMessage = ""
+            val safeTitle = pdfTitleHint.trim().ifBlank { latestChat.title.ifBlank { "Study Notes" } }
+            viewModelScope.launch {
+                val pdfOut = withContext(Dispatchers.IO) {
+                    val res = GuruPdfGenerator.createNotesPdf(
+                        context = appCtx,
+                        title = safeTitle,
+                        markdownBody = replyText,
+                        localImagePaths = emptyList(),
+                        remoteImages = emptyList(),
+                        sources = emptyList()
+                    )
+                    if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
+                    val file = res.getOrThrow()
+                    val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
+                        .getOrDefault("Downloads/SmartFocusAI/${file.name}")
+                    Result.success(file to savedWhere)
+                }
+                val freshChat = chats.firstOrNull { it.id == targetChatId }
+                if (freshChat != null) {
+                    val msg = if (pdfOut.isSuccess) {
+                        val (file, savedWhere) = pdfOut.getOrThrow()
+                        GuruChatMessage(
+                            text = "${prefix}Your PDF **\"$safeTitle\"** is ready (generated via **$appName** — saved to `$savedWhere`).\n\n$replyText",
+                            isUser = false,
+                            pdfFilePath = file.absolutePath,
+                            pdfTitle = safeTitle,
+                            imageEngineLabel = "Via $appName (Phone AI)"
+                        )
+                    } else {
+                        GuruChatMessage(
+                            text = bodyWithBadge + "\n\n*(PDF build error: ${pdfOut.exceptionOrNull()?.message})*",
+                            isUser = false,
+                            imageEngineLabel = "Via $appName (Phone AI)"
+                        )
+                    }
+                    updateAndPersistChats(
+                        listOf(freshChat.copy(updatedAt = System.currentTimeMillis(), messages = freshChat.messages + msg)) +
+                            chats.filterNot { it.id == targetChatId }
+                    )
+                    currentChatId = targetChatId
+                    screen = "chat"
+                }
+                loading = false
+                loadingStage = "Thinking..."
+            }
+        } else {
+            val updated = latestChat.copy(
+                updatedAt = System.currentTimeMillis(),
+                messages = latestChat.messages + GuruChatMessage(
+                    text = bodyWithBadge,
+                    isUser = false,
+                    imageEngineLabel = "Via $appName (Phone AI)"
+                )
+            )
+            updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetChatId })
+            currentChatId = targetChatId
+            screen = "chat"
+            statusMessage = ""
+        }
     }
 
     fun tryAutoDetectDelegatedImage(onNeedManualPicker: () -> Unit) {
@@ -1229,6 +1670,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun syncActiveDelegationOnResume() {
+        refreshDetectedChatAiName()
+        // First consume any result auto-captured by AppBlockerService!
+        if (InstalledAiAppBridge.pendingDeliveredResult != null) {
+            consumePendingDeliveredResult()
+            return
+        }
         val session = InstalledAiAppBridge.getActiveSession()
         activeDelegationUi = session
         if (session == null) return
@@ -1238,13 +1685,20 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             InstalledAiAppBridge.clearSession()
             activeDelegationUi = null
             if (!loading) {
-                runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+                if (session.taskType == DelegationTaskType.IMAGE) {
+                    runBuiltInImageFallback(session.chatId, session.displayPrompt, session.fullImagePrompt)
+                } else {
+                    fallbackActiveChatToApiIfPossible(session)
+                }
             }
             return
         }
 
-        // If MediaStore read access is already granted, auto-import any newly saved image from the AI app
-        if (InstalledAiAppBridge.hasMediaImagesPermission(appCtx) && !processingImage) {
+        // If MediaStore read access is already granted for IMAGE tasks, auto-import newest saved image
+        if (session.taskType == DelegationTaskType.IMAGE &&
+            InstalledAiAppBridge.hasMediaImagesPermission(appCtx) &&
+            !processingImage
+        ) {
             viewModelScope.launch {
                 val newestUri = withContext(Dispatchers.IO) {
                     InstalledAiAppBridge.findNewestExternalImageSince(appCtx, session.startedAtMs)
@@ -1260,11 +1714,26 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val session = InstalledAiAppBridge.getActiveSession()
         val targetChatId = session?.chatId ?: currentChatId
         if (targetChatId == null) {
-            // No open chat yet -> fall back to attaching as user image input in a fresh chat
             createNewChat()
             attachGalleryUri(uri)
             return
         }
+        importResolvedDelegatedImage(
+            uri = uri,
+            targetChatId = targetChatId,
+            appName = session?.targetAppName ?: "Installed AI App",
+            displayPrompt = session?.displayPrompt?.takeIf { it.isNotBlank() } ?: "your request",
+            rotatedFromAppName = session?.rotatedFromAppName
+        )
+    }
+
+    private fun importResolvedDelegatedImage(
+        uri: Uri,
+        targetChatId: String,
+        appName: String,
+        displayPrompt: String,
+        rotatedFromAppName: String?
+    ) {
         if (processingImage) return
         processingImage = true
         statusMessage = ""
@@ -1277,9 +1746,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 val (localPath, mime) = saved.getOrThrow()
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
                 if (latestChat != null) {
-                    val appName = session?.targetAppName ?: "Installed AI App"
-                    val promptLabel = session?.displayPrompt?.takeIf { it.isNotBlank() } ?: "your request"
-                    val rotatedPrefix = session?.rotatedFromAppName?.let {
+                    val rotatedPrefix = rotatedFromAppName?.let {
                         "*($it limit reached — auto-switched to $appName)*\n\n"
                     }.orEmpty()
                     val caption = buildString {
@@ -1287,7 +1754,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         append("Here is your generated image via **")
                         append(appName)
                         append("** for **")
-                        append(promptLabel.take(120))
+                        append(displayPrompt.take(120))
                         append("**.\n\n*Agar aur badhiya chahiye to likhein: “nahi aur badhiya banao” ya “dusre AI se banao”.*")
                     }
                     val updatedChat = latestChat.copy(
@@ -1299,7 +1766,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             imageMimeType = mime,
                             isGeneratedImage = true,
                             imageEngineLabel = "Via $appName (Phone App)",
-                            imagePromptUsed = session?.displayPrompt ?: promptLabel
+                            imagePromptUsed = displayPrompt
                         )
                     )
                     updateAndPersistChats(listOf(updatedChat) + chats.filterNot { it.id == targetChatId })
@@ -1744,8 +2211,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
         val providerConnected = isProviderSavedConnected(provider.id)
-        if (!isExplicitImageGen && !providerConnected) {
-            statusMessage = "Please add and save an API key in Settings first."
+        val routeMode = chatRouteMode
+        val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
+        val hasInstalledChatAi = InstalledAiAppBridge.discoverInstalledAiApps(
+            appCtx,
+            taskType = DelegationTaskType.CHAT
+        ).any { !it.isLimited }
+        val usePhoneAiForChat = !isExplicitImageGen && !hasImg && hasInstalledChatAi && (
+            routeMode == AiChatRouteMode.PHONE_AI ||
+                (routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK && !providerConnected)
+            )
+        if (!isExplicitImageGen && !providerConnected && !usePhoneAiForChat) {
+            statusMessage = "Please add an API key in Settings (or install ChatGPT/Gemini on your phone)."
             return
         }
 
@@ -1755,7 +2232,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val tavilyKeyCopy = savedTavilyKey
         val geminiKeyCopy = savedKeys["gemini"].orEmpty()
         val openAiKeyCopy = savedKeys["openai"].orEmpty()
-        val selectedEngine = imageGenEngine
+        val selectedEngine = if (routeMode == AiChatRouteMode.PHONE_AI) {
+            ImageGenEngine.PHONE_AI_APPS
+        } else {
+            imageGenEngine
+        }
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
         val shouldAttachWebImages = autoWebImagesEnabled
 
@@ -1769,6 +2250,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         loading = true
         loadingStage = when {
             isExplicitImageGen -> "Generating AI image..."
+            usePhoneAiForChat -> "Connecting to Phone AI..."
             shouldAutoWeb -> "Searching the web..."
             else -> "Thinking..."
         }
@@ -1776,6 +2258,36 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val targetId = targetChat.id
 
         viewModelScope.launch {
+            if (usePhoneAiForChat) {
+                val lastUserMsg = targetChat.messages[lastUserIdx]
+                val contextualPrompt = InstalledAiAppBridge.buildConversationAwarePrompt(
+                    previousMessages = targetChat.messages.take(lastUserIdx),
+                    currentQuestion = lastQuestion,
+                    docName = lastUserMsg.documentName,
+                    docText = lastUserMsg.documentText
+                )
+                val started = prepareFlashDelegationIfAvailable(
+                    chatId = targetId,
+                    userPrompt = lastQuestion,
+                    displayPrompt = lastQuestion,
+                    fullImagePrompt = contextualPrompt,
+                    attemptNumber = 2,
+                    isRefinement = true,
+                    taskType = if (wantsPdf) DelegationTaskType.PDF else DelegationTaskType.CHAT,
+                    pdfTitleHint = targetChat.title
+                )
+                if (started) {
+                    loading = false
+                    loadingStage = "Thinking..."
+                    return@launch
+                }
+                if (!providerConnected) {
+                    statusMessage = "No installed AI app available right now. Check limits or add an API key."
+                    loading = false
+                    loadingStage = "Thinking..."
+                    return@launch
+                }
+            }
             if (isExplicitImageGen && selectedEngine == ImageGenEngine.PHONE_AI_APPS) {
                 val nextAttempt = (lastImageAttemptByChat[targetId] ?: 1) + 1
                 lastImageAttemptByChat[targetId] = nextAttempt
@@ -1837,7 +2349,26 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 )
                 updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
             } else if (outcome.isFailure) {
-                statusMessage = "Regenerate failed: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
+                val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
+                val backedUp = !isExplicitImageGen && !hasImg &&
+                    routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK &&
+                    prepareFlashDelegationIfAvailable(
+                        chatId = targetId,
+                        userPrompt = lastQuestion,
+                        displayPrompt = lastQuestion,
+                        fullImagePrompt = lastQuestion,
+                        attemptNumber = 2,
+                        isRefinement = true,
+                        reasonBanner = "API key failed (${errMsg.take(64)}) — retrying via installed Phone AI!",
+                        taskType = if (wantsPdf) DelegationTaskType.PDF else DelegationTaskType.CHAT,
+                        pdfTitleHint = targetChat.title,
+                        autoFromApiFailure = true
+                    )
+                statusMessage = if (backedUp) {
+                    "API key failed — retrying via installed Phone AI..."
+                } else {
+                    "Regenerate failed: $errMsg"
+                }
             }
             loading = false
             loadingStage = "Thinking..."
@@ -1869,6 +2400,25 @@ fun AiTutorPage(
             vm.screen = "chat"
             vm.importDelegatedImageUri(sharedUri)
             Toast.makeText(context, "Image imported into AI Tutor chat!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val sharedTxtNonce = MainActivity.sharedTextNonce
+    LaunchedEffect(sharedTxtNonce) {
+        val sharedTxt = InstalledAiAppBridge.pendingSharedText
+        if (sharedTxt != null) {
+            InstalledAiAppBridge.pendingSharedText = null
+            vm.screen = "chat"
+            vm.importDelegatedTextReply(sharedTxt, fromExternalShare = true)
+            Toast.makeText(context, "Reply imported into AI Tutor chat!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val deliveredNonce = MainActivity.delegationResultNonce
+    LaunchedEffect(deliveredNonce) {
+        if (InstalledAiAppBridge.pendingDeliveredResult != null) {
+            vm.screen = "chat"
+            vm.consumePendingDeliveredResult()
         }
     }
 
@@ -3848,6 +4398,11 @@ fun AiTutorPage(
                                     }
                                 )
                             },
+                            onPasteTextReply = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                val clipTxt = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                vm.importDelegatedTextReply(clipTxt, fromExternalShare = false)
+                            },
                             onReopenApp = {
                                 if (vm.reopenActiveDelegatedApp()) {
                                     Toast.makeText(
@@ -3863,11 +4418,16 @@ fun AiTutorPage(
                             onUseBuiltInFallback = {
                                 vm.useBuiltInForActiveDelegation()
                             },
+                            canTryApiKey = vm.hasActiveProviderApiKey(),
+                            onTryApiKey = {
+                                vm.fallbackActiveChatDelegationToApiKey()
+                            },
                             onDismiss = { vm.dismissActiveDelegation() }
                         )
                     }
 
-                    // Compact quick-controls strip inside chat (AI image generation is automatic in any language — no toggle needed)
+                    // Compact quick-controls strip inside chat (Phone AI / API Key switcher + Auto Web + Web Photos + PDF)
+                    var showRouteMenu by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3876,6 +4436,186 @@ fun AiTutorPage(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // In-Chat Phone AI / API Key source selector (ChatGPT preferred for chat & PDF!)
+                        val routeMode = vm.chatRouteMode
+                        val isPhoneMode = routeMode == AiChatRouteMode.PHONE_AI
+                        val isAutoBackup = routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK
+                        val chipColor = when (routeMode) {
+                            AiChatRouteMode.PHONE_AI -> FocusPalette.Violet
+                            AiChatRouteMode.API_WITH_PHONE_FALLBACK -> FocusPalette.Cyan
+                            AiChatRouteMode.API_ONLY -> FocusPalette.TextMuted
+                        }
+                        val preferredLabel = vm.primaryChatAiLabel.takeIf { it.isNotBlank() }?.let { raw ->
+                            when {
+                                raw.contains("ChatGPT", ignoreCase = true) -> "ChatGPT"
+                                raw.contains("Gemini", ignoreCase = true) -> "Gemini"
+                                raw.contains("Copilot", ignoreCase = true) -> "Copilot"
+                                else -> raw.take(12)
+                            }
+                        }
+                        val routeChipText = when (routeMode) {
+                            AiChatRouteMode.PHONE_AI ->
+                                if (preferredLabel != null) "Phone AI · $preferredLabel" else "Phone AI"
+                            AiChatRouteMode.API_WITH_PHONE_FALLBACK ->
+                                if (preferredLabel != null) "Auto · API+$preferredLabel" else "Auto · API+Phone"
+                            AiChatRouteMode.API_ONLY -> "API Key"
+                        }
+                        Box {
+                            Surface(
+                                color = if (isPhoneMode || isAutoBackup) chipColor.copy(alpha = 0.2f) else FocusPalette.Surface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isPhoneMode || isAutoBackup) chipColor.copy(alpha = 0.78f) else FocusPalette.Border
+                                ),
+                                modifier = Modifier.clickable {
+                                    vm.refreshDetectedChatAiName()
+                                    showRouteMenu = true
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 9.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPhoneMode) Icons.Default.PhoneAndroid else Icons.Default.Key,
+                                        contentDescription = null,
+                                        tint = chipColor,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = routeChipText,
+                                        color = if (isPhoneMode || isAutoBackup) chipColor else FocusPalette.TextMuted,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = null,
+                                        tint = chipColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = showRouteMenu,
+                                onDismissRequest = { showRouteMenu = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                AiChatRouteMode.entries.forEach { mode ->
+                                    val chosen = vm.chatRouteMode == mode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = mode.label,
+                                                    color = if (chosen) FocusPalette.Cyan else FocusPalette.TextPrimary,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                                Text(
+                                                    text = mode.subtitle,
+                                                    color = FocusPalette.TextMuted,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 2
+                                                )
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = when (mode) {
+                                                    AiChatRouteMode.PHONE_AI -> Icons.Default.PhoneAndroid
+                                                    AiChatRouteMode.API_WITH_PHONE_FALLBACK -> Icons.Default.AutoAwesome
+                                                    AiChatRouteMode.API_ONLY -> Icons.Default.Key
+                                                },
+                                                contentDescription = null,
+                                                tint = if (chosen) FocusPalette.Cyan else FocusPalette.TextMuted,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        },
+                                        trailingIcon = if (chosen) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(15.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            vm.updateChatRouteMode(mode)
+                                            showRouteMenu = false
+                                            Toast.makeText(context, "Mode: ${mode.label}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+
+                                val chatApps = InstalledAiAppBridge.discoverInstalledAiApps(
+                                    context,
+                                    taskType = DelegationTaskType.CHAT
+                                )
+                                if (chatApps.isNotEmpty()) {
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.6f))
+                                    chatApps.take(6).forEachIndexed { idx, app ->
+                                        val isTop = idx == 0 && !app.isLimited
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = when {
+                                                        app.isLimited -> "${app.displayName} (Limit · tap to reset)"
+                                                        isTop -> "★ ${app.displayName} (Chat #1)"
+                                                        else -> "Use ${app.displayName} for Chat"
+                                                    },
+                                                    color = when {
+                                                        app.isLimited -> FocusPalette.Rose
+                                                        isTop -> FocusPalette.Emerald
+                                                        else -> FocusPalette.TextSecondary
+                                                    },
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isTop) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
+                                            onClick = {
+                                                if (app.isLimited) {
+                                                    InstalledAiAppBridge.clearAppLimit(context, app.packageName)
+                                                    Toast.makeText(context, "${app.displayName} limit cleared", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    InstalledAiAppBridge.setPreferredChatAiApp(context, app.packageName)
+                                                    vm.updateChatRouteMode(AiChatRouteMode.PHONE_AI)
+                                                    Toast.makeText(context, "Chatting via ${app.displayName} (Phone AI)", Toast.LENGTH_SHORT).show()
+                                                }
+                                                vm.refreshDetectedChatAiName()
+                                                showRouteMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.6f))
+                                val accOk = AccessibilityHelper.isEnabled(context)
+                                val ovOk = AccessibilityHelper.hasOverlayPermission(context)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = when {
+                                                !vm.seamlessCoverEnabled -> "Hide AI App Screen: OFF (tap to turn ON)"
+                                                accOk && ovOk -> "Hide AI App Screen: ON ✓ (Seamless)"
+                                                !accOk -> "Enable Accessibility for No-Open mode"
+                                                else -> "Enable Overlay for No-Open mode"
+                                            },
+                                            color = if (vm.seamlessCoverEnabled && accOk && ovOk) FocusPalette.Emerald else FocusPalette.Amber,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    },
+                                    onClick = {
+                                        showRouteMenu = false
+                                        when {
+                                            !vm.seamlessCoverEnabled -> vm.updateSeamlessCoverEnabled(true)
+                                            !accOk -> AccessibilityHelper.openSettings(context)
+                                            !ovOk -> AccessibilityHelper.openOverlaySettings(context)
+                                            else -> vm.updateSeamlessCoverEnabled(false)
+                                        }
+                                    }
+                                )
+                            }
+                        }
                         val webOn = vm.autoWebSearchEnabled
                         Surface(
                             color = if (webOn) FocusPalette.Blue.copy(alpha = 0.2f) else FocusPalette.Surface,

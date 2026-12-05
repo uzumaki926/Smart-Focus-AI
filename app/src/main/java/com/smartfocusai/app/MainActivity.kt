@@ -181,6 +181,18 @@ class MainActivity : ComponentActivity() {
         var sharedImageNonce by mutableIntStateOf(0)
             private set
 
+        var sharedTextNonce by mutableIntStateOf(0)
+            private set
+
+        var delegationResultNonce by mutableIntStateOf(0)
+            private set
+
+        fun notifyDelegationResultReady() {
+            Handler(Looper.getMainLooper()).post {
+                delegationResultNonce++
+            }
+        }
+
         fun releaseScreenPinIfActive(forAllowedLaunch: Boolean) {
             val act = activeRef?.get() ?: return
             try {
@@ -323,6 +335,7 @@ class MainActivity : ComponentActivity() {
         FocusSessionStore.clearAllowedExternalSession()
         // Wait briefly for our dark Compose frame to draw before lifting the overlay — zero flash!
         FocusOverlayLockManager.hideAfterActivityDrawn(applicationContext, delayMs = 110L)
+        AiDelegationOverlayManager.hideAfterDelay(applicationContext, delayMs = 110L)
 
         val lockedNow = FocusSessionStore.isFocusScreenLocked(applicationContext)
         hardBackBlockCallback.isEnabled = lockedNow
@@ -421,6 +434,16 @@ class MainActivity : ComponentActivity() {
             if (sharedUri != null) {
                 InstalledAiAppBridge.pendingSharedImageUri = sharedUri
                 sharedImageNonce++
+                requestedTabState = "AI Tutor"
+                requestedTabNonce++
+                return
+            }
+        }
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (sharedText.isNotEmpty()) {
+                InstalledAiAppBridge.pendingSharedText = sharedText
+                sharedTextNonce++
                 requestedTabState = "AI Tutor"
                 requestedTabNonce++
                 return

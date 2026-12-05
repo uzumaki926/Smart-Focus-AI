@@ -152,6 +152,7 @@ object FocusOverlayLockManager {
         snapshot: FocusSessionSnapshot = FocusSessionStore.getSnapshot(context)
     ) {
         val appCtx = context.applicationContext
+        if (AiDelegationOverlayManager.isShowing) return
         if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
             hideAll(appCtx)
             return

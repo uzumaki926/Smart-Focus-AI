@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -1464,6 +1465,167 @@ internal fun GuruConnectorsScreen(
             }
         }
 
+        // 4b. PHONE AI CHAT, PDF & AUTOMATIC API FALLBACK (CHATGPT PREFERRED)
+        item {
+            var chatAppsTick by remember { mutableIntStateOf(0) }
+            val chatAiApps = remember(chatAppsTick) {
+                InstalledAiAppBridge.discoverInstalledAiApps(context, taskType = DelegationTaskType.CHAT)
+            }
+            val accReady = AccessibilityHelper.isEnabled(context)
+            val overlayReady = AccessibilityHelper.hasOverlayPermission(context)
+            val seamlessReady = vm.seamlessCoverEnabled && accReady && overlayReady
+
+            ConnectorSectionCard(
+                title = "Phone AI Chat & Auto-Backup",
+                subtitle = "Chat & create PDFs via installed AI apps (ChatGPT preferred) — keeps your API keys intact",
+                icon = Icons.Default.PhoneAndroid,
+                tint = FocusPalette.Cyan,
+                badgeText = if (seamlessReady) "NO-OPEN ON" else vm.chatRouteMode.shortLabel.uppercase(),
+                badgeColor = if (seamlessReady) FocusPalette.Emerald else FocusPalette.Cyan
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiChatRouteMode.entries.forEach { mode ->
+                        val selected = vm.chatRouteMode == mode
+                        Surface(
+                            color = if (selected) FocusPalette.Cyan.copy(alpha = 0.14f) else FocusPalette.BgElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (selected) FocusPalette.Cyan else FocusPalette.Border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.updateChatRouteMode(mode) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(mode.label, color = FocusPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(mode.subtitle, color = FocusPalette.TextMuted, fontSize = 10.5.sp)
+                                }
+                                if (selected) {
+                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = FocusPalette.Border.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(vertical = 3.dp)
+                    )
+
+                    ConnectorToggleRow(
+                        title = "Seamless Cover (Hide AI App Screen)",
+                        subtitle = if (accReady && overlayReady) {
+                            "Active — keeps Smart Focus AI loading screen on top while AI app replies & returns automatically"
+                        } else {
+                            "Needs Accessibility + Display Over Apps to hide external app switching"
+                        },
+                        checked = vm.seamlessCoverEnabled,
+                        onCheckedChange = { vm.updateSeamlessCoverEnabled(it) },
+                        accent = FocusPalette.Emerald
+                    )
+
+                    if (vm.seamlessCoverEnabled && (!accReady || !overlayReady)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!accReady) {
+                                MiniActionChip(
+                                    icon = Icons.Default.OpenInNew,
+                                    label = "Enable Accessibility",
+                                    tint = FocusPalette.Amber
+                                ) {
+                                    AccessibilityHelper.openSettings(context)
+                                }
+                            }
+                            if (!overlayReady) {
+                                MiniActionChip(
+                                    icon = Icons.Default.OpenInNew,
+                                    label = "Enable Overlay",
+                                    tint = FocusPalette.Cyan
+                                ) {
+                                    AccessibilityHelper.openOverlaySettings(context)
+                                }
+                            }
+                        }
+                    }
+
+                    if (chatAiApps.isNotEmpty()) {
+                        Text(
+                            text = "Preferred Chat / PDF AI (tap to set #1 · ChatGPT default):",
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            chatAiApps.forEachIndexed { idx, app ->
+                                val isPrimary = idx == 0 && !app.isLimited
+                                Surface(
+                                    color = when {
+                                        app.isLimited -> FocusPalette.Rose.copy(alpha = 0.12f)
+                                        isPrimary -> FocusPalette.Emerald.copy(alpha = 0.18f)
+                                        else -> FocusPalette.BgElevated
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            app.isLimited -> FocusPalette.Rose.copy(alpha = 0.5f)
+                                            isPrimary -> FocusPalette.Emerald
+                                            else -> FocusPalette.Border
+                                        }
+                                    ),
+                                    modifier = Modifier.clickable {
+                                        if (app.isLimited) {
+                                            InstalledAiAppBridge.clearAppLimit(context, app.packageName)
+                                            Toast.makeText(context, "${app.displayName} limit cleared", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            InstalledAiAppBridge.setPreferredChatAiApp(context, app.packageName)
+                                            vm.refreshDetectedChatAiName()
+                                            Toast.makeText(context, "${app.displayName} set as #1 Chat AI", Toast.LENGTH_SHORT).show()
+                                        }
+                                        chatAppsTick++
+                                    }
+                                ) {
+                                    Text(
+                                        text = when {
+                                            app.isLimited -> "${app.displayName} (Limit)"
+                                            isPrimary -> "★ ${app.displayName}"
+                                            else -> app.displayName
+                                        },
+                                        color = when {
+                                            app.isLimited -> FocusPalette.Rose
+                                            isPrimary -> FocusPalette.Emerald
+                                            else -> FocusPalette.TextSecondary
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "No chat AI apps detected yet. Install ChatGPT or Google Gemini to chat & build PDFs without an API key.",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                }
+            }
+        }
+
         // 5. AI IMAGE ENGINE (MERGED INTO AI CHAT — DELEGATES TO INSTALLED PHONE AI APPS)
         item {
             var aiAppsRefreshTick by remember { mutableIntStateOf(0) }
@@ -1865,10 +2027,11 @@ internal fun AiDelegationFlashOverlay(
 
                 // Headline
                 Text(
-                    text = if (pending.isRefinement) {
-                        "Re-generating via ${selectedApp.displayName}"
-                    } else {
-                        "Opening ${selectedApp.displayName}"
+                    text = when {
+                        pending.taskType == DelegationTaskType.CHAT -> "Asking ${selectedApp.displayName}"
+                        pending.taskType == DelegationTaskType.PDF -> "Building PDF via ${selectedApp.displayName}"
+                        pending.isRefinement -> "Re-generating via ${selectedApp.displayName}"
+                        else -> "Opening ${selectedApp.displayName}"
                     },
                     color = Color.White,
                     fontSize = 19.sp,
@@ -1878,7 +2041,14 @@ internal fun AiDelegationFlashOverlay(
 
                 // Bilingual phone load warning explanation
                 Text(
-                    text = "Aapke phone par thoda extra load (RAM, CPU & battery) aa sakta hai kyunki AI Tutor installed AI app (${selectedApp.displayName}) ko run karke image generate karwa raha hai.",
+                    text = when (pending.taskType) {
+                        DelegationTaskType.CHAT ->
+                            "Aapke phone par thoda extra load (RAM, CPU & battery) aa sakta hai kyunki AI Tutor installed ${selectedApp.displayName} se bina API key jawab la raha hai."
+                        DelegationTaskType.PDF ->
+                            "Aapke phone par thoda extra load (RAM, CPU & battery) aa sakta hai — ${selectedApp.displayName} se notes lekar seedha A4 PDF banaya jayega."
+                        DelegationTaskType.IMAGE ->
+                            "Aapke phone par thoda extra load (RAM, CPU & battery) aa sakta hai kyunki AI Tutor installed AI app (${selectedApp.displayName}) ko run karke image generate karwa raha hai."
+                    },
                     color = FocusPalette.TextSecondary,
                     fontSize = 12.5.sp,
                     lineHeight = 18.5.sp,
@@ -1978,10 +2148,11 @@ internal fun AiDelegationFlashOverlay(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = if (pending.attemptNumber > 1) {
-                                "IMPROVED PROMPT · ATTEMPT #${pending.attemptNumber}"
-                            } else {
-                                "IMAGE PROMPT (AUTO-COPIED)"
+                            text = when {
+                                pending.taskType == DelegationTaskType.CHAT -> "CHAT PROMPT (AUTO-COPIED)"
+                                pending.taskType == DelegationTaskType.PDF -> "PDF NOTES PROMPT (AUTO-COPIED)"
+                                pending.attemptNumber > 1 -> "IMPROVED PROMPT · ATTEMPT #${pending.attemptNumber}"
+                                else -> "IMAGE PROMPT (AUTO-COPIED)"
                             },
                             color = FocusPalette.Violet,
                             fontSize = 9.5.sp,
@@ -2073,8 +2244,10 @@ internal fun AiDelegationFlashOverlay(
                     Text(
                         text = if (autoLaunchPaused) {
                             "Auto-launch paused — tap below when ready."
+                        } else if (pending.taskType == DelegationTaskType.IMAGE) {
+                            "Auto-starting ${selectedApp.displayName}… (Image banne par Save ya Share → Smart Focus AI karein)"
                         } else {
-                            "Auto-opening ${selectedApp.displayName} shortly… (Image banne par Save ya Share → Smart Focus AI karein)"
+                            "Auto-starting ${selectedApp.displayName}… (Seamless No-Open mode ke liye Connectors mein Accessibility + Overlay ON karein)"
                         },
                         color = FocusPalette.TextMuted,
                         fontSize = 10.sp,
@@ -2095,14 +2268,18 @@ internal fun AiDelegationFlashOverlay(
                     Icon(Icons.Default.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        text = "Open ${selectedApp.displayName} Now",
+                        text = if (pending.taskType == DelegationTaskType.IMAGE) {
+                            "Open ${selectedApp.displayName} Now"
+                        } else {
+                            "Continue with ${selectedApp.displayName}"
+                        },
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.5.sp
                     )
                 }
 
-                // Secondary controls row: Switch Next AI + Light Built-in AI
+                // Secondary controls row: Switch Next AI + Light Built-in AI (for Image)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2132,23 +2309,25 @@ internal fun AiDelegationFlashOverlay(
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = onUseBuiltInLightAi,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
-                    ) {
-                        Text(
-                            text = "Light Built-in AI",
-                            color = FocusPalette.Emerald,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (pending.taskType == DelegationTaskType.IMAGE) {
+                        OutlinedButton(
+                            onClick = onUseBuiltInLightAi,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "Light Built-in AI",
+                                color = FocusPalette.Emerald,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -2172,15 +2351,23 @@ internal fun AiDelegationFlashOverlay(
 internal fun ActiveAiDelegationBannerCard(
     session: ActiveAiDelegationSession,
     onImportImage: () -> Unit,
+    onPasteTextReply: () -> Unit = {},
     onReopenApp: () -> Unit,
     onMarkLimitSwitchNext: () -> Unit,
     onUseBuiltInFallback: () -> Unit,
+    canTryApiKey: Boolean = false,
+    onTryApiKey: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val isImage = session.taskType == DelegationTaskType.IMAGE
+    val isPdf = session.taskType == DelegationTaskType.PDF
     Surface(
         color = FocusPalette.Card,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.6f)),
+        border = BorderStroke(
+            1.dp,
+            if (isImage) FocusPalette.Violet.copy(alpha = 0.6f) else FocusPalette.Cyan.copy(alpha = 0.65f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
@@ -2193,11 +2380,24 @@ internal fun ActiveAiDelegationBannerCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = when (session.taskType) {
+                        DelegationTaskType.IMAGE -> Icons.Default.AutoAwesome
+                        DelegationTaskType.PDF -> Icons.Default.PictureAsPdf
+                        DelegationTaskType.CHAT -> Icons.Default.PhoneAndroid
+                    },
+                    contentDescription = null,
+                    tint = if (isImage) FocusPalette.Violet else FocusPalette.Cyan,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Image via ${session.targetAppName}" + if (session.attemptNumber > 1) " (#${session.attemptNumber})" else "",
+                        text = when (session.taskType) {
+                            DelegationTaskType.IMAGE -> "Image via ${session.targetAppName}" + if (session.attemptNumber > 1) " (#${session.attemptNumber})" else ""
+                            DelegationTaskType.PDF -> "PDF via ${session.targetAppName}"
+                            DelegationTaskType.CHAT -> "Chat via ${session.targetAppName}"
+                        },
                         color = FocusPalette.TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -2206,7 +2406,13 @@ internal fun ActiveAiDelegationBannerCard(
                     )
                     Text(
                         text = session.lastStatusNote.ifBlank {
-                            "Download/Save image or tap Share → Smart Focus AI to show it in chat."
+                            if (isImage) {
+                                "Download/Save image or tap Share → Smart Focus AI to show it in chat."
+                            } else if (isPdf) {
+                                "Copy reply & tap Paste → Build PDF, or Share → Smart Focus AI."
+                            } else {
+                                "Copy reply & tap Paste Reply, or Share → Smart Focus AI."
+                            }
                         },
                         color = FocusPalette.TextMuted,
                         fontSize = 10.5.sp,
@@ -2224,12 +2430,21 @@ internal fun ActiveAiDelegationBannerCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                MiniActionChip(
-                    icon = Icons.Default.PhotoLibrary,
-                    label = "Show Image",
-                    tint = FocusPalette.Emerald,
-                    onClick = onImportImage
-                )
+                if (isImage) {
+                    MiniActionChip(
+                        icon = Icons.Default.PhotoLibrary,
+                        label = "Show Image",
+                        tint = FocusPalette.Emerald,
+                        onClick = onImportImage
+                    )
+                } else {
+                    MiniActionChip(
+                        icon = Icons.Default.ContentPaste,
+                        label = if (isPdf) "Paste → Build PDF" else "Paste Reply",
+                        tint = FocusPalette.Emerald,
+                        onClick = onPasteTextReply
+                    )
+                }
                 MiniActionChip(
                     icon = Icons.Default.OpenInNew,
                     label = "Re-open ${session.targetAppName}",
@@ -2242,12 +2457,21 @@ internal fun ActiveAiDelegationBannerCard(
                     tint = FocusPalette.Amber,
                     onClick = onMarkLimitSwitchNext
                 )
-                MiniActionChip(
-                    icon = Icons.Default.Bolt,
-                    label = "Built-in AI",
-                    tint = FocusPalette.Cyan,
-                    onClick = onUseBuiltInFallback
-                )
+                if (isImage) {
+                    MiniActionChip(
+                        icon = Icons.Default.Bolt,
+                        label = "Built-in AI",
+                        tint = FocusPalette.Cyan,
+                        onClick = onUseBuiltInFallback
+                    )
+                } else if (canTryApiKey) {
+                    MiniActionChip(
+                        icon = Icons.Default.Bolt,
+                        label = "Use API Key",
+                        tint = FocusPalette.Cyan,
+                        onClick = onTryApiKey
+                    )
+                }
             }
         }
     }
