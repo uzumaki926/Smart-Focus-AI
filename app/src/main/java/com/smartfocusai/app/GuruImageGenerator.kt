@@ -249,10 +249,10 @@ object GuruImageGenerator {
                 } else {
                     val imgUrl = dataObj.optString("url")
                     fetchImageBytes(imgUrl)
-                        ?: run {
-                            lastError = "Could not download OpenAI image."
-                            continue
-                        }
+                }
+                if (bytes == null) {
+                    lastError = "Could not download OpenAI image."
+                    continue
                 }
                 val bmp = decodeBoundedBitmap(bytes, 1280)
                 if (bmp == null) {
