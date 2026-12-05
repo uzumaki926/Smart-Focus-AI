@@ -1465,7 +1465,7 @@ internal fun GuruConnectorsScreen(
             }
         }
 
-        // 4b. PHONE AI CHAT, PDF & AUTOMATIC API FALLBACK (CHATGPT PREFERRED)
+        // 4b. DIRECT GOOGLE CHAT & CONNECTED AI APPS (NO-OPEN MODE)
         item {
             var chatAppsTick by remember { mutableIntStateOf(0) }
             val chatAiApps = remember(chatAppsTick) {
@@ -1473,23 +1473,30 @@ internal fun GuruConnectorsScreen(
             }
             val accReady = AccessibilityHelper.isEnabled(context)
             val overlayReady = AccessibilityHelper.hasOverlayPermission(context)
+            val mediaReady = InstalledAiAppBridge.hasMediaImagesPermission(context)
             val seamlessReady = vm.seamlessCoverEnabled && accReady && overlayReady
+            val isDirectGoogle = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT
 
             ConnectorSectionCard(
-                title = "Phone AI Chat & Auto-Backup",
-                subtitle = "Chat & create PDFs via installed AI apps (ChatGPT preferred) — keeps your API keys intact",
+                title = "Direct Google & Connected AI Apps",
+                subtitle = "Answers & generates images directly inside AI Tutor chat — no external app screen opens & zero API key limit",
                 icon = Icons.Default.PhoneAndroid,
-                tint = FocusPalette.Cyan,
-                badgeText = if (seamlessReady) "NO-OPEN ON" else vm.chatRouteMode.shortLabel.uppercase(),
-                badgeColor = if (seamlessReady) FocusPalette.Emerald else FocusPalette.Cyan
+                tint = if (isDirectGoogle) FocusPalette.Emerald else FocusPalette.Cyan,
+                badgeText = when {
+                    isDirectGoogle -> "GOOGLE · NO-OPEN"
+                    seamlessReady -> "SILENT ON"
+                    else -> "IN-APP SAFE"
+                },
+                badgeColor = FocusPalette.Emerald
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     AiChatRouteMode.entries.forEach { mode ->
                         val selected = vm.chatRouteMode == mode
+                        val modeTint = if (mode == AiChatRouteMode.GOOGLE_DIRECT) FocusPalette.Emerald else FocusPalette.Cyan
                         Surface(
-                            color = if (selected) FocusPalette.Cyan.copy(alpha = 0.14f) else FocusPalette.BgElevated,
+                            color = if (selected) modeTint.copy(alpha = 0.14f) else FocusPalette.BgElevated,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (selected) FocusPalette.Cyan else FocusPalette.Border),
+                            border = BorderStroke(1.dp, if (selected) modeTint else FocusPalette.Border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { vm.updateChatRouteMode(mode) }
@@ -1503,7 +1510,7 @@ internal fun GuruConnectorsScreen(
                                     Text(mode.subtitle, color = FocusPalette.TextMuted, fontSize = 10.5.sp)
                                 }
                                 if (selected) {
-                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = modeTint, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -1515,11 +1522,15 @@ internal fun GuruConnectorsScreen(
                     )
 
                     ConnectorToggleRow(
-                        title = "Seamless Cover (Hide AI App Screen)",
+                        title = "Silent Background Sync (Never Show App)",
                         subtitle = if (accReady && overlayReady) {
-                            "Active — keeps Smart Focus AI loading screen on top while AI app replies & returns automatically"
+                            if (mediaReady) {
+                                "Ready — Gemini / ChatGPT / Google run behind AI Tutor's screen & deliver replies/images straight into chat"
+                            } else {
+                                "Active for Chat & PDF · Allow Photos access to auto-import images from Gemini/ChatGPT silently"
+                            }
                         } else {
-                            "Needs Accessibility + Display Over Apps to hide external app switching"
+                            "Off — AI Tutor stays 100% inside chat via direct keyless cloud (zero app opens). Turn on Accessibility + Overlay to also link installed Gemini/ChatGPT silently."
                         },
                         checked = vm.seamlessCoverEnabled,
                         onCheckedChange = { vm.updateSeamlessCoverEnabled(it) },
@@ -2025,13 +2036,13 @@ internal fun AiDelegationFlashOverlay(
                     )
                 }
 
-                // Headline
+                // Headline (no "Opening / Redirecting" wording)
                 Text(
                     text = when {
-                        pending.taskType == DelegationTaskType.CHAT -> "Asking ${selectedApp.displayName}"
-                        pending.taskType == DelegationTaskType.PDF -> "Building PDF via ${selectedApp.displayName}"
-                        pending.isRefinement -> "Re-generating via ${selectedApp.displayName}"
-                        else -> "Opening ${selectedApp.displayName}"
+                        pending.taskType == DelegationTaskType.CHAT -> "AI Tutor · Syncing ${selectedApp.displayName}"
+                        pending.taskType == DelegationTaskType.PDF -> "AI Tutor · Building PDF"
+                        pending.isRefinement -> "AI Tutor · Upgrading Image"
+                        else -> "AI Tutor · Creating Image"
                     },
                     color = Color.White,
                     fontSize = 19.sp,
@@ -2269,9 +2280,9 @@ internal fun AiDelegationFlashOverlay(
                     Spacer(Modifier.width(7.dp))
                     Text(
                         text = if (pending.taskType == DelegationTaskType.IMAGE) {
-                            "Open ${selectedApp.displayName} Now"
+                            "Generate via ${selectedApp.displayName}"
                         } else {
-                            "Continue with ${selectedApp.displayName}"
+                            "Sync with ${selectedApp.displayName}"
                         },
                         color = Color.White,
                         fontWeight = FontWeight.Bold,

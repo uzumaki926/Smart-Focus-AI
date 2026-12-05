@@ -447,10 +447,40 @@ class GuruNewFeaturesTest {
         assertTrue(imgRank.contains("com.canva.editor"))
         assertFalse(imgRank.contains("com.anthropic.claude"))
 
-        // Route mode parsing defaults safely to API_WITH_PHONE_FALLBACK
-        assertEquals(AiChatRouteMode.API_WITH_PHONE_FALLBACK, AiChatRouteMode.fromId(null))
+        // Route mode parsing defaults safely to GOOGLE_DIRECT (no app open, no API key burn)
+        assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId(null))
+        assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("google_direct"))
+        assertEquals(AiChatRouteMode.API_WITH_PHONE_FALLBACK, AiChatRouteMode.fromId("api_auto"))
         assertEquals(AiChatRouteMode.PHONE_AI, AiChatRouteMode.fromId("phone_ai"))
         assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("api_only"))
+
+        // Explicit package preference allows Direct Google mode to prefer Gemini silently when available
+        val chatApps = listOf(
+            InstalledAiAppInfo(InstalledAiAppBridge.CHATGPT_PACKAGE, "ChatGPT", isLimited = false),
+            InstalledAiAppInfo(InstalledAiAppBridge.GEMINI_PACKAGE, "Google Gemini", isLimited = false)
+        )
+        assertEquals(
+            InstalledAiAppBridge.GEMINI_PACKAGE,
+            InstalledAiAppBridge.selectNextAvailableApp(
+                chatApps,
+                taskType = DelegationTaskType.CHAT,
+                preferPackage = InstalledAiAppBridge.GEMINI_PACKAGE
+            )?.packageName
+        )
+
+        // Silent fallback flag marks active session without dumping user into external app
+        val sess = InstalledAiAppBridge.startSession(
+            chatId = "chat-1",
+            displayPrompt = "draw a peacock",
+            fullImagePrompt = "draw a peacock",
+            targetApp = chatApps[1],
+            taskType = DelegationTaskType.IMAGE,
+            useSeamlessCover = true
+        )
+        assertFalse(sess.silentFallbackToInApp)
+        InstalledAiAppBridge.markSilentFallbackToInApp("Timeout — rendering in-app")
+        assertTrue(InstalledAiAppBridge.getActiveSession()?.silentFallbackToInApp == true)
+        InstalledAiAppBridge.clearSession()
 
         // Prompt formatting for CHAT / PDF / IMAGE
         assertEquals("Explain photosynthesis", InstalledAiAppBridge.formatPromptForTask("Explain photosynthesis", DelegationTaskType.CHAT))
@@ -493,5 +523,50 @@ class GuruNewFeaturesTest {
         assertFalse(extracted.contains("12:45 PM"))
         // Ensure nested child snippet wasn't duplicated as its own paragraph
         assertEquals(2, extracted.split("\n\n").size)
+    }
+
+    @Test
+    fun directGoogleChatParsesRssOpenAiAndGroundedDigestCleanly() {
+        val sampleXml = """
+            <rss><channel>
+              <item>
+                <title><![CDATA[ISRO Gaganyaan &amp; Orbital Update]]></title>
+                <link>https://news.google.com/rss/articles/sample1</link>
+                <description><![CDATA[<a href="https://example.com">Read</a> Latest crew test completed successfully.]]></description>
+                <source>The Hindu</source>
+              </item>
+              <item>
+                <title>Blocked Local Link</title>
+                <link>javascript:alert(1)</link>
+                <description>Should be filtered out</description>
+              </item>
+            </channel></rss>
+        """.trimIndent()
+
+        val parsed = DirectGoogleChatClient.parseGoogleNewsRssXml(sampleXml, maxItems = 4)
+        assertEquals(1, parsed.size)
+        assertEquals("ISRO Gaganyaan & Orbital Update", parsed[0].title)
+        assertTrue(parsed[0].snippet.contains("Latest crew test completed"))
+        assertFalse(parsed[0].snippet.contains("<a"))
+
+        val aiJson = """{"choices":[{"message":{"role":"assistant","content":"Newton ka pehla niyam jadatva (inertia) batata hai."}}]}"""
+        assertEquals(
+            "Newton ka pehla niyam jadatva (inertia) batata hai.",
+            DirectGoogleChatClient.parseOpenAiContent(aiJson)
+        )
+        assertEquals("Plain text reply", DirectGoogleChatClient.parseOpenAiContent("Plain text reply"))
+
+        val wikiSrc = GuruWebSource(
+            title = "Total internal reflection",
+            snippet = "Total internal reflection is the complete reflection of a ray of light within a medium such as water or glass from the surrounding surfaces.",
+            url = "https://en.wikipedia.org/wiki/Total_internal_reflection"
+        )
+        val digest = DirectGoogleChatClient.buildGroundedWebDigest(
+            "purn antarik parvartan",
+            listOf(parsed[0], wikiSrc)
+        )
+        assertTrue(digest.contains("### Total internal reflection"))
+        assertTrue(digest.contains("ISRO Gaganyaan & Orbital Update"))
+        assertTrue(digest.contains("Live Google & Web Highlights"))
     }
 }

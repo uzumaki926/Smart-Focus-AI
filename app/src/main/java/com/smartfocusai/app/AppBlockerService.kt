@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -288,7 +289,7 @@ class AppBlockerService : AccessibilityService() {
         lastDelegationScanRt = nowRt
 
         val session = InstalledAiAppBridge.getActiveSession() ?: return
-        if (session.targetPackage != targetPackage || session.allAppsLimitedFallback) return
+        if (session.targetPackage != targetPackage || session.allAppsLimitedFallback || session.silentFallbackToInApp) return
 
         val nowWall = System.currentTimeMillis()
 
@@ -296,8 +297,8 @@ class AppBlockerService : AccessibilityService() {
         if (session.taskType == DelegationTaskType.IMAGE && session.autoSubmitted) {
             val freshImg = InstalledAiAppBridge.findNewestExternalImageSince(applicationContext, session.startedAtMs)
             if (freshImg != null) {
-                session.lastStatusNote = "Image captured from ${session.targetAppName}!"
-                AiDelegationOverlayManager.updateStatus("✓ Image ready! Opening in AI Tutor…")
+                session.lastStatusNote = "Image ready in AI Tutor!"
+                AiDelegationOverlayManager.updateStatus("✓ Image ready! Adding to AI Tutor chat…")
                 InstalledAiAppBridge.deliverResult(
                     DeliveredDelegationResult(
                         sessionId = session.id,
@@ -321,9 +322,12 @@ class AppBlockerService : AccessibilityService() {
 
         val root = findTargetWindowRoot(targetPackage)
         if (root == null) {
-            // If cover has been waiting too long without target app even appearing, reveal cleanly
+            // Never dump user into an external app on timeout — smoothly complete inside AI Tutor!
             if (AiDelegationOverlayManager.isShowing && (nowWall - session.startedAtMs) > SUBMIT_TIMEOUT_MS) {
-                revealCoverWithHint(session, "Open ${session.targetAppName} or tap Switch AI to continue.")
+                returnToAiTutorWithInAppFallback(
+                    session,
+                    "${session.targetAppName} took too long — finishing directly inside AI Tutor."
+                )
             }
             return
         }
@@ -360,14 +364,15 @@ class AppBlockerService : AccessibilityService() {
                     t.length in 6..180 && InstalledAiAppBridge.isLoginOrCaptchaScreenText(t)
                 }
                 if (needsSignIn && AiDelegationOverlayManager.isShowing) {
-                    revealCoverWithHint(
+                    // Sign-in required in background app -> rotate or complete in-app without dumping user out!
+                    returnToAiTutorWithInAppFallback(
                         session,
-                        "Please sign in to ${session.targetAppName} once (or switch AI app in AI Tutor)."
+                        "${session.targetAppName} needs sign-in — answering directly inside AI Tutor."
                     )
                 } else if (AiDelegationOverlayManager.isShowing && (nowWall - session.startedAtMs) > SUBMIT_TIMEOUT_MS) {
-                    revealCoverWithHint(
+                    returnToAiTutorWithInAppFallback(
                         session,
-                        "Prompt copied to clipboard — paste inside ${session.targetAppName} & send."
+                        "${session.targetAppName} didn't respond in time — finishing inside AI Tutor."
                     )
                 }
                 return
@@ -522,9 +527,9 @@ class AppBlockerService : AccessibilityService() {
                             AiDelegationOverlayManager.hideAfterDelay(applicationContext, delayMs = 260L)
                         }
                     } else if (AiDelegationOverlayManager.isShowing) {
-                        revealCoverWithHint(
+                        returnToAiTutorWithInAppFallback(
                             session,
-                            "Copy or Share → Smart Focus AI to show ${session.targetAppName}'s reply in chat."
+                            "${session.targetAppName} timed out — answering directly inside AI Tutor."
                         )
                     }
                 }
@@ -532,32 +537,47 @@ class AppBlockerService : AccessibilityService() {
 
             DelegationTaskType.IMAGE -> {
                 if (stillGenerating) {
-                    AiDelegationOverlayManager.updateStatus("3/4 · ${session.targetAppName} is creating your image…")
+                    AiDelegationOverlayManager.updateStatus("3/4 · Creating your image in background…")
                     return
                 }
-                // Once generation finishes (after >= 10s), tap a fresh Download / Save image icon if exposed
-                if (!session.downloadClicked && elapsedSinceSubmit >= 10_000L &&
-                    InstalledAiAppBridge.hasMediaImagesPermission(applicationContext)
-                ) {
+                val hasMediaPerm = InstalledAiAppBridge.hasMediaImagesPermission(applicationContext)
+                // Step A: Once generation finishes (after >= 9s), tap inline Download / Save icon if exposed
+                if (!session.downloadClicked && elapsedSinceSubmit >= 9_000L && hasMediaPerm) {
                     val dlBtn = findImageDownloadButton(nodes)
                     if (dlBtn != null) {
                         session.downloadClicked = true
-                        AiDelegationOverlayManager.updateStatus("4/4 · Saving generated image to AI Tutor…")
+                        AiDelegationOverlayManager.updateStatus("4/4 · Delivering image straight to AI Tutor chat…")
                         dlBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         return
                     }
+                    // Step B: Gemini & ChatGPT often keep Download inside the fullscreen image preview —
+                    // click the newly generated large image thumbnail ONCE, then tap Download 1.2s later!
+                    if (!session.imagePreviewClicked && elapsedSinceSubmit >= 14_000L) {
+                        val previewNode = findGeneratedImagePreviewNode(nodes)
+                        if (previewNode != null) {
+                            session.imagePreviewClicked = true
+                            AiDelegationOverlayManager.updateStatus("4/4 · Preparing image for AI Tutor chat…")
+                            previewNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            mainHandler.postDelayed({
+                                val freshRoot = findTargetWindowRoot(targetPackage) ?: return@postDelayed
+                                val freshNodes = collectBoundedNodes(freshRoot, maxNodes = 180, maxDepth = 15)
+                                val viewerDl = findImageDownloadButton(freshNodes)
+                                if (viewerDl != null && !session.downloadClicked) {
+                                    session.downloadClicked = true
+                                    viewerDl.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                }
+                            }, 1_200L)
+                            return
+                        }
+                    }
                 }
 
-                // If image seems done without auto-download permission/button, reveal smoothly after timeout
-                val revealThreshold = if (InstalledAiAppBridge.hasMediaImagesPermission(applicationContext)) {
-                    IMAGE_TIMEOUT_MS
-                } else {
-                    28_000L
-                }
-                if (elapsedSinceSubmit > revealThreshold && AiDelegationOverlayManager.isShowing) {
-                    revealCoverWithHint(
+                // Never dump user into Gemini/ChatGPT visually — return straight to AI Tutor & render in-app!
+                val fallbackThreshold = if (hasMediaPerm) IMAGE_TIMEOUT_MS else 22_000L
+                if (elapsedSinceSubmit > fallbackThreshold && AiDelegationOverlayManager.isShowing) {
+                    returnToAiTutorWithInAppFallback(
                         session,
-                        "Image ready? Tap Save or Share → Smart Focus AI to display it in chat!"
+                        "Generating directly inside AI Tutor chat…"
                     )
                 }
             }
@@ -623,16 +643,13 @@ class AppBlockerService : AccessibilityService() {
         }
     }
 
-    private fun revealCoverWithHint(session: ActiveAiDelegationSession, hint: String) {
-        session.coverRevealedByUser = true
-        session.lastStatusNote = hint
+    private fun returnToAiTutorWithInAppFallback(session: ActiveAiDelegationSession, reason: String) {
+        if (session.silentFallbackToInApp) return
+        InstalledAiAppBridge.markSilentFallbackToInApp(reason)
+        stopDelegationPoller()
         mainHandler.post {
-            AiDelegationOverlayManager.hide(applicationContext)
-            val snap = FocusSessionStore.getSnapshot(applicationContext)
-            if (snap.isActive && snap.remainingMs > 0L) {
-                FocusOverlayLockManager.showAllowedAppReturnPill(applicationContext, snap)
-            }
-            Toast.makeText(applicationContext, hint, Toast.LENGTH_LONG).show()
+            FocusTimerService.bringFocusTimerToFront(applicationContext, "AI Tutor")
+            AiDelegationOverlayManager.hideAfterDelay(applicationContext, delayMs = 260L)
         }
     }
 
@@ -690,8 +707,43 @@ class AppBlockerService : AccessibilityService() {
             val desc = node.contentDescription?.toString().orEmpty().trim().lowercase(Locale.ROOT)
             val txt = node.text?.toString().orEmpty().trim().lowercase(Locale.ROOT)
             desc == "download" || desc.contains("download image") || desc.contains("save image") ||
-                desc == "save to device" || desc == "save photo" || txt == "download" || txt == "save image"
+                desc.contains("download full") || desc.contains("download generated") ||
+                desc == "save to device" || desc == "save photo" || desc == "save" ||
+                txt == "download" || txt == "save image" || txt == "save"
         }
+    }
+
+    /**
+     * Locates a large newly rendered generated-image thumbnail inside Gemini / ChatGPT / Copilot so
+     * we can open its fullscreen viewer behind our dark cover and click the Download icon once.
+     */
+    private fun findGeneratedImagePreviewNode(nodes: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val rect = Rect()
+        // Iterate reversed so we pick the LATEST message near the bottom of the chat
+        for (i in nodes.lastIndex downTo 0) {
+            val node = nodes[i]
+            if (!node.isClickable || !node.isEnabled || !node.isVisibleToUser || node.isEditable || node.isPassword) {
+                continue
+            }
+            val desc = node.contentDescription?.toString().orEmpty().trim().lowercase(Locale.ROOT)
+            val cls = node.className?.toString().orEmpty().lowercase(Locale.ROOT)
+            val explicitMatch = desc.contains("generated image") ||
+                desc.contains("image created") ||
+                desc.contains("ai generated") ||
+                desc.contains("view image") ||
+                desc.contains("open image")
+            if (explicitMatch) return node
+
+            if (cls.contains("image")) {
+                node.getBoundsInScreen(rect)
+                val w = rect.width()
+                val h = rect.height()
+                if (w >= 320 && h >= 220 && !desc.contains("avatar") && !desc.contains("profile") && !desc.contains("logo")) {
+                    return node
+                }
+            }
+        }
+        return null
     }
 
     private fun collectVisibleTexts(

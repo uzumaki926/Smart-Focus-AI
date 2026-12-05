@@ -29,17 +29,23 @@ enum class AiChatRouteMode(
     val label: String,
     val subtitle: String
 ) {
-    API_WITH_PHONE_FALLBACK(
-        id = "api_auto",
-        shortLabel = "Auto · API+Phone",
-        label = "API Key + Phone AI Backup",
-        subtitle = "Uses your API key first; if missing or failing, automatically answers via installed ChatGPT / Phone AI"
+    GOOGLE_DIRECT(
+        id = "google_direct",
+        shortLabel = "Google · Direct",
+        label = "Direct Google (No App Open)",
+        subtitle = "Answers right inside chat using live Google/Web + free AI — Google app never opens & zero API key limit"
     ),
     PHONE_AI(
         id = "phone_ai",
         shortLabel = "Phone AI",
-        label = "Phone AI App (No API Key)",
-        subtitle = "Chats, creates PDFs & generates images via installed AI apps (ChatGPT preferred) — zero API key load"
+        label = "Connected AI Apps (Silent)",
+        subtitle = "Runs installed ChatGPT / Gemini / Google behind AI Tutor's screen (auto in-app fallback if unavailable)"
+    ),
+    API_WITH_PHONE_FALLBACK(
+        id = "api_auto",
+        shortLabel = "Auto · API+Free",
+        label = "API Key + Direct Backup",
+        subtitle = "Uses your saved API key first; if missing or failing, automatically switches to free/connected AI"
     ),
     API_ONLY(
         id = "api_only",
@@ -50,7 +56,7 @@ enum class AiChatRouteMode(
 
     companion object {
         fun fromId(raw: String?): AiChatRouteMode =
-            entries.firstOrNull { it.id == raw } ?: API_WITH_PHONE_FALLBACK
+            entries.firstOrNull { it.id == raw } ?: GOOGLE_DIRECT
     }
 }
 
@@ -140,8 +146,11 @@ data class ActiveAiDelegationSession(
     @Volatile var lastCandidateReply: String = "",
     @Volatile var candidateStableTicks: Int = 0,
     @Volatile var downloadClicked: Boolean = false,
+    @Volatile var imagePreviewClicked: Boolean = false,
     @Volatile var rotatedFromAppName: String? = null,
     @Volatile var allAppsLimitedFallback: Boolean = false,
+    @Volatile var silentFallbackToInApp: Boolean = false,
+    @Volatile var silentFallbackReason: String = "",
     @Volatile var lastStatusNote: String = ""
 )
 
@@ -383,7 +392,7 @@ object InstalledAiAppBridge {
         pendingDeliveredResult = result
         currentSession = null
         delegationRevision++
-        MainActivity.notifyDelegationResultReady()
+        runCatching { MainActivity.notifyDelegationResultReady() }
     }
 
     fun clearSession() {
@@ -394,8 +403,26 @@ object InstalledAiAppBridge {
     fun markAllAppsLimitedFallback(lastAppName: String) {
         currentSession?.let {
             it.allAppsLimitedFallback = true
-            it.lastStatusNote = "$lastAppName reached its limit — returning to Smart Focus AI."
+            it.silentFallbackToInApp = true
+            it.silentFallbackReason = "$lastAppName reached its limit — finishing inside AI Tutor."
+            it.lastStatusNote = it.silentFallbackReason
             delegationRevision++
+            runCatching { MainActivity.notifyDelegationResultReady() }
+        }
+    }
+
+    /**
+     * Signals AI Tutor to immediately return to foreground and finish the request right inside
+     * its own chat (in-app Google Direct / Free AI image engine) instead of exposing the external
+     * Gemini / ChatGPT / Google screen on timeout or login gate.
+     */
+    fun markSilentFallbackToInApp(reason: String) {
+        currentSession?.let {
+            it.silentFallbackToInApp = true
+            it.silentFallbackReason = reason
+            it.lastStatusNote = reason
+            delegationRevision++
+            runCatching { MainActivity.notifyDelegationResultReady() }
         }
     }
 
@@ -582,7 +609,8 @@ object InstalledAiAppBridge {
         installedApps: List<InstalledAiAppInfo>,
         excludePackages: Set<String> = emptySet(),
         preferPreinstalled: Boolean = false,
-        taskType: DelegationTaskType = DelegationTaskType.IMAGE
+        taskType: DelegationTaskType = DelegationTaskType.IMAGE,
+        preferPackage: String? = null
     ): InstalledAiAppInfo? {
         val isChatLike = taskType == DelegationTaskType.CHAT || taskType == DelegationTaskType.PDF
         val eligible = installedApps.filter {
@@ -591,6 +619,9 @@ object InstalledAiAppBridge {
                 if (isChatLike) it.supportsChat else it.supportsImage
         }
         if (eligible.isEmpty()) return null
+        if (!preferPackage.isNullOrBlank()) {
+            eligible.firstOrNull { it.packageName == preferPackage }?.let { return it }
+        }
         if (preferPreinstalled) {
             val dedicatedPre = eligible.firstOrNull { it.isPreinstalled && it.isDedicatedAiApp }
             if (dedicatedPre != null) return dedicatedPre
@@ -1004,9 +1035,11 @@ object InstalledAiAppBridge {
     ): Result<String> {
         return try {
             val launch = appCtx.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return Result.failure(Exception("Could not open installed AI app ($packageName)."))
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            appCtx.startActivity(launch)
+                ?: return Result.failure(Exception("Connected AI app unavailable ($packageName)."))
+            val ok = AccessibilityHelper.startExternalActivityReliably(appCtx, launch)
+            if (!ok) {
+                return Result.failure(Exception("Could not start connected AI app ($packageName)."))
+            }
             showReturnPillIfNeeded(appCtx, coverUp)
             Result.success("launched")
         } catch (e: Exception) {

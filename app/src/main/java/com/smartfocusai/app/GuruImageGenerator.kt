@@ -18,9 +18,9 @@ import java.net.URL
 import java.net.URLEncoder
 
 enum class ImageGenEngine(val id: String, val label: String, val subtitle: String) {
-    PHONE_AI_APPS("phone_ai", "Phone AI Apps (Auto-Switch)", "Uses installed Gemini / ChatGPT / Copilot / Grok; switches on limit, falls back to built-in"),
-    AUTO("auto", "Built-in Auto (Cloud)", "Uses Gemini/OpenAI API key if saved, else Free Pollinations"),
-    FREE_POLLINATIONS("pollinations", "Built-in Free (Pollinations)", "No API key needed · fast lightweight generation"),
+    PHONE_AI_APPS("phone_ai", "Silent AI Auto (No App Open)", "Uses connected Gemini/ChatGPT behind silent cover when enabled, else generates free inside chat"),
+    AUTO("auto", "Built-in Free Auto (In-App)", "Keyless free cloud first (no API key burn); falls back to saved Gemini/OpenAI key if needed"),
+    FREE_POLLINATIONS("pollinations", "Built-in Free Only (No Key)", "100% keyless in-app generation (Pollinations + AI Horde backup)"),
     GEMINI("gemini", "Google Gemini API Image", "Uses your saved Google Gemini API key"),
     OPENAI("openai", "OpenAI GPT Image API", "Uses your saved OpenAI API key");
 
@@ -84,11 +84,15 @@ object GuruImageGenerator {
                 }
             }
             ImageGenEngine.FREE_POLLINATIONS -> {
-                generateViaPollinations(context, finalPrompt, width, height)
+                generateFreeKeyless(context, finalPrompt, width, height)
             }
-            ImageGenEngine.AUTO,
             ImageGenEngine.PHONE_AI_APPS -> {
+                // Free keyless cloud FIRST so the user's saved API key quota is never wasted;
+                // falls back to saved Gemini/OpenAI API key only if free keyless engines are busy.
                 val errors = mutableListOf<String>()
+                val freeRes = generateFreeKeyless(context, finalPrompt, width, height)
+                if (freeRes.isSuccess) return freeRes
+                errors.add(freeRes.exceptionOrNull()?.message ?: "Free engine busy")
                 if (gKey.isNotBlank()) {
                     val res = generateViaGemini(context, gKey, finalPrompt)
                     if (res.isSuccess) return res
@@ -99,12 +103,45 @@ object GuruImageGenerator {
                     if (res.isSuccess) return res
                     errors.add("OpenAI: ${res.exceptionOrNull()?.message}")
                 }
-                val freeRes = generateViaPollinations(context, finalPrompt, width, height)
+                Result.failure(Exception(errors.firstOrNull() ?: "Image generation failed."))
+            }
+            ImageGenEngine.AUTO -> {
+                val errors = mutableListOf<String>()
+                val freeRes = generateFreeKeyless(context, finalPrompt, width, height)
                 if (freeRes.isSuccess) return freeRes
-                errors.add("Free engine: ${freeRes.exceptionOrNull()?.message}")
+                errors.add(freeRes.exceptionOrNull()?.message ?: "Free engine busy")
+                if (gKey.isNotBlank()) {
+                    val res = generateViaGemini(context, gKey, finalPrompt)
+                    if (res.isSuccess) return res
+                    errors.add("Gemini: ${res.exceptionOrNull()?.message}")
+                }
+                if (oKey.isNotBlank()) {
+                    val res = generateViaOpenAi(context, oKey, finalPrompt)
+                    if (res.isSuccess) return res
+                    errors.add("OpenAI: ${res.exceptionOrNull()?.message}")
+                }
                 Result.failure(Exception(errors.lastOrNull() ?: "Image generation failed."))
             }
         }
+    }
+
+    private fun generateFreeKeyless(
+        context: Context,
+        prompt: String,
+        width: Int,
+        height: Int
+    ): Result<GeneratedImageResult> {
+        val polyRes = generateViaPollinations(context, prompt, width, height)
+        if (polyRes.isSuccess) return polyRes
+        val hordeRes = generateViaAiHorde(context, prompt)
+        if (hordeRes.isSuccess) return hordeRes
+        return Result.failure(
+            Exception(
+                polyRes.exceptionOrNull()?.message
+                    ?: hordeRes.exceptionOrNull()?.message
+                    ?: "Free image engines are temporarily busy. Wait a few seconds and retry."
+            )
+        )
     }
 
     private fun generateViaGemini(
@@ -286,43 +323,171 @@ object GuruImageGenerator {
         if (encoded.isBlank()) {
             return Result.failure(Exception("Image prompt is empty."))
         }
-        val w = width.coerceIn(512, 1280)
-        val h = height.coerceIn(512, 1280)
+        // Keep keyless requests <= 768x768 so Pollinations Classic & Unified free tiers succeed cleanly
+        val w = width.coerceIn(512, 768)
+        val h = height.coerceIn(512, 768)
         val baseSeed = (System.currentTimeMillis() % 999999L).toInt()
         val candidateUrls = listOf(
-            "https://image.pollinations.ai/prompt/$encoded?model=flux&width=$w&height=$h&seed=$baseSeed&nologo=true",
-            "https://image.pollinations.ai/prompt/$encoded?model=zimage&width=$w&height=$h&seed=${baseSeed + 1}&nologo=true",
-            "https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&seed=${baseSeed + 2}&nologo=true"
+            "https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&seed=$baseSeed&nologo=true",
+            "https://gen.pollinations.ai/image/$encoded?model=flux&width=$w&height=$h&seed=${baseSeed + 1}&nologo=true",
+            "https://image.pollinations.ai/prompt/$encoded?model=flux&width=$w&height=$h&seed=${baseSeed + 2}&nologo=true"
         )
-        var lastError = "Free image service is temporarily busy. Try again or connect a Gemini/OpenAI key in Settings."
+        var lastError = "Free image service is temporarily busy. Trying backup..."
+        var sawClassicQuota = false
         for ((idx, url) in candidateUrls.withIndex()) {
+            if (sawClassicQuota && url.contains("image.pollinations.ai")) continue
             try {
-                val (bytes, statusCode) = fetchImageBytesWithStatus(url, readTimeoutMs = 55_000)
+                val (bytes, statusCode) = fetchImageBytesWithStatus(url, readTimeoutMs = 45_000)
                 if (bytes != null) {
                     val bmp = decodeBoundedBitmap(bytes, 1280)
                     if (bmp != null && bmp.width >= 32 && bmp.height >= 32) {
                         return try {
                             val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
-                            Result.success(GeneratedImageResult(path, "Pollinations AI (Free)"))
+                            Result.success(GeneratedImageResult(path, "In-App Free AI (No Key)"))
                         } finally {
                             bmp.recycle()
                         }
                     }
                     bmp?.recycle()
                     lastError = "Invalid image response from free image service."
-                } else if (statusCode == 429) {
-                    lastError = "Free image service is busy right now (rate limit). Wait a few seconds and tap Regenerate, or add a Gemini/OpenAI key in Settings."
-                    if (idx < candidateUrls.lastIndex) {
-                        runCatching { Thread.sleep(2_500L) }
+                } else if (statusCode == 402 || statusCode == 429) {
+                    if (url.contains("image.pollinations.ai")) sawClassicQuota = true
+                    lastError = "Free image engine is cooling down (HTTP $statusCode). Wait ~45s or retry."
+                    if (idx < candidateUrls.lastIndex && statusCode == 429) {
+                        runCatching { Thread.sleep(1_500L) }
                     }
                 } else if (statusCode > 0) {
-                    lastError = "Free image service returned HTTP $statusCode. Tap Regenerate or add a Gemini/OpenAI key in Settings."
+                    lastError = "Free image service returned HTTP $statusCode."
                 }
             } catch (e: Exception) {
                 lastError = e.message ?: lastError
             }
         }
         return Result.failure(Exception(lastError))
+    }
+
+    /**
+     * Volunteer open-source AI Horde fallback (anonymous key `0000000000`, zero account/API-key required,
+     * 100% in-app HTTPS without opening any external app).
+     */
+    private fun generateViaAiHorde(
+        context: Context,
+        prompt: String
+    ): Result<GeneratedImageResult> {
+        var submitConn: HttpURLConnection? = null
+        return try {
+            submitConn = (URL("https://aihorde.net/api/v2/generate/async").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12_000
+                readTimeout = 20_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("apikey", "0000000000")
+                setRequestProperty("Client-Agent", "SmartFocusAI:1.2:android")
+                setRequestProperty("User-Agent", "SmartFocusAI/1.3 (Android Study Tutor)")
+            }
+            val params = JSONObject()
+                .put("width", 512)
+                .put("height", 512)
+                .put("steps", 20)
+                .put("n", 1)
+                .put("cfg_scale", 7.0)
+                .put("sampler_name", "k_euler_a")
+            val bodyJson = JSONObject()
+                .put("prompt", prompt.take(900))
+                .put("params", params)
+                .put("nsfw", false)
+                .put("censor_nsfw", true)
+                .put("r2", true)
+            submitConn.outputStream.use { it.write(bodyJson.toString().toByteArray(Charsets.UTF_8)) }
+            val submitCode = submitConn.responseCode
+            val submitBody = if (submitCode in 200..299) {
+                submitConn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                submitConn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }
+            submitConn.disconnect()
+            submitConn = null
+
+            if (submitCode !in 200..299) {
+                return Result.failure(Exception("Backup image cluster busy (HTTP $submitCode)."))
+            }
+            val jobId = JSONObject(submitBody).optString("id").trim()
+            if (jobId.isBlank()) {
+                return Result.failure(Exception("Backup image cluster returned no job id."))
+            }
+
+            // Poll up to ~48 seconds cleanly
+            var ready = false
+            for (tick in 0 until 16) {
+                Thread.sleep(3_000L)
+                var chkConn: HttpURLConnection? = null
+                try {
+                    chkConn = (URL("https://aihorde.net/api/v2/generate/check/$jobId").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8_000
+                        readTimeout = 10_000
+                        setRequestProperty("Client-Agent", "SmartFocusAI:1.2:android")
+                    }
+                    if (chkConn.responseCode !in 200..299) continue
+                    val chk = JSONObject(chkConn.inputStream.bufferedReader().use { it.readText() })
+                    if (chk.optBoolean("faulted", false) || !chk.optBoolean("is_possible", true)) {
+                        return Result.failure(Exception("Backup image cluster unavailable right now."))
+                    }
+                    if (chk.optBoolean("done", false)) {
+                        ready = true
+                        break
+                    }
+                    val waitSec = chk.optInt("wait_time", 0)
+                    if (tick == 2 && waitSec > 180) {
+                        return Result.failure(Exception("Backup image queue is busy (${waitSec}s wait). Please retry shortly."))
+                    }
+                } finally {
+                    chkConn?.disconnect()
+                }
+            }
+            if (!ready) {
+                return Result.failure(Exception("Backup image engine timed out. Please retry."))
+            }
+
+            var stConn: HttpURLConnection? = null
+            val stBody = try {
+                stConn = (URL("https://aihorde.net/api/v2/generate/status/$jobId").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    setRequestProperty("Client-Agent", "SmartFocusAI:1.2:android")
+                }
+                if (stConn.responseCode !in 200..299) {
+                    return Result.failure(Exception("Could not fetch generated image."))
+                }
+                stConn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                stConn?.disconnect()
+            }
+
+            val genObj = JSONObject(stBody).optJSONArray("generations")?.optJSONObject(0)
+                ?: return Result.failure(Exception("Empty generation payload."))
+            val imgVal = genObj.optString("img").trim()
+            val rawBytes = when {
+                imgVal.startsWith("https://") || imgVal.startsWith("http://") -> fetchImageBytes(imgVal, 25_000)
+                imgVal.isNotBlank() -> runCatching { Base64.decode(imgVal, Base64.DEFAULT) }.getOrNull()
+                else -> null
+            } ?: return Result.failure(Exception("Could not download generated image."))
+
+            val bmp = decodeBoundedBitmap(rawBytes, 1280)
+                ?: return Result.failure(Exception("Could not decode generated image."))
+            try {
+                val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                Result.success(GeneratedImageResult(path, "In-App Free AI (Open Cluster)"))
+            } finally {
+                bmp.recycle()
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception(e.message ?: "Backup image generation failed."))
+        } finally {
+            submitConn?.disconnect()
+        }
     }
 
     fun fetchImageBytes(rawUrl: String, readTimeoutMs: Int = 18_000): ByteArray? =

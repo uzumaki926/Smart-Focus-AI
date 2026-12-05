@@ -167,9 +167,9 @@ object AiDelegationOverlayManager {
                 timerText = timer
                 card.addView(timer)
 
-                // Transparent device-load notice
+                // Transparent device-load notice (zero redirect wording — stays inside AI Tutor experience)
                 val note = TextView(appCtx).apply {
-                    text = "Phone AI seamless mode active · Phone par thoda extra RAM/CPU load aa sakta hai. Result taiyar hote hi seedha AI Tutor chat mein dikhega."
+                    text = "Silent background sync active · Koi alag app nahi dikhega — jawab/image seedha AI Tutor chat mein aayega. (Phone par thoda RAM/CPU load aa sakta hai.)"
                     setTextColor(Color.parseColor("#94A3B8"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     gravity = Gravity.CENTER
@@ -184,7 +184,7 @@ object AiDelegationOverlayManager {
                 }
                 card.addView(note)
 
-                // Row of instant control buttons: Show App | Switch AI
+                // Row of instant control buttons: Instant In-App | Switch AI
                 val actionRow = LinearLayout(appCtx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
@@ -195,13 +195,14 @@ object AiDelegationOverlayManager {
                 }
 
                 val showBtn = Button(appCtx).apply {
+                    text = "Instant In-App"
                     isAllCaps = false
-                    setTextColor(Color.parseColor("#E2E8F0"))
+                    setTextColor(Color.parseColor("#38BDF8"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(Typeface.DEFAULT_BOLD)
                     background = roundedBg(
-                        fillColor = Color.parseColor("#1E293B"),
-                        strokeColor = Color.parseColor("#475569"),
+                        fillColor = Color.parseColor("#0B2233"),
+                        strokeColor = Color.parseColor("#38BDF8"),
                         strokePx = dp(appCtx, 1),
                         radiusPx = dp(appCtx, 12).toFloat()
                     )
@@ -209,18 +210,9 @@ object AiDelegationOverlayManager {
                         marginEnd = dp(appCtx, 8)
                     }
                     setOnClickListener {
-                        val active = InstalledAiAppBridge.getActiveSession()
-                        active?.coverRevealedByUser = true
-                        hideInternal(appCtx)
-                        val snap = FocusSessionStore.getSnapshot(appCtx)
-                        if (snap.isActive && snap.remainingMs > 0L) {
-                            FocusOverlayLockManager.showAllowedAppReturnPill(appCtx, snap)
-                        }
-                        Toast.makeText(
-                            appCtx,
-                            "Showing ${active?.targetAppName ?: "AI app"} — return to AI Tutor anytime.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        InstalledAiAppBridge.markSilentFallbackToInApp("Completing directly inside AI Tutor…")
+                        FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
+                        hideAfterDelay(appCtx, delayMs = 240L)
                     }
                 }
                 showAppBtn = showBtn
@@ -312,7 +304,7 @@ object AiDelegationOverlayManager {
             if (!appName.isNullOrBlank()) {
                 val session = InstalledAiAppBridge.getActiveSession()
                 titleText?.text = buildHeadline(session?.taskType ?: DelegationTaskType.CHAT, appName)
-                showAppBtn?.text = "Show $appName"
+                showAppBtn?.text = "Instant In-App"
             }
         }
     }
@@ -388,19 +380,21 @@ object AiDelegationOverlayManager {
 
     private fun bindSession(session: ActiveAiDelegationSession, loadInfo: DeviceLoadInfo) {
         titleText?.text = buildHeadline(session.taskType, session.targetAppName)
-        statusText?.text = session.lastStatusNote.ifBlank { "Connecting to ${session.targetAppName}..." }
-        showAppBtn?.text = "Show ${session.targetAppName}"
+        statusText?.text = session.lastStatusNote.ifBlank { "1/4 · Connected (${session.targetAppName}) in background…" }
+        showAppBtn?.text = "Instant In-App"
         loadBadgeText?.text = if (loadInfo.totalBytes > 0L) {
             "⚡ ${loadInfo.level.label.uppercase()} · ${loadInfo.freeGbText} FREE RAM"
         } else {
-            "⚡ PHONE AI · ${loadInfo.level.label.uppercase()}"
+            "⚡ CONNECTED AI · ${loadInfo.level.label.uppercase()}"
         }
     }
 
     private fun buildHeadline(taskType: DelegationTaskType, appName: String): String = when (taskType) {
-        DelegationTaskType.CHAT -> "Asking $appName…"
-        DelegationTaskType.PDF -> "Creating PDF via $appName…"
-        DelegationTaskType.IMAGE -> "Creating Image via $appName…"
+        DelegationTaskType.CHAT -> "AI Tutor · Thinking"
+        DelegationTaskType.PDF -> "AI Tutor · Building PDF"
+        DelegationTaskType.IMAGE -> "AI Tutor · Creating Image"
+    }.let { base ->
+        if (appName.isNotBlank()) "$base" else base
     }
 
     private fun startElapsedTicker() {
