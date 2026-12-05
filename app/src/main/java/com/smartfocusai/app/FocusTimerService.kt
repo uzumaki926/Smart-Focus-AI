@@ -308,11 +308,11 @@ class FocusTimerService : Service() {
 
     private fun enforceForegroundWatchdog(snapshot: FocusSessionSnapshot) {
         if (!snapshot.blockingEnabled) return
-        if (!DigitalWellbeingUsage.hasUsagePermission(this)) return
+        if (!DigitalWellbeingUsage.hasUsageAccess(this)) return
         try {
             val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
             val now = System.currentTimeMillis()
-            val events = usm.queryEvents(now - 2_500L, now) ?: return
+            val events = usm.queryEvents(now - 15_000L, now) ?: return
             val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 UsageEvents.Event.ACTIVITY_RESUMED
             } else {

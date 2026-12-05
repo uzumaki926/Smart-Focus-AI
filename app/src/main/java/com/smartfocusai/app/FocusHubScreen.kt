@@ -1233,7 +1233,7 @@ internal fun FocusHubPage(
                     }
                 }
             }
-        } else if (isRunning && shieldEnabled && !overlayEnabled) {
+        } else if (!isRunning && !isPaused && shieldEnabled && !overlayEnabled) {
             Surface(
                 color = FocusPalette.Cyan.copy(alpha = 0.09f),
                 shape = RoundedCornerShape(14.dp),
