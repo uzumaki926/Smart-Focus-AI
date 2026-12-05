@@ -1381,7 +1381,7 @@ internal fun GuruConnectorsScreen(
             ConnectorSectionCard(
                 title = "Google Keep (Notes)",
                 subtitle = if (keepInstalled) {
-                    "Google Keep app detected · 1-tap “Keep” button on every AI answer"
+                    "Google Keep app detected · Available in ⋮ menu on every AI answer"
                 } else {
                     "Uses Share Sheet to save notes · Install Google Keep for 1-tap direct add"
                 },
@@ -1391,7 +1391,7 @@ internal fun GuruConnectorsScreen(
                 badgeColor = if (keepInstalled) FocusPalette.Emerald else FocusPalette.Amber
             ) {
                 Text(
-                    text = "Tap “Keep” under any AI reply to add clean formatted notes directly into Google Keep. When Google Cloud is signed in, you can also save as a Google Doc in your 15 GB Drive.",
+                    text = "Tap ⋮ under any AI reply → Send to Google Keep to add clean formatted notes directly into Google Keep. When Google Cloud is signed in, you can also save as a Google Doc in your 15 GB Drive.",
                     color = FocusPalette.TextMuted,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
@@ -1428,7 +1428,7 @@ internal fun GuruConnectorsScreen(
                 badgeColor = FocusPalette.Emerald
             ) {
                 Text(
-                    text = "Tap “Slides” under any AI answer — or write “iska Google Slides bana do” in chat — to auto-split headings into crisp widescreen slides.",
+                    text = "Tap ⋮ under any AI answer → Create Google Slides — or write “iska Google Slides bana do” in chat — to auto-split headings into crisp widescreen slides.",
                     color = FocusPalette.TextMuted,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp

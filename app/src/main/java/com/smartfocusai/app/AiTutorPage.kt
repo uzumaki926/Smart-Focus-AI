@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -936,8 +937,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     if (finalImages.size < 4 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
                 }
             }
-            // Only fall back to general search images when topic looks visual/educational
-            if (finalImages.isEmpty() && (imageTagQueries.isNotEmpty() || explicitShow || initialImages.isNotEmpty())) {
+            // Only fall back to general search images when the topic is actually visual or user asked for images
+            if (finalImages.isEmpty() && (imageTagQueries.isNotEmpty() || explicitShow)) {
                 initialImages.forEach {
                     if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
                 }
@@ -3556,12 +3557,14 @@ private fun AssistantMessageBubble(
             )
         }
 
-        // 4. Web citation source chips
-        if (message.webSources.isNotEmpty()) {
+        // 4. Web citation source chips (collapsed by default so every reply stays clean)
+        var showSources by remember(message.webSources) { mutableStateOf(false) }
+        var showMoreMenu by remember { mutableStateOf(false) }
+        if (showSources && message.webSources.isNotEmpty()) {
             WebSourcesChipRow(sources = message.webSources)
         }
 
-        // 5. Inline generated PDF download/open card (when requested or exported)
+        // 5. Inline generated PDF download/open card (only when explicitly requested or exported)
         if (!message.pdfFilePath.isNullOrBlank() && File(message.pdfFilePath).exists()) {
             ExportedFileAttachmentCard(
                 filePath = message.pdfFilePath,
@@ -3572,7 +3575,7 @@ private fun AssistantMessageBubble(
             )
         }
 
-        // 6. Inline generated Google Slides (.pptx) card (when requested or exported)
+        // 6. Inline generated Google Slides (.pptx) card (only when explicitly requested or exported)
         if (!message.slidesFilePath.isNullOrBlank() && File(message.slidesFilePath).exists()) {
             ExportedFileAttachmentCard(
                 filePath = message.slidesFilePath,
@@ -3583,22 +3586,78 @@ private fun AssistantMessageBubble(
             )
         }
 
-        // 7. Scrollable per-message export & connector action bar
+        // 7. Minimal ChatGPT-style footer: Copy · Regenerate · discreet ⋮ menu (PDF/Slides/Keep/Drive tucked inside)
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 2.dp)
+            modifier = Modifier.padding(top = 2.dp)
         ) {
             MiniActionChip(icon = Icons.Default.ContentCopy, label = "Copy", tint = FocusPalette.TextSecondary, onClick = onCopy)
-            MiniActionChip(icon = Icons.Default.PictureAsPdf, label = "PDF", tint = FocusPalette.Rose, onClick = onExportPdf)
-            MiniActionChip(icon = Icons.Default.Slideshow, label = "Slides", tint = FocusPalette.Amber, onClick = onExportSlides)
-            MiniActionChip(icon = Icons.Default.NoteAdd, label = "Keep", tint = Color(0xFFFBBF24), onClick = onSendToKeep)
-            MiniActionChip(icon = Icons.Default.CloudUpload, label = "Drive", tint = FocusPalette.Cyan, onClick = onSaveToDrive)
             if (isLastMessage && !isLoading) {
                 MiniActionChip(icon = Icons.Default.Refresh, label = "Regenerate", tint = FocusPalette.TextSecondary, onClick = onRegenerate)
+            }
+            if (message.webSources.isNotEmpty()) {
+                Text(
+                    text = if (showSources) "Hide sources" else "Sources (${message.webSources.size})",
+                    color = FocusPalette.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showSources = !showSources }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { showMoreMenu = true },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Export options",
+                        tint = FocusPalette.TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { showMoreMenu = false },
+                    modifier = Modifier.background(FocusPalette.Surface)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Export PDF", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
+                        onClick = {
+                            showMoreMenu = false
+                            onExportPdf()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Create Google Slides", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Slideshow, contentDescription = null, tint = FocusPalette.Amber, modifier = Modifier.size(17.dp)) },
+                        onClick = {
+                            showMoreMenu = false
+                            onExportSlides()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Send to Google Keep", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp)) },
+                        onClick = {
+                            showMoreMenu = false
+                            onSendToKeep()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Save to Google Drive", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.CloudUpload, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(17.dp)) },
+                        onClick = {
+                            showMoreMenu = false
+                            onSaveToDrive()
+                        }
+                    )
+                }
             }
         }
     }
