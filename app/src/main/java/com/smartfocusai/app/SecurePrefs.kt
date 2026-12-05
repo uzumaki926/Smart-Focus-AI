@@ -1,0 +1,110 @@
+package com.smartfocusai.app
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Encrypts sensitive user-provided API keys at rest using an Android Keystore AES-256-GCM key.
+ */
+internal object SecurePrefs {
+
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "smart_focus_ai_tutor_aes_v1"
+    private const val SECURE_PREFS_NAME = "smart_focus_ai_tutor_secure"
+    private const val LEGACY_PREFS_NAME = "smart_focus_ai_tutor"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_IV_LEN = 12
+    private const val GCM_TAG_BITS = 128
+    private const val ENCRYPTED_PREFIX = "v1:"
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    private fun encrypt(plaintext: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + ciphertext.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
+        return ENCRYPTED_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(encoded: String): String? {
+        if (!encoded.startsWith(ENCRYPTED_PREFIX)) return encoded
+        return try {
+            val raw = Base64.decode(encoded.removePrefix(ENCRYPTED_PREFIX), Base64.NO_WRAP)
+            if (raw.size <= GCM_IV_LEN) return null
+            val iv = raw.copyOfRange(0, GCM_IV_LEN)
+            val ciphertext = raw.copyOfRange(GCM_IV_LEN, raw.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun putString(context: Context, key: String, value: String) {
+        val securePrefs = context.applicationContext.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+        if (value.isEmpty()) {
+            securePrefs.edit().remove(key).apply()
+            return
+        }
+        val stored = try {
+            encrypt(value)
+        } catch (_: Exception) {
+            value
+        }
+        securePrefs.edit().putString(key, stored).apply()
+    }
+
+    fun getString(context: Context, key: String, legacyKey: String = key): String {
+        val appCtx = context.applicationContext
+        val securePrefs = appCtx.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+        val encrypted = securePrefs.getString(key, null)
+        if (encrypted != null) {
+            return decrypt(encrypted).orEmpty()
+        }
+
+        // One-time migration from legacy plaintext SharedPreferences
+        val legacyPrefs = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+        val legacyValue = legacyPrefs.getString(legacyKey, null)
+        if (!legacyValue.isNullOrBlank()) {
+            putString(appCtx, key, legacyValue)
+            legacyPrefs.edit().remove(legacyKey).apply()
+            return legacyValue
+        }
+        return ""
+    }
+
+    fun scrubLegacyKeys(context: Context, vararg keys: String) {
+        val legacyPrefs = context.applicationContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = legacyPrefs.edit()
+        keys.forEach { editor.remove(it) }
+        editor.apply()
+    }
+}

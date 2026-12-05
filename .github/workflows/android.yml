@@ -5,9 +5,16 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -26,7 +33,7 @@ jobs:
       - name: Install Android SDK packages
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          yes | "$SDKMANAGER" --licenses
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
@@ -34,23 +41,42 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Decode release signing key
+      - name: Run unit tests, lint, and debug build
+        run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
+
+      - name: Decode release signing key (if configured)
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          test -n "$ANDROID_KEYSTORE_BASE64"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/smart-focus-upload.jks"
-          test -s "$RUNNER_TEMP/smart-focus-upload.jks"
-
-      - name: Build APKs
-        env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/smart-focus-upload.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          test -n "$ANDROID_KEYSTORE_PASSWORD"
-          test -n "$ANDROID_KEY_ALIAS"
-          gradle assembleDebug assembleRelease
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/smart-focus-upload.jks"
+            test -s "$RUNNER_TEMP/smart-focus-upload.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release signing secrets not configured; building unsigned release APK to verify R8."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build release APK (R8 minified)
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.signed == 'true' && format('{0}/smart-focus-upload.jks', runner.temp) || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Upload test & lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smart-Focus-AI-Reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          if-no-files-found: ignore
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -59,10 +85,18 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Signed Release APK
+        if: steps.signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Smart-Focus-AI-Release
           path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload Unsigned Release APK
+        if: steps.signing.outputs.signed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smart-Focus-AI-Release-Unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Remove temporary signing key
         if: always()

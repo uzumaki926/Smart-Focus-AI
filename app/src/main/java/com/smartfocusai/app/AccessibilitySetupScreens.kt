@@ -1,0 +1,710 @@
+package com.smartfocusai.app
+
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+private fun SubScreenTopBar(
+    title: String,
+    onBack: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = FocusPalette.TextPrimary
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = title,
+            color = FocusPalette.TextPrimary,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+internal fun AccessibilityIntroView(
+    isAlreadyEnabled: Boolean,
+    warningText: String,
+    startedFromStartButton: Boolean,
+    onBack: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenDisableGuide: () -> Unit,
+    onContinueToSettings: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onVerifyNow: () -> Unit,
+    onStartTimerOnly: () -> Unit
+) {
+    var showRestrictedHelp by remember {
+        mutableStateOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SubScreenTopBar(title = "App Shield Setup", onBack = onBack)
+
+        // Prominent disclosure hero card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0A2530), FocusPalette.Surface)
+                    ),
+                    RoundedCornerShape(22.dp)
+                )
+                .border(1.dp, FocusPalette.Cyan.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                .padding(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .background(FocusPalette.Cyan.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                            .border(1.dp, FocusPalette.Cyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isAlreadyEnabled) Icons.Default.VerifiedUser else Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = if (isAlreadyEnabled) FocusPalette.Emerald else FocusPalette.Cyan,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isAlreadyEnabled) "App Shield is Ready" else "Enable App Shield",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (isAlreadyEnabled) {
+                                "Accessibility permission is enabled on this device."
+                            } else {
+                                "Uses Android Accessibility solely to block distracting apps during focus."
+                            },
+                            color = FocusPalette.TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                // Clear disclosure bullets (Google Play prominent disclosure)
+                Surface(
+                    color = FocusPalette.Card,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "PROMINENT DISCLOSURE",
+                            color = FocusPalette.Cyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                        DisclosureBullet(
+                            iconColor = FocusPalette.Cyan,
+                            text = "Reads ONLY the active foreground app package name while a Focus session is running."
+                        )
+                        DisclosureBullet(
+                            iconColor = FocusPalette.Emerald,
+                            text = "100% on-device. Never reads typed text, passwords, messages, or screen content."
+                        )
+                        DisclosureBullet(
+                            iconColor = FocusPalette.Emerald,
+                            text = "Keyboards, Home screen, Phone calls, SMS, and Emergency (112) always stay accessible."
+                        )
+                        DisclosureBullet(
+                            iconColor = FocusPalette.Violet,
+                            text = "Optional: you can disable it anytime or run the timer without app blocking."
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!isAlreadyEnabled) {
+            // 3-step visual setup guide
+            Surface(
+                color = FocusPalette.Surface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, FocusPalette.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "How to turn it on (3 quick steps)",
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    SetupStepRow(
+                        number = "1",
+                        title = "Open Accessibility Settings",
+                        subtitle = "Tap the button below to jump straight to Android Accessibility."
+                    )
+                    SetupStepRow(
+                        number = "2",
+                        title = "Find Smart Focus AI App Shield",
+                        subtitle = "Look under Installed apps / Downloaded apps if it isn't highlighted."
+                    )
+                    SetupStepRow(
+                        number = "3",
+                        title = "Toggle ON & return here",
+                        subtitle = if (startedFromStartButton) {
+                            "Your focus session starts automatically as soon as you come back."
+                        } else {
+                            "Your shield badge turns green automatically when you come back."
+                        }
+                    )
+                }
+            }
+
+            // Android 13–15 Sideloaded APK "Restricted setting" helper
+            Surface(
+                color = FocusPalette.Amber.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showRestrictedHelp = !showRestrictedHelp },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = FocusPalette.Amber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Toggle grayed out? (“Restricted setting”)",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (showRestrictedHelp) "Hide" else "Show",
+                            color = FocusPalette.Amber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showRestrictedHelp) {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "On Android 13–15, apps installed from an APK file need one extra tap first:\n" +
+                                    "1. Tap Open App Info below.\n" +
+                                    "2. Tap the ⋮ menu in the top-right corner.\n" +
+                                    "3. Choose “Allow restricted settings” and unlock.\n" +
+                                    "4. Return and enable Accessibility.",
+                                color = FocusPalette.TextSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp
+                            )
+                            OutlinedButton(
+                                onClick = onOpenAppInfo,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.55f))
+                            ) {
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = null,
+                                    tint = FocusPalette.Amber,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Open App Info",
+                                    color = FocusPalette.Amber,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (warningText.isNotBlank()) {
+            Surface(
+                color = FocusPalette.Rose.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = FocusPalette.Rose,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = warningText,
+                        color = FocusPalette.Rose,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+
+        if (isAlreadyEnabled) {
+            Button(
+                onClick = onVerifyNow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FocusPalette.Emerald,
+                    contentColor = FocusPalette.OnAccent
+                )
+            ) {
+                Text(
+                    text = if (startedFromStartButton) "Start Shielded Focus" else "Done",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            Button(
+                onClick = onContinueToSettings,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FocusPalette.Cyan,
+                    contentColor = FocusPalette.OnAccent
+                )
+            ) {
+                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Open Accessibility Settings",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+
+            OutlinedButton(
+                onClick = onVerifyNow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, FocusPalette.BorderStrong)
+            ) {
+                Text(
+                    text = if (startedFromStartButton) {
+                        "I've Enabled It — Start Focus"
+                    } else {
+                        "Verify Shield Status"
+                    },
+                    color = FocusPalette.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+
+            if (startedFromStartButton) {
+                TextButton(
+                    onClick = onStartTimerOnly,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Continue without app blocking (Timer Only)",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onOpenPrivacy,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FocusPalette.Border)
+            ) {
+                Text("Privacy Details", color = FocusPalette.Cyan, fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = onOpenDisableGuide,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FocusPalette.Border)
+            ) {
+                Text("Disable / Test", color = FocusPalette.TextSecondary, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisclosureBullet(iconColor: Color, text: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(15.dp)
+        )
+        Text(
+            text = text,
+            color = FocusPalette.TextSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+    }
+}
+
+@Composable
+private fun SetupStepRow(
+    number: String,
+    title: String,
+    subtitle: String
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .background(FocusPalette.Cyan.copy(alpha = 0.16f), CircleShape)
+                .border(1.dp, FocusPalette.Cyan.copy(alpha = 0.5f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = number,
+                color = FocusPalette.Cyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = FocusPalette.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = FocusPalette.TextMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AccessibilityPrivacyView(
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SubScreenTopBar(title = "Privacy & Data Safety", onBack = onBack)
+
+        PrivacySectionCard(
+            title = "What Accessibility NEVER collects",
+            accent = FocusPalette.Emerald,
+            bullets = listOf(
+                "No passwords, keystrokes, or typed text (zero keylogging).",
+                "No messages, notifications, contacts, or screen text (canRetrieveWindowContent = false).",
+                "No screenshots or audio/video capture.",
+                "No telemetry: foreground app events, usage stats, and session logs are never sent to any Smart Focus AI server."
+            )
+        )
+
+        PrivacySectionCard(
+            title = "What stays strictly on your device",
+            accent = FocusPalette.Cyan,
+            bullets = listOf(
+                "Window state package names are checked in memory only during active focus sessions.",
+                "Focus timer history, streaks, routine tasks, and usage summaries live locally.",
+                "Android Cloud Backup is disabled and API keys are encrypted via Android Keystore (AES-256-GCM)."
+            )
+        )
+
+        PrivacySectionCard(
+            title = "Optional AI Tutor & Web Search",
+            accent = FocusPalette.Violet,
+            bullets = listOf(
+                "AI Tutor is bring-your-own-key (BYOK) and completely separate from App Shield.",
+                "Only prompts, images, or documents you explicitly send are transmitted directly to the AI provider you configure (Gemini, OpenAI, Groq, OpenRouter, or your HTTPS endpoint).",
+                "Web Search queries go directly to Tavily (if you enter a key) or DuckDuckGo Instant Answers."
+            )
+        )
+
+        Button(
+            onClick = onBack,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = FocusPalette.Cyan,
+                contentColor = FocusPalette.OnAccent
+            )
+        ) {
+            Text("Got It", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun PrivacySectionCard(
+    title: String,
+    accent: Color,
+    bullets: List<String>
+) {
+    Surface(
+        color = FocusPalette.Surface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, FocusPalette.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                Text(
+                    text = title,
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            HorizontalDivider(color = FocusPalette.Border)
+            bullets.forEach { bullet ->
+                DisclosureBullet(iconColor = accent, text = bullet)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AccessibilityDisableGuideView(
+    isShieldEnabled: Boolean,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onPreviewShield: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SubScreenTopBar(title = "Shield Controls & Guide", onBack = onBack)
+
+        Surface(
+            color = FocusPalette.Surface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, FocusPalette.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Current Shield Status",
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    StatusBadgePill(
+                        label = if (isShieldEnabled) "Enabled" else "Off",
+                        dotColor = if (isShieldEnabled) FocusPalette.Emerald else FocusPalette.Amber
+                    )
+                }
+
+                Text(
+                    text = "When a Focus session ends or is paused, app blocking stops automatically right away. Always-safe packages—your Home screen, active keyboard, Phone dialer, SMS, Emergency (112), and Android Settings—are never blocked.",
+                    color = FocusPalette.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+
+                OutlinedButton(
+                    onClick = onPreviewShield,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
+                ) {
+                    Icon(
+                        Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = FocusPalette.Cyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preview Block Shield Screen", color = FocusPalette.Cyan, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        Surface(
+            color = FocusPalette.Surface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, FocusPalette.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Turn Off Accessibility Manually",
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                SetupStepRow("1", "Open Android Settings → Accessibility", "Use the shortcut button below.")
+                SetupStepRow("2", "Select Smart Focus AI App Shield", "Found under Installed / Downloaded apps.")
+                SetupStepRow("3", "Switch Use service OFF", "You can turn it back on anytime.")
+
+                Spacer(Modifier.height(4.dp))
+
+                Button(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FocusPalette.Cyan,
+                        contentColor = FocusPalette.OnAccent
+                    )
+                ) {
+                    Text("Open Android Accessibility Settings", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}

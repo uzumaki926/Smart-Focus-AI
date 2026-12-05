@@ -1,0 +1,450 @@
+package com.smartfocusai.app
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.net.URLEncoder
+
+data class GuruChatMessage(
+    val text: String,
+    val isUser: Boolean,
+    val imagePath: String? = null,
+    val imageMimeType: String? = null,
+    val documentName: String? = null,
+    val documentText: String? = null
+)
+
+data class GuruChat(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<GuruChatMessage>
+)
+
+data class GuruProvider(
+    val id: String,
+    val name: String,
+    val defaultModel: String,
+    val website: String,
+    val defaultUrl: String = ""
+)
+
+internal val GURU_PROVIDERS = listOf(
+    GuruProvider(
+        id = "gemini",
+        name = "Google Gemini",
+        defaultModel = "gemini-2.5-flash",
+        website = "https://aistudio.google.com/apikey"
+    ),
+    GuruProvider(
+        id = "openai",
+        name = "OpenAI / ChatGPT",
+        defaultModel = "gpt-4o-mini",
+        website = "https://platform.openai.com/api-keys"
+    ),
+    GuruProvider(
+        id = "groq",
+        name = "Groq",
+        defaultModel = "llama-3.3-70b-versatile",
+        website = "https://console.groq.com/keys"
+    ),
+    GuruProvider(
+        id = "openrouter",
+        name = "OpenRouter",
+        defaultModel = "openai/gpt-4o-mini",
+        website = "https://openrouter.ai/settings/keys"
+    )
+)
+
+private const val MAX_HISTORY_MESSAGES = 24
+private const val MAX_TOTAL_DOC_CONTEXT_CHARS = 65_000
+private const val MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
+
+internal fun normalizeSecretKey(value: String): String =
+    value.trim()
+        .removeSurrounding("\"")
+        .removeSurrounding("'")
+        .filterNot { it.isWhitespace() }
+
+internal fun redactSecret(text: String, secret: String): String {
+    if (secret.isBlank()) return text
+    var result = text.replace(secret, "[HIDDEN]")
+    val encoded = runCatching { URLEncoder.encode(secret, "UTF-8") }.getOrNull()
+    if (!encoded.isNullOrBlank() && encoded != secret) {
+        result = result.replace(encoded, "[HIDDEN]")
+    }
+    return result
+}
+
+internal fun isSafeExternalWebUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    return try {
+        val uri = URI(trimmed)
+        val scheme = uri.scheme?.lowercase()
+        (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+    } catch (_: Exception) {
+        false
+    }
+}
+
+internal fun validateCustomApiEndpoint(rawUrl: String): Result<String> {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) {
+        return Result.failure(Exception("Custom API URL is required."))
+    }
+    return try {
+        val uri = URI(trimmed)
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https") {
+            return Result.failure(Exception("Custom API URL must use https:// to protect your API key."))
+        }
+        if (uri.host.isNullOrBlank()) {
+            return Result.failure(Exception("Custom API URL must include a valid host name."))
+        }
+        Result.success(trimmed)
+    } catch (_: Exception) {
+        Result.failure(Exception("Custom API URL is not a valid URL."))
+    }
+}
+
+internal fun buildPromptTextForAi(
+    message: GuruChatMessage,
+    includeDocumentBody: Boolean = true,
+    docCharBudget: Int = MAX_TOTAL_DOC_CONTEXT_CHARS
+): String {
+    val docName = message.documentName?.takeIf { it.isNotBlank() }
+    val docText = message.documentText?.takeIf { it.isNotBlank() }
+    val question = message.text.trim()
+
+    if (docText == null) return question
+
+    val safeName = docName ?: "Document"
+    val promptPart = question.ifBlank {
+        "Summarize this document and explain the key points clearly."
+    }
+
+    if (!includeDocumentBody || docCharBudget <= 0) {
+        return "[Attached document: $safeName — full text omitted from earlier turn to fit context]\n\n$promptPart"
+    }
+
+    val boundedDoc = if (docText.length > docCharBudget) {
+        docText.take(docCharBudget) + "\n[truncated for context window]"
+    } else {
+        docText
+    }
+
+    return "Document Name: $safeName\n\n" +
+        "Document Content:\n\"\"\"\n$boundedDoc\n\"\"\"\n\n" +
+        "User Question: $promptPart"
+}
+
+internal fun parseGeminiAnswer(responseBody: String): String {
+    val response = JSONObject(responseBody)
+    val candidates = response.optJSONArray("candidates")
+    if (candidates == null || candidates.length() == 0) {
+        val blockReason = response.optJSONObject("promptFeedback")
+            ?.optString("blockReason")
+            ?.takeIf { it.isNotBlank() }
+        if (blockReason != null) {
+            throw Exception("Gemini blocked this prompt ($blockReason).")
+        }
+        throw Exception("Gemini returned no response candidates.")
+    }
+
+    val first = candidates.optJSONObject(0)
+        ?: throw Exception("Gemini returned an empty response.")
+
+    val parts = first.optJSONObject("content")?.optJSONArray("parts")
+    if (parts == null || parts.length() == 0) {
+        val finishReason = first.optString("finishReason").takeIf { it.isNotBlank() }
+        throw Exception(
+            if (finishReason != null && finishReason != "STOP") {
+                "Gemini stopped early ($finishReason) without text output."
+            } else {
+                "Gemini returned an empty response."
+            }
+        )
+    }
+
+    val answer = buildString {
+        for (i in 0 until parts.length()) {
+            append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+        }
+    }.trim()
+
+    if (answer.isBlank()) {
+        throw Exception("Gemini returned blank text.")
+    }
+    return answer
+}
+
+internal fun parseOpenAiCompatibleAnswer(responseBody: String): String {
+    val response = JSONObject(responseBody)
+    val choices = response.optJSONArray("choices")
+    if (choices == null || choices.length() == 0) {
+        throw Exception("AI provider returned no response choices.")
+    }
+
+    val messageObj = choices.optJSONObject(0)?.optJSONObject("message")
+        ?: throw Exception("AI provider returned an invalid response payload.")
+
+    val content = messageObj.opt("content")
+    val answer = when (content) {
+        is String -> content.trim()
+        is JSONArray -> buildString {
+            for (i in 0 until content.length()) {
+                append(content.optJSONObject(i)?.optString("text", "").orEmpty())
+            }
+        }.trim()
+        else -> ""
+    }
+
+    if (answer.isBlank()) {
+        throw Exception("AI provider returned an empty response.")
+    }
+    return answer
+}
+
+internal fun buildDocumentInclusionPlan(messages: List<GuruChatMessage>): Map<Int, Int> {
+    // Prioritize newest documents first within MAX_TOTAL_DOC_CONTEXT_CHARS so long threads
+    // never blow up model token limits by resending multiple huge PDFs every turn.
+    var remaining = MAX_TOTAL_DOC_CONTEXT_CHARS
+    val budgets = HashMap<Int, Int>()
+    for (idx in messages.indices.reversed()) {
+        val doc = messages[idx].documentText
+        if (messages[idx].isUser && !doc.isNullOrBlank() && remaining > 0) {
+            val alloc = minOf(doc.length, remaining)
+            budgets[idx] = alloc
+            remaining -= alloc
+        }
+    }
+    return budgets
+}
+
+internal fun requestAiProvider(
+    providerId: String,
+    apiKey: String,
+    model: String,
+    messages: List<GuruChatMessage>,
+    customApiUrl: String = ""
+): Result<String> {
+    val cleanKey = normalizeSecretKey(apiKey)
+    val cleanModel = model.trim()
+    var connection: HttpURLConnection? = null
+
+    return try {
+        if (cleanKey.isBlank()) throw Exception("API key is empty.")
+        if (cleanModel.isBlank()) throw Exception("Model ID is empty.")
+
+        val isGemini = providerId == "gemini"
+        val requestUrl = when (providerId) {
+            "gemini" -> {
+                val encodedModel = URLEncoder.encode(cleanModel, "UTF-8")
+                "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent"
+            }
+            "openai" -> "https://api.openai.com/v1/chat/completions"
+            "groq" -> "https://api.groq.com/openai/v1/chat/completions"
+            "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
+            "custom" -> validateCustomApiEndpoint(customApiUrl).getOrThrow()
+            else -> throw Exception("Unsupported AI provider: $providerId")
+        }
+
+        val opened = URL(requestUrl).openConnection()
+        connection = opened as? HttpURLConnection
+            ?: throw Exception("Endpoint must be a valid HTTPS URL.")
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 90_000
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+
+        if (isGemini) {
+            // Send Gemini API key via HTTP header rather than query string.
+            connection.setRequestProperty("x-goog-api-key", cleanKey)
+        } else {
+            connection.setRequestProperty("Authorization", "Bearer $cleanKey")
+            if (providerId == "openrouter") {
+                connection.setRequestProperty(
+                    "HTTP-Referer",
+                    "https://github.com/uzumaki926/Smart-Focus-AI"
+                )
+                connection.setRequestProperty("X-Title", "Smart Focus AI")
+            }
+        }
+
+        val systemPrompt =
+            "You are a clear, supportive AI Study Tutor inside Smart Focus AI. " +
+                "Reply in the same language the user writes in (English, Hindi, Hinglish, or other). " +
+                "If the user attaches a photo, inspect it carefully to solve or explain it. " +
+                "If the user attaches a document, ground your answer accurately in the provided document text. " +
+                "Keep formatting clean and easy to read on a phone screen: short paragraphs, simple numbered or dash lists, and accurate math/code notation."
+
+        val recentMessages = messages.takeLast(MAX_HISTORY_MESSAGES)
+        val docBudgets = buildDocumentInclusionPlan(recentMessages)
+
+        val requestJson = if (isGemini) {
+            buildGeminiRequest(systemPrompt, recentMessages, docBudgets)
+        } else {
+            buildOpenAiRequest(cleanModel, systemPrompt, recentMessages, docBudgets)
+        }
+
+        connection.outputStream.use {
+            it.write(requestJson.toString().toByteArray(Charsets.UTF_8))
+        }
+
+        val responseCode = connection.responseCode
+        val responseText = if (responseCode in 200..299) {
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } else {
+            connection.errorStream?.bufferedReader()?.use { it.readText() }
+                ?: "HTTP Error $responseCode"
+        }
+
+        if (responseCode !in 200..299) {
+            val rawError = try {
+                val obj = JSONObject(responseText)
+                obj.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: obj.optString("message").ifBlank { responseText.take(300) }
+            } catch (_: Exception) {
+                responseText.take(300)
+            }
+            throw Exception("HTTP $responseCode: ${redactSecret(rawError, cleanKey)}")
+        }
+
+        val answer = if (isGemini) {
+            parseGeminiAnswer(responseText)
+        } else {
+            parseOpenAiCompatibleAnswer(responseText)
+        }
+        Result.success(answer)
+    } catch (e: Exception) {
+        val safeMsg = redactSecret(e.message ?: "Request failed.", cleanKey)
+        Result.failure(Exception(safeMsg))
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private fun readBoundedImageBase64(imagePath: String): String? {
+    val file = File(imagePath)
+    if (!file.exists() || !file.isFile) return null
+    if (file.length() <= 0L || file.length() > MAX_INLINE_IMAGE_BYTES) return null
+    return Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+}
+
+private fun buildGeminiRequest(
+    systemPrompt: String,
+    recentMessages: List<GuruChatMessage>,
+    docBudgets: Map<Int, Int>
+): JSONObject {
+    val contents = JSONArray()
+    recentMessages.forEachIndexed { idx, message ->
+        val parts = JSONArray()
+        val budget = docBudgets[idx] ?: 0
+        val formattedText = if (message.isUser) {
+            buildPromptTextForAi(message, includeDocumentBody = budget > 0, docCharBudget = budget)
+        } else {
+            message.text
+        }
+
+        if (formattedText.isNotBlank()) {
+            parts.put(JSONObject().put("text", formattedText))
+        }
+
+        val imagePath = message.imagePath
+        if (message.isUser && !imagePath.isNullOrBlank()) {
+            val encoded = readBoundedImageBase64(imagePath)
+            if (encoded != null) {
+                parts.put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", message.imageMimeType ?: "image/jpeg")
+                            .put("data", encoded)
+                    )
+                )
+            } else if (formattedText.isBlank()) {
+                parts.put(JSONObject().put("text", "[Previously attached image is no longer on device]"))
+            }
+        }
+
+        if (parts.length() > 0) {
+            contents.put(
+                JSONObject()
+                    .put("role", if (message.isUser) "user" else "model")
+                    .put("parts", parts)
+            )
+        }
+    }
+
+    return JSONObject()
+        .put("contents", contents)
+        .put(
+            "systemInstruction",
+            JSONObject().put(
+                "parts",
+                JSONArray().put(JSONObject().put("text", systemPrompt))
+            )
+        )
+}
+
+private fun buildOpenAiRequest(
+    model: String,
+    systemPrompt: String,
+    recentMessages: List<GuruChatMessage>,
+    docBudgets: Map<Int, Int>
+): JSONObject {
+    val apiMessages = JSONArray()
+    apiMessages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+
+    recentMessages.forEachIndexed { idx, message ->
+        val budget = docBudgets[idx] ?: 0
+        val formattedText = if (message.isUser) {
+            buildPromptTextForAi(message, includeDocumentBody = budget > 0, docCharBudget = budget)
+        } else {
+            message.text
+        }
+
+        val imagePath = message.imagePath
+        if (message.isUser && !imagePath.isNullOrBlank()) {
+            val encoded = readBoundedImageBase64(imagePath)
+            if (encoded != null) {
+                val mime = message.imageMimeType ?: "image/jpeg"
+                val parts = JSONArray()
+                parts.put(
+                    JSONObject()
+                        .put("type", "text")
+                        .put("text", formattedText.ifBlank { "Please analyze this image." })
+                )
+                parts.put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", "data:$mime;base64,$encoded"))
+                )
+                apiMessages.put(JSONObject().put("role", "user").put("content", parts))
+            } else {
+                apiMessages.put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", formattedText.ifBlank { "[Previously attached image is no longer on device]" })
+                )
+            }
+        } else if (formattedText.isNotBlank()) {
+            apiMessages.put(
+                JSONObject()
+                    .put("role", if (message.isUser) "user" else "assistant")
+                    .put("content", formattedText)
+            )
+        }
+    }
+
+    return JSONObject()
+        .put("model", model)
+        .put("messages", apiMessages)
+        .put("temperature", 0.7)
+}

@@ -1,0 +1,250 @@
+package com.smartfocusai.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+
+private const val MAX_RAW_IMAGE_BYTES = 20L * 1024L * 1024L
+private const val MAX_SAVED_IMAGE_DIM = 1280
+private const val JPEG_QUALITY = 82
+private const val LEGACY_TUTOR_PREFS = "smart_focus_ai_tutor"
+private const val LEGACY_CHATS_KEY = "saved_chats"
+
+/**
+ * Atomic file-based storage for AI Tutor chats and bounded, compressed image attachments.
+ * Keeps large chat histories and 100k-char document transcripts out of SharedPreferences XML.
+ */
+internal object AiTutorStorage {
+
+    private val ioLock = Any()
+
+    private fun chatsFile(context: Context): File {
+        val dir = File(context.applicationContext.filesDir, "guru_chats")
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, "chats.json")
+    }
+
+    private fun imagesDir(context: Context): File {
+        val dir = File(context.applicationContext.filesDir, "guru_images")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun loadChats(context: Context): List<GuruChat> = synchronized(ioLock) {
+        val file = chatsFile(context)
+        if (file.exists()) {
+            val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            return parseChatsJson(raw)
+        }
+
+        // One-time migration from legacy SharedPreferences storage
+        val legacyPrefs = context.applicationContext.getSharedPreferences(LEGACY_TUTOR_PREFS, Context.MODE_PRIVATE)
+        val legacyJson = legacyPrefs.getString(LEGACY_CHATS_KEY, null)
+        if (!legacyJson.isNullOrBlank()) {
+            val migrated = parseChatsJson(legacyJson)
+            saveChats(context, migrated)
+            legacyPrefs.edit().remove(LEGACY_CHATS_KEY).apply()
+            return migrated
+        }
+        emptyList()
+    }
+
+    fun saveChats(context: Context, chats: List<GuruChat>) = synchronized(ioLock) {
+        val file = chatsFile(context)
+        val tmp = File(file.parentFile, "chats.json.tmp")
+        try {
+            tmp.writeText(serializeChatsJson(chats), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+            runCatching { tmp.delete() }
+        }
+    }
+
+    fun deleteImageFileIfUnreferenced(
+        context: Context,
+        path: String?,
+        chats: List<GuruChat>
+    ) {
+        if (path.isNullOrBlank()) return
+        val stillUsed = chats.any { chat -> chat.messages.any { it.imagePath == path } }
+        if (!stillUsed) {
+            val file = File(path)
+            val baseDir = imagesDir(context)
+            runCatching {
+                if (file.canonicalPath.startsWith(baseDir.canonicalPath)) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    fun deleteImagesForChat(context: Context, removedChat: GuruChat, remainingChats: List<GuruChat>) {
+        removedChat.messages.mapNotNull { it.imagePath }.distinct().forEach { path ->
+            deleteImageFileIfUnreferenced(context, path, remainingChats)
+        }
+    }
+
+    /**
+     * Reads, downscales (max 1280px), and JPEG-compresses a user-selected image URI off the main thread.
+     */
+    fun saveCompressedImageFromUri(context: Context, uri: Uri): Pair<String, String> {
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n == -1) break
+                total += n
+                if (total > MAX_RAW_IMAGE_BYTES) {
+                    throw Exception("Image exceeds the 20 MB limit.")
+                }
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: throw Exception("Could not open the selected image.")
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw Exception("Unsupported or corrupted image file.")
+        }
+
+        val sampleOpts = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_SAVED_IMAGE_DIM)
+        }
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, sampleOpts)
+            ?: throw Exception("Could not decode the selected image.")
+
+        return try {
+            val path = saveCompressedBitmap(context, decoded)
+            path to "image/jpeg"
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    fun saveCompressedBitmap(context: Context, bitmap: Bitmap): String {
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        val scaled = if (maxSide > MAX_SAVED_IMAGE_DIM) {
+            val ratio = MAX_SAVED_IMAGE_DIM.toFloat() / maxSide.toFloat()
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+
+        val file = File(imagesDir(context), "img_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+        try {
+            file.outputStream().use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            }
+            return file.absolutePath
+        } catch (e: Exception) {
+            runCatching { file.delete() }
+            throw e
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+    }
+
+    fun decodeThumbnail(path: String, maxDimPx: Int = 640): Bitmap? {
+        return try {
+            val file = File(path)
+            if (!file.exists()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+            }
+            BitmapFactory.decodeFile(path, opts)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var inSampleSize = 1
+        val maxSide = maxOf(width, height)
+        while ((maxSide / inSampleSize) > maxDim * 2) {
+            inSampleSize *= 2
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
+    internal fun parseChatsJson(json: String?): List<GuruChat> {
+        return try {
+            val array = JSONArray(json ?: "[]")
+            val result = mutableListOf<GuruChat>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val msgArray = obj.optJSONArray("messages") ?: JSONArray()
+                val messages = mutableListOf<GuruChatMessage>()
+                for (j in 0 until msgArray.length()) {
+                    val msg = msgArray.optJSONObject(j) ?: continue
+                    messages.add(
+                        GuruChatMessage(
+                            text = msg.optString("text"),
+                            isUser = msg.optBoolean("isUser"),
+                            imagePath = msg.optString("imagePath").takeIf { it.isNotBlank() && it != "null" },
+                            imageMimeType = msg.optString("imageMimeType").takeIf { it.isNotBlank() && it != "null" },
+                            documentName = msg.optString("documentName").takeIf { it.isNotBlank() && it != "null" },
+                            documentText = msg.optString("documentText").takeIf { it.isNotBlank() && it != "null" }
+                        )
+                    )
+                }
+                result.add(
+                    GuruChat(
+                        id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        title = obj.optString("title", "Untitled"),
+                        updatedAt = obj.optLong("updatedAt"),
+                        messages = messages
+                    )
+                )
+            }
+            result.sortedByDescending { it.updatedAt }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    internal fun serializeChatsJson(chats: List<GuruChat>): String {
+        val array = JSONArray()
+        chats.forEach { chat ->
+            val msgArray = JSONArray()
+            chat.messages.forEach { msg ->
+                msgArray.put(
+                    JSONObject()
+                        .put("text", msg.text)
+                        .put("isUser", msg.isUser)
+                        .put("imagePath", msg.imagePath ?: "")
+                        .put("imageMimeType", msg.imageMimeType ?: "")
+                        .put("documentName", msg.documentName ?: "")
+                        .put("documentText", msg.documentText ?: "")
+                )
+            }
+            array.put(
+                JSONObject()
+                    .put("id", chat.id)
+                    .put("title", chat.title)
+                    .put("updatedAt", chat.updatedAt)
+                    .put("messages", msgArray)
+            )
+        }
+        return array.toString()
+    }
+}

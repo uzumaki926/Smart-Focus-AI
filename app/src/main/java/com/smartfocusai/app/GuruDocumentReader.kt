@@ -2,90 +2,118 @@ package com.smartfocusai.app
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Xml
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.util.zip.ZipInputStream
 
-private const val GURU_MAX_DOCUMENT_SIZE = 15L * 1024L * 1024L
-private const val GURU_MAX_EXTRACTED_CHARS = 100000
+internal const val GURU_MAX_DOCUMENT_SIZE = 15L * 1024L * 1024L
+internal const val GURU_MAX_DOCX_XML_BYTES = 25L * 1024L * 1024L
+internal const val GURU_MAX_EXTRACTED_CHARS = 100_000
+private const val TRUNCATION_NOTICE = "\n\n[Remaining document text was omitted due to length limit.]"
 
 /**
- * चुनी गई फाइल को ऐप के निजी स्टोरेज में कॉपी करता है।
+ * Wraps an InputStream to cap total bytes read (defends against zip-bomb DOCX files).
+ */
+internal class LimitedInputStream(
+    input: InputStream,
+    private val maxBytes: Long
+) : FilterInputStream(input) {
+    private var bytesRead: Long = 0L
+
+    override fun read(): Int {
+        if (bytesRead >= maxBytes) {
+            throw IOException("Document exceeds safe decompressed size limit.")
+        }
+        val b = super.read()
+        if (b != -1) bytesRead++
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (bytesRead >= maxBytes) {
+            throw IOException("Document exceeds safe decompressed size limit.")
+        }
+        val allowed = minOf(len.toLong(), maxBytes - bytesRead).toInt()
+        val count = super.read(b, off, allowed)
+        if (count > 0) bytesRead += count
+        return count
+    }
+}
+
+/**
+ * Copies the user-selected URI into private temporary storage, cleaning up any partial file
+ * if the stream fails, is empty, or exceeds 15 MB.
  */
 fun saveGuruDocument(
     context: Context,
     uri: Uri
 ): File {
     val directory = File(context.filesDir, "guru_documents")
-
     if (!directory.exists() && !directory.mkdirs()) {
-        throw Exception("Document folder नहीं बन पाया।")
+        throw Exception("Could not create document storage folder.")
     }
 
     val name = getGuruDocumentName(context, uri)
-    val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-    val file = File(
-        directory,
-        "document_${System.currentTimeMillis()}_$safeName"
-    )
+    val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
+    val file = File(directory, "document_${System.currentTimeMillis()}_$safeName")
 
-    context.contentResolver.openInputStream(uri).use { input ->
-        if (input == null) {
-            throw Exception("Document खोला नहीं जा सका।")
-        }
+    try {
+        context.contentResolver.openInputStream(uri).use { input ->
+            if (input == null) {
+                throw Exception("Could not open the selected document.")
+            }
 
-        file.outputStream().use { output ->
-            val buffer = ByteArray(8192)
-            var total = 0L
+            file.outputStream().use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0L
 
-            while (true) {
-                val count = input.read(buffer)
-                if (count == -1) break
-
-                total += count
-
-                if (total > GURU_MAX_DOCUMENT_SIZE) {
-                    throw Exception("Document 15 MB से बड़ा है।")
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    total += count
+                    if (total > GURU_MAX_DOCUMENT_SIZE) {
+                        throw Exception("Document is larger than the 15 MB limit.")
+                    }
+                    output.write(buffer, 0, count)
                 }
-
-                output.write(buffer, 0, count)
             }
         }
-    }
 
-    if (!file.exists() || file.length() == 0L) {
-        throw Exception("Document खाली है।")
-    }
+        if (!file.exists() || file.length() == 0L) {
+            throw Exception("The selected document is empty.")
+        }
 
-    return file
+        return file
+    } catch (e: Exception) {
+        runCatching { file.delete() }
+        throw e
+    }
 }
 
-/**
- * फाइल का नाम पता करता है।
- */
 fun getGuruDocumentName(
     context: Context,
     uri: Uri
 ): String {
     var name: String? = null
-
     try {
         context.contentResolver.query(
             uri,
-            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            arrayOf(OpenableColumns.DISPLAY_NAME),
             null,
             null,
             null
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(
-                    android.provider.OpenableColumns.DISPLAY_NAME
-                )
-
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (index >= 0) {
                     name = cursor.getString(index)
                 }
@@ -93,12 +121,11 @@ fun getGuruDocumentName(
         }
     } catch (_: Exception) {
     }
-
     return name?.takeIf { it.isNotBlank() } ?: "Document"
 }
 
 /**
- * PDF, TXT और DOCX से टेक्स्ट निकालता है।
+ * Extracts bounded UTF-8 text from PDF, DOCX, or TXT files.
  */
 fun extractGuruDocumentText(
     context: Context,
@@ -106,14 +133,13 @@ fun extractGuruDocumentText(
     mimeType: String
 ): String {
     if (!file.exists()) {
-        throw Exception("Document file नहीं मिली।")
+        throw Exception("Document file could not be found.")
     }
-
     if (file.length() > GURU_MAX_DOCUMENT_SIZE) {
-        throw Exception("Document 15 MB से बड़ा है।")
+        throw Exception("Document is larger than the 15 MB limit.")
     }
 
-    val text = when {
+    val (rawText, wasTruncated) = when {
         mimeType.contains("pdf", ignoreCase = true) ||
             file.extension.equals("pdf", true) -> {
             extractGuruPdfText(context, file)
@@ -121,105 +147,193 @@ fun extractGuruDocumentText(
 
         mimeType.contains("wordprocessingml", ignoreCase = true) ||
             file.extension.equals("docx", true) -> {
-            extractGuruDocxText(file)
+            file.inputStream().use { extractDocxTextFromStream(it) }
         }
 
         mimeType.startsWith("text/", ignoreCase = true) ||
             file.extension.equals("txt", true) -> {
-            file.readText(Charsets.UTF_8)
+            extractBoundedPlainText(file)
         }
 
         else -> {
-            throw Exception(
-                "यह फाइल सपोर्ट नहीं होती। PDF, DOCX या TXT चुनें।"
-            )
+            throw Exception("Unsupported file format. Please select a PDF, DOCX, or TXT file.")
         }
     }
 
-    val cleaned = text
+    return finalizeExtractedText(rawText, wasTruncated)
+}
+
+internal fun finalizeExtractedText(
+    rawText: String,
+    alreadyTruncated: Boolean = false,
+    maxChars: Int = GURU_MAX_EXTRACTED_CHARS
+): String {
+    val cleaned = rawText
         .replace("\u0000", "")
+        .replace(Regex("[ \\t]+\\n"), "\n")
+        .replace(Regex("\\n{3,}"), "\n\n")
         .trim()
 
     if (cleaned.isBlank()) {
-        throw Exception(
-            "इस Document से पढ़ने योग्य Text नहीं मिला। " +
-                "हो सकता है PDF scanned हो।"
-        )
+        throw Exception("No readable text was found in this document. It may be a scanned image PDF.")
     }
 
-    return if (cleaned.length > GURU_MAX_EXTRACTED_CHARS) {
-        cleaned.take(GURU_MAX_EXTRACTED_CHARS) +
-            "\n\n[बाकी Document का Text लंबाई सीमा के कारण शामिल नहीं किया गया।]"
+    return if (cleaned.length > maxChars) {
+        cleaned.take(maxChars).trimEnd() + TRUNCATION_NOTICE
+    } else if (alreadyTruncated) {
+        cleaned + TRUNCATION_NOTICE
     } else {
         cleaned
     }
 }
 
-/**
- * PDF से Text निकालता है।
- */
+internal fun extractBoundedPlainText(
+    file: File,
+    maxChars: Int = GURU_MAX_EXTRACTED_CHARS
+): Pair<String, Boolean> {
+    val sb = StringBuilder()
+    var truncated = false
+    file.bufferedReader(Charsets.UTF_8).use { reader ->
+        val buf = CharArray(4096)
+        while (true) {
+            val read = reader.read(buf)
+            if (read == -1) break
+            val remaining = maxChars - sb.length
+            if (remaining <= 0) {
+                truncated = true
+                break
+            }
+            if (read > remaining) {
+                sb.append(buf, 0, remaining)
+                truncated = true
+                break
+            } else {
+                sb.append(buf, 0, read)
+            }
+        }
+    }
+    return sb.toString() to truncated
+}
+
 private fun extractGuruPdfText(
     context: Context,
     file: File
-): String {
+): Pair<String, Boolean> {
     return try {
         PDFBoxResourceLoader.init(context.applicationContext)
-
         PDDocument.load(file).use { document ->
             if (document.isEncrypted) {
-                throw Exception("Password-protected PDF अभी सपोर्ट नहीं है।")
+                throw Exception("Password-protected PDFs are not supported.")
             }
+            val totalPages = document.numberOfPages
+            if (totalPages == 0) return "" to false
 
-            PDFTextStripper().getText(document)
+            val stripper = PDFTextStripper()
+            val output = StringBuilder()
+            var truncated = false
+
+            // Extract page-by-page and stop early once character budget is reached.
+            for (page in 1..totalPages) {
+                stripper.startPage = page
+                stripper.endPage = page
+                val pageText = stripper.getText(document)
+                val remaining = (GURU_MAX_EXTRACTED_CHARS + 1) - output.length
+                if (remaining <= 0) {
+                    truncated = true
+                    break
+                }
+                if (pageText.length >= remaining) {
+                    output.append(pageText, 0, remaining)
+                    truncated = true
+                    break
+                }
+                output.append(pageText)
+            }
+            output.toString() to truncated
         }
     } catch (e: Exception) {
-        throw Exception(
-            e.message ?: "PDF पढ़ने में समस्या आई।"
-        )
+        throw Exception(e.message ?: "Failed to read PDF document.")
     }
 }
 
 /**
- * DOCX के अंदर मौजूद word/document.xml से Text निकालता है।
+ * Extracts text from word/document.xml inside a DOCX zip stream with strict decompressed
+ * byte and character caps, while preserving paragraph and line breaks.
  */
-private fun extractGuruDocxText(file: File): String {
+internal fun extractDocxTextFromStream(
+    inputStream: InputStream,
+    maxChars: Int = GURU_MAX_EXTRACTED_CHARS,
+    maxXmlBytes: Long = GURU_MAX_DOCX_XML_BYTES,
+    parserFactory: () -> XmlPullParser = { Xml.newPullParser() }
+): Pair<String, Boolean> {
     return try {
-        ZipInputStream(file.inputStream()).use { zip ->
+        ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry
-
             while (entry != null) {
                 if (entry.name == "word/document.xml") {
-                    val parser = Xml.newPullParser()
-                    parser.setInput(zip, "UTF-8")
+                    val limited = LimitedInputStream(zip, maxXmlBytes)
+                    val parser = parserFactory()
+                    parser.setInput(limited, "UTF-8")
 
                     val output = StringBuilder()
+                    var truncated = false
+                    var insideTextTag = false
                     var event = parser.eventType
 
                     while (event != XmlPullParser.END_DOCUMENT) {
-                        if (event == XmlPullParser.TEXT) {
-                            val value = parser.text
-
-                            if (!value.isNullOrBlank()) {
-                                output.append(value)
-                                output.append(' ')
+                        when (event) {
+                            XmlPullParser.START_TAG -> {
+                                val tag = parser.name
+                                if (tag == "w:t" || tag == "t") {
+                                    insideTextTag = true
+                                } else if (tag == "w:br" || tag == "br") {
+                                    if (output.length < maxChars) output.append('\n')
+                                } else if (tag == "w:tab" || tag == "tab") {
+                                    if (output.length < maxChars) output.append('\t')
+                                }
+                            }
+                            XmlPullParser.TEXT -> {
+                                val value = if (insideTextTag) parser.text else null
+                                if (!value.isNullOrEmpty()) {
+                                    val remaining = maxChars - output.length
+                                    if (remaining <= 0) {
+                                        truncated = true
+                                        break
+                                    }
+                                    if (value.length > remaining) {
+                                        output.append(value, 0, remaining)
+                                        truncated = true
+                                        break
+                                    } else {
+                                        output.append(value)
+                                    }
+                                }
+                            }
+                            XmlPullParser.END_TAG -> {
+                                val tag = parser.name
+                                if (tag == "w:t" || tag == "t") {
+                                    insideTextTag = false
+                                } else if ((tag == "w:p" || tag == "p" || tag == "w:tr" || tag == "tr") &&
+                                    output.isNotEmpty() && output.last() != '\n'
+                                ) {
+                                    if (output.length < maxChars) output.append('\n')
+                                } else if ((tag == "w:tc" || tag == "tc") &&
+                                    output.isNotEmpty() && output.last() != ' ' && output.last() != '\n'
+                                ) {
+                                    if (output.length < maxChars) output.append("  ")
+                                }
                             }
                         }
-
                         event = parser.next()
                     }
-
-                    return output.toString()
+                    return output.toString() to truncated
                 }
-
                 zip.closeEntry()
                 entry = zip.nextEntry
             }
-
-            throw Exception("DOCX का Text नहीं मिला।")
+            throw Exception("Could not find readable text inside this DOCX file.")
         }
     } catch (e: Exception) {
-        throw Exception(
-            e.message ?: "DOCX पढ़ने में समस्या आई।"
-        )
+        throw Exception(e.message ?: "Failed to read DOCX document.")
     }
 }

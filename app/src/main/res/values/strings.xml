@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_description">Smart Focus AI restricted apps ko block karne mein madad karta hai.</string>
-    <string name="accessibility_service_description">Identifies the active foreground app during a Smart Focus session so unselected ordinary apps can be blocked on device.</string>
+    <string name="app_name">Smart Focus AI</string>
+    <string name="accessibility_service_label">Smart Focus AI App Shield</string>
+    <string name="accessibility_service_description">Detects the active foreground app package name during a user-started Focus session so distracting apps can be shielded on device. Never reads typed text, passwords, messages, or screen contents, and never uploads accessibility data.</string>
+
+    <string name="channel_timer_ongoing_name">Active Focus Timer</string>
+    <string name="channel_timer_ongoing_desc">Silent persistent countdown shown while a focus session is running.</string>
+
+    <string name="channel_timer_complete_name">Focus Session Complete</string>
+    <string name="channel_timer_complete_desc">Alerts you when your focus timer finishes.</string>
+
+    <string name="channel_reminder_name">Daily Focus Reminders</string>
+    <string name="channel_reminder_desc">Scheduled daily reminders to start your focus session.</string>
+
+    <string name="reminder_notification_title">Time to Focus</string>
+    <string name="reminder_notification_body">Your %1$d-minute focus block is ready. Open Smart Focus AI and tap Start Focus.</string>
 </resources>

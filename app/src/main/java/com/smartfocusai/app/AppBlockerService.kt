@@ -1,61 +1,66 @@
 package com.smartfocusai.app
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 
 class AppBlockerService : AccessibilityService() {
 
     private var lastBlockedPackage: String? = null
-    private var lastBlockedAtMs: Long = 0L
+    private var lastBlockedRealtimeMs: Long = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        AccessibilityHelper.invalidateAllowlistCache()
+        lastBlockedPackage = null
+        lastBlockedRealtimeMs = 0L
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) {
-            return
-        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         val packageName = event.packageName?.toString()?.trim().orEmpty()
         if (packageName.isEmpty()) return
 
-        val prefs = getSharedPreferences(
-            AccessibilityHelper.FOCUS_MODE_PREFS,
-            Context.MODE_PRIVATE
-        )
+        // Skip transient overlays such as toasts, tooltips, and input-method windows.
+        val className = event.className?.toString().orEmpty()
+        if (className.endsWith("Toast\$TN") ||
+            className.contains("InputMethod", ignoreCase = true) ||
+            className.endsWith("PopupWindow\$PopupDecorView")
+        ) {
+            return
+        }
 
-        val isSessionActive = prefs.getBoolean(
-            AccessibilityHelper.KEY_SESSION_ACTIVE,
-            false
-        )
-        val isPaused = prefs.getBoolean(
-            AccessibilityHelper.KEY_SESSION_PAUSED,
-            false
-        )
-
-        if (!isSessionActive || isPaused) {
+        // Auto-complete cleanly if the session expired before the service timer ticked.
+        val expiredSummary = FocusSessionStore.reconcileIfExpired(this)
+        if (expiredSummary != null) {
+            FocusTimerService.showCompletionNotification(this, expiredSummary)
             lastBlockedPackage = null
             return
         }
 
-        val endMs = prefs.getLong(AccessibilityHelper.KEY_SESSION_END_MS, 0L)
-        if (endMs <= System.currentTimeMillis()) {
+        if (!FocusSessionStore.shouldBlockAppsNow(this)) {
+            lastBlockedPackage = null
             return
         }
 
-        if (AccessibilityHelper.isPackageAllowedDuringFocus(this, packageName)) {
+        val blockMode = FocusSessionStore.getCurrentBlockMode(this)
+        if (AccessibilityHelper.isPackageAllowedDuringFocus(this, packageName, blockMode)) {
             return
         }
 
-        val now = System.currentTimeMillis()
-        if (lastBlockedPackage == packageName && (now - lastBlockedAtMs) < 1100L) {
+        val nowRt = SystemClock.elapsedRealtime()
+        if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 1400L) {
             return
         }
 
         lastBlockedPackage = packageName
-        lastBlockedAtMs = now
+        lastBlockedRealtimeMs = nowRt
+
+        val attemptCount = FocusSessionStore.recordBlockedAttempt(this, packageName)
+        FocusTimerService.refreshNotificationIfRunning(this)
 
         val blockIntent = Intent(this, FocusBlockActivity::class.java).apply {
             addFlags(
@@ -64,8 +69,12 @@ class AppBlockerService : AccessibilityService() {
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
             putExtra(FocusBlockActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+            putExtra(FocusBlockActivity.EXTRA_ATTEMPT_COUNT, attemptCount)
         }
-        startActivity(blockIntent)
+        try {
+            startActivity(blockIntent)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onInterrupt() {
