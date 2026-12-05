@@ -40,15 +40,105 @@ private const val WEB_USER_AGENT = "SmartFocusAI/1.3 (Android Study Tutor)"
 internal object GuruIntentRouter {
 
     private val webImageTagRegex = Regex("""\[WEB_IMAGE\s*:\s*([^\]\n]{2,120})\]""", RegexOption.IGNORE_CASE)
+    private val generateImageTagRegex = Regex("""\[GENERATE_IMAGE\s*:\s*([^\]\n]{2,600})\]""", RegexOption.IGNORE_CASE)
+
+    private val imageGenNegationPatterns = listOf(
+        Regex("""\b(don'?t|dont|do\s+not|not|never|stop)\s+(generate|create|make|draw|paint|sketch)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(no\s+ai\s+(image|photo|pic|picture|art)|no\s+generated\s+(image|photo|picture))\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(generate\s+(na|mat|nahi|nhi)|mat\s+bana|na\s+banao|nahi\s+banana|nhi\s+banana|ai\s+(image|photo|se)\s+mat)\b""", RegexOption.IGNORE_CASE),
+        Regex("""(मत\s*बना|न\s*बना|नहीं\s*बना|जनरेट\s*मत|जनरेट\s*न|जेनरेट\s*मत|जेनरेट\s*न)""")
+    )
+
+    private val imageGenHowToExclusionPatterns = listOf(
+        Regex("""^\s*(how|what|why|when|where|which|does|do|did|is|are|was|were)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(how\s+to|steps\s+to|tutorial\s+(to|on|for)|explain\s+how\s+to)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(kaise\s+(bana|bna|bant|banate|banaye|banayein|kare|karen|generate|create|draw|paint)|kese\s+bana)\b""", RegexOption.IGNORE_CASE),
+        Regex("""(कैसे\s*बना|कैसे\s*बनत|कैसे\s*जनरेट|कैसे\s*ड्रॉ|कैसे\s*करें|कैसे\s*करे)"""),
+        Regex("""\b(concave|convex|plane|spherical)\s+(mirror|lens)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(virtual|real|inverted|erect|magnified|diminished|mirror)\s+image\b|\bimage\s+formation\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(python|java|kotlin|javascript|html|css|svg|c\+\+|matplotlib|turtle|canvas|code|program|script)\b.{0,30}\b(draw|generate|create|paint|plot)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bdraw\s+(a\s+)?(conclusion|conclusions|attention|parallel|parallels|comparison|distinction|inference|line\s+between|the\s+line)\b""", RegexOption.IGNORE_CASE)
+    )
 
     private val explicitImageGenPatterns = listOf(
-        Regex("""^/imagine\s+""", RegexOption.IGNORE_CASE),
-        Regex("""\b(generate|create|make|draw|paint|render|design)\s+(an?\s+|me\s+an?\s+|me\s+)?(ai\s+)?(new\s+)?(image|photo|picture|pic|illustration|artwork|wallpaper|poster|logo|sketch|painting|portrait|avatar|cartoon|drawing)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(ai\s+image|text\s+to\s+image|image\s+generate|photo\s+generate|picture\s+generate)\b""", RegexOption.IGNORE_CASE),
-        // Hindi / Hinglish explicit image creation phrasing (NOT "dikhao" / "samjhao"!)
-        Regex("""\b(image|photo|pic|picture|tasveer|chitra|wallpaper|poster|logo|drawing|sketch)\s+(bana|banao|bana\s*do|bana\s*de|banaye|banaiye|banwa|banwao|create\s*karo|generate\s*karo|draw\s*karo)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(ek\s+)?(image|photo|tasveer|chitra)\s+(bna|bnao|bnado|bana\s*kar\s*do)\b""", RegexOption.IGNORE_CASE),
-        Regex("""(तस्वीर|चित्र|इमेज|फोटो)\s*(बना|बनाओ|बना\s*दो|बनाइए|जनरेट)""")
+        Regex("""^/(imagine|image|img|draw|paint|art)\s+""", RegexOption.IGNORE_CASE),
+        // English explicit creation (allows adjectives/subject between verb & noun, e.g. "generate a cute cat photo")
+        Regex(
+            """\b(generate|create|make|draw|paint|sketch|render|design|illustrate|produce|craft|imagine)\s+(?:me\s+)?(?:an?\s+|the\s+|some\s+|my\s+|new\s+|more\s+)?(?:[\p{L}\p{N}'"-]+\s+){0,5}(image|images|photo|photos|photograph|picture|pictures|pic|pics|illustration|artwork|art|wallpaper|poster|thumbnail|banner|logo|icon|sketch|painting|portrait|avatar|cartoon|anime|drawing|comic|sticker|meme|render|visual|graphic|cover)\b""",
+            RegexOption.IGNORE_CASE
+        ),
+        // Direct English artistic verbs without requiring the word "image" (e.g. "draw a cat", "paint a sunset")
+        Regex(
+            """(?:^|[.!?]\s*)(?:(?:hey|hi|ok|okay|please|plz|pls|bhai|bro|guru|ai|just|now|can\s+you|could\s+you|will\s+you|would\s+you)[,\s]+){0,4}(draw|paint|sketch|doodle)\s+(?:me\s+)?(?:an?\s+|the\s+|some\s+)?[\p{L}]""",
+            RegexOption.IGNORE_CASE
+        ),
+        // English creative requests ("i want a logo/wallpaper/ai image of...") — keeps "give me a photo of Taj Mahal" as real web photo
+        Regex(
+            """\b(i\s+want|i\s+need|give\s+me|get\s+me|send\s+me)\s+(?:an?\s+)?(?:[\p{L}\p{N}'"-]+\s+){0,3}(ai\s+(?:image|photo|picture|pic|art)|generated\s+(?:image|photo|picture)|wallpaper|logo|poster|thumbnail|banner|avatar|cartoon|anime|painting|artwork|illustration|sketch|drawing|sticker|comic)\b""",
+            RegexOption.IGNORE_CASE
+        ),
+        Regex("""\b(ai\s+(?:image|photo|picture|pic|art)|text\s*to\s*image|(?:image|img|photo|pic|picture)\s+(?:generate|genrate|creation|generator|bana\w*|bna\w*))\b""", RegexOption.IGNORE_CASE),
+        // Hinglish (noun -> verb, tolerates casual spellings like bna/bnao/bnado/phto/foto/walpaper/kardo)
+        Regex(
+            """\b(image|images|img|imge|photo|photos|phto|foto|fto|pic|pics|picture|pictures|tasveer|tasvir|taswir|chitra|chitr|wallpaper|walpaper|poster|logo|thumbnail|banner|drawing|sketch|painting|art|artwork|cartoon|anime|avatar|portrait|sticker|meme)\s+(?:(?:ko|bhi|plz|pls|please|jaldi|hd|4k|me|mein|realistic|ai|se|accha|achha|acha|sundar|cute|new|ek)\s+){0,3}(bana|banao|banaa|banado|banade|banaye|banaiye|banayein|banakar|banake|bana\s*do|bana\s*de|bana\s*den|bana\s*dijiye|bana\s*kar|bana\s*ke|bna|bnao|bnaao|bnado|bnade|bnaye|bnaiye|bna\s*do|bna\s*de|bna\s*d|bna\s*kar|bna\s*ke|bna\s*kr|banwa|banwao|banwado|banwa\s*do|create|generate|genrate|draw|paint|sketch|design|render|taiyar\s*kar\w*|tayar\s*kar\w*|ready\s*kar\w*)\b""",
+            RegexOption.IGNORE_CASE
+        ),
+        // Hinglish verb-first ("banao ek sher ki photo", "create karo ek sunset image")
+        Regex(
+            """\b(banao|banado|banaiye|bana\s*do|bana\s*dijiye|bna\s*do|bnao|bnado|create\s*kar\w*|generate\s*kar\w*|genrate\s*kar\w*|draw\s*kar\w*|paint\s*kar\w*|design\s*kar\w*)\s+(?:[\p{L}\p{N}'"-]+\s+){0,6}(image|img|photo|phto|foto|pic|picture|tasveer|tasvir|chitra|wallpaper|poster|logo|thumbnail|drawing|sketch|painting|cartoon|anime|avatar|portrait|sticker)\b""",
+            RegexOption.IGNORE_CASE
+        ),
+        // Direct Hinglish draw/paint/sketch karo
+        Regex("""\b(draw|paint|sketch)\s*(karo|kar\s*do|kardo|krdo|kro|kar\s*de|karde|kijiye|kariye|karna|kr\s*do)\b""", RegexOption.IGNORE_CASE),
+        // Hinglish inherently creative noun + chahiye / dedo
+        Regex("""\b(logo|wallpaper|walpaper|poster|thumbnail|banner|avatar|cartoon|anime|painting|sketch|drawing|sticker|ai\s+image|ai\s+photo)\s*(chahiye|chahie|chaahiye|dedo|de\s*do|do|dijiye)\b""", RegexOption.IGNORE_CASE),
+        // Hindi (Devanagari) noun -> verb
+        Regex("""(तस्वीर|तसवीर|चित्र|इमेज|फ़ोटो|फोटो|पिक्चर|पिक|वॉलपेपर|वालपेपर|पोस्टर|लोगो|थंबनेल|ड्राइंग|ड्रॉइंग|स्केच|पेंटिंग|आर्ट|कार्टून|एनीमे|अवतार|पोर्ट्रेट|बैनर|स्टिकर|मीम)\s*(?:को\s*|भी\s*|जल्दी\s*)?(बनाइए|बनाइये|बनाओ|बनाएं|बनाएँ|बना\s*दीजिए|बना\s*दीजिये|बना\s*दो|बना\s*दे|बना\s*दें|बनाकर|बनाके|बना\s*कर|बना\s*के|बनाना|बना|बनवाओ|बनवा|जनरेट|जेनरेट|क्रिएट|ड्रॉ|डिज़ाइन|डिजाइन|पेंट|तैयार\s*कर)"""),
+        // Hindi (Devanagari) verb -> noun ("बना दो एक शेर की फोटो")
+        Regex("""(बनाइए|बनाइये|बनाओ|बना\s*दीजिए|बना\s*दो|बनाकर\s*दो|बनाके\s*दो|जनरेट\s*कर|जेनरेट\s*कर|क्रिएट\s*कर|ड्रॉ\s*कर|पेंट\s*कर).{0,40}(तस्वीर|तसवीर|चित्र|इमेज|फ़ोटो|फोटो|पिक्चर|वॉलपेपर|पोस्टर|लोगो|थंबनेल|ड्राइंग|स्केच|पेंटिंग|कार्टून|अवतार|पोर्ट्रेट)"""),
+        // Hindi direct draw/paint/sketch verbs & creative nouns + चाहिए
+        Regex("""(ड्रॉ\s*करो|ड्रॉ\s*कर\s*दो|ड्रॉ\s*कीजिए|पेंट\s*करो|पेंट\s*कीजिए|स्केच\s*करो|स्केच\s*कीजिए)"""),
+        Regex("""(लोगो|वॉलपेपर|पोस्टर|थंबनेल|पेंटिंग|स्केच|कार्टून|ड्राइंग|ड्रॉइंग|अवतार|एआई\s*फोटो|एआई\s*इमेज)\s*(चाहिए|चाहिये|दे\s*दो|दीजिए|दो)"""),
+        // Marathi
+        Regex("""(चित्र|फोटो|फ़ोटो|प्रतिमा|लोगो|वॉलपेपर|पोस्टर|पेंटिंग).{0,16}(बनवा|बनव|तयार\s*कर|काढा|काढ|जनरेट)"""),
+        // Bengali
+        Regex("""(ছবি|ফটো|ইমেজ|লোগো|ওয়ালপেপার|পোস্টার|চিত্র|আঁকা).{0,16}(বানাও|বানান|বানিয়ে|তৈরি\s*কর|আঁকো|আঁকুন|জেনারেট)"""),
+        // Gujarati
+        Regex("""(ફોટો|ચિત્ર|ઇમેજ|લોગો|વોલપેપર|પોસ્ટર).{0,16}(બનાવો|બનાવ|બનાવી\s*આપો|દોરો|જનરેટ)"""),
+        // Punjabi
+        Regex("""(ਫੋਟੋ|ਤਸਵੀਰ|ਚਿੱਤਰ|ਇਮੇਜ|ਲੋਗੋ|ਵਾਲਪੇਪਰ|ਪੋਸਟਰ).{0,16}(ਬਣਾਓ|ਬਣਾ\s*ਦਿਓ|ਬਣਾ|ਤਿਆਰ\s*ਕਰ)"""),
+        // Tamil
+        Regex("""(படம்|புகைப்படம்|ஓவியம்|லோகோ|வால்பேப்பர்|போஸ்டர்).{0,16}(உருவாக்க|வரை|தயாரி|செய்ய|பண்ணு)"""),
+        // Telugu
+        Regex("""(చిత్రం|ఫోటో|బొమ్మ|లోగో|వాల్‌పేపర్|పోస్టర్).{0,16}(తయారు|సృష్టించు|గీయ|రూపొందించు)"""),
+        // Kannada
+        Regex("""(ಚಿತ್ರ|ಫೋಟೋ|ಲೋಗೋ|ವಾಲ್‌ಪೇಪರ್).{0,16}(ರಚಿಸಿ|ಮಾಡಿ|ಬಿಡಿಸಿ|ತಯಾರಿಸಿ)"""),
+        // Malayalam
+        Regex("""(ചിത്രം|ഫോട്ടോ|ലോഗോ|പോസ്റ്റർ).{0,16}(ഉണ്ടാക്ക|സൃഷ്ടിക്ക|വരയ്ക്ക|നിർമ്മിക്ക)"""),
+        // Urdu
+        Regex("""(تصویر|فوٹو|امیج|لوگو|وال\s*پیپر|پوسٹر|پینٹنگ|ڈرائنگ).{0,18}(بنائیں|بناؤ|بنا\s*دو|بنا\s*دیں|بنا|تیار\s*کر|جنریٹ)"""),
+        // Arabic
+        Regex("""(أنشئ|انشئ|اصنع|ارسم|ولّد|ولد|صمم|اعمل|توليد)\s+.{0,25}(صورة|رسمة|لوحة|شعار|خلفية|بوستر|ملصق|رسم)"""),
+        // Spanish
+        Regex("""\b(genera|generar|crea|crear|dibuja|dibujar|pinta|pintar|haz|hazme|diseña|diseñar)\s+(?:me\s+)?(?:una?\s+|el\s+|la\s+)?(?:[\p{L}\p{N}-]+\s+){0,2}(imagen|foto|fotografía|fotografia|dibujo|ilustración|ilustracion|pintura|logo|logotipo|póster|poster|fondo|retrato|arte)\b""", RegexOption.IGNORE_CASE),
+        // French
+        Regex("""\b(génère|genere|générer|crée|cree|créer|dessine|dessiner|peins|peindre|fais|fais-moi)\s+(?:moi\s+)?(?:une?\s+|le\s+|la\s+)?(?:[\p{L}\p{N}-]+\s+){0,2}(image|photo|dessin|illustration|peinture|logo|poster|affiche|portrait|fond\s*d'écran)\b""", RegexOption.IGNORE_CASE),
+        // German
+        Regex("""\b(erstelle|generiere|zeichne|male|mach|mache|entwirf)\s+(?:mir\s+)?(?:eine?n?\s+)?(?:[\p{L}\p{N}-]+\s+){0,2}(bild|foto|zeichnung|gemälde|illustration|logo|poster|hintergrundbild|porträt)\b""", RegexOption.IGNORE_CASE),
+        // Portuguese
+        Regex("""\b(gere|gerar|crie|criar|desenhe|desenhar|pinte|pintar|faça|faca)\s+(?:uma?\s+)?(?:[\p{L}\p{N}-]+\s+){0,2}(imagem|foto|desenho|ilustração|ilustracion|pintura|logo|pôster|poster|papel\s*de\s*parede|retrato)\b""", RegexOption.IGNORE_CASE),
+        // Russian
+        Regex("""(создай|сгенерируй|нарисуй|сделай)\s+.{0,25}(изображение|картинку|картину|фото|рисунок|логотип|постер|обои|портрет|арт)""", RegexOption.IGNORE_CASE),
+        // Japanese
+        Regex("""(画像|絵|イラスト|写真|ロゴ|壁紙|ポスター).{0,12}(生成|作成|描い|作って|つくって|かいて)"""),
+        // Chinese (Simplified & Traditional)
+        Regex("""(生成|画|畫|制作|製作|创建|創建|绘制|繪製).{0,14}(图片|圖片|图像|圖像|照片|插画|插畫|壁纸|壁紙|海报|海報|标志|標誌|头像|頭像|图|圖)"""),
+        // Korean
+        Regex("""(이미지|그림|사진|일러스트|로고|배경화면|포스터).{0,12}(생성|만들어|그려|제작)"""),
+        // Indonesian / Malay
+        Regex("""\b(buat|buatkan|bikin|bikinkan|gambar|gambarkan|hasilkan|cipta)\s+(?:[\p{L}\p{N}-]+\s+){0,3}(gambar|foto|lukisan|ilustrasi|logo|poster|wallpaper)\b""", RegexOption.IGNORE_CASE),
+        // Turkish (uses Unicode letter lookarounds so accented initials/endings like çiz/üret/kağıdı match cleanly)
+        Regex("""(?<!\p{L})(resim|görsel|gorsel|fotoğraf|fotograf|çizim|cizim|logo|poster|duvar\s*kağıdı)(?!\p{L}).{0,18}(?<!\p{L})(oluştur|olustur|üret|uret|çiz|ciz|yap|tasarla)(?!\p{L})""", RegexOption.IGNORE_CASE)
     )
 
     private val showRealImagePatterns = listOf(
@@ -77,29 +167,96 @@ internal object GuruIntentRouter {
 
     private val pureArithmeticRegex = Regex("""^[\d\s+\-*/^()=.%x×÷?]+$""")
 
-    /** Returns true ONLY when the user explicitly asks to generate/create/draw an image. */
+    /** Returns true when user explicitly asked NOT to generate an AI image. */
+    fun isImageGenerationNegated(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return false
+        return imageGenNegationPatterns.any { it.containsMatchIn(clean) }
+    }
+
+    /**
+     * Returns true when the user explicitly asks to generate/create/draw an image in English,
+     * Hindi, Hinglish, or other major world languages — without needing any toggle turned ON.
+     * Note: Additional uncommon languages, regional dialects, typos, and conversational follow-ups
+     * (e.g. "isko aur dark bana do") are also handled automatically by the AI's `[GENERATE_IMAGE: ...]` tag.
+     */
     fun isExplicitImageGenerationRequest(prompt: String): Boolean {
         val clean = prompt.trim()
         if (clean.isEmpty()) return false
-        // If user says "dikhao" / "samjhao" / "generate mat karo" / "image generate na karo", NEVER generate!
-        val lower = clean.lowercase()
-        if (lower.contains("generate na") || lower.contains("mat banao") || lower.contains("don't generate") ||
-            lower.contains("do not generate") || lower.contains("not generate")
+        // If user says "generate mat karo" / "image generate na karo" / "तस्वीर मत बनाओ", NEVER generate!
+        if (isImageGenerationNegated(clean)) return false
+        // Don't hijack "how to draw/create a logo" tutorials or programming draw-code requests
+        if (imageGenHowToExclusionPatterns.any { it.containsMatchIn(clean) }) return false
+        // Don't hijack "is photo ka pdf bana do" / "convert image to pdf" / "picture ka ppt banao"
+        if ((isPdfExportRequest(clean) || isSlidesExportRequest(clean)) &&
+            !Regex("""^/(imagine|image|img|draw|paint|art)\s+""", RegexOption.IGNORE_CASE).containsMatchIn(clean)
         ) {
             return false
         }
         return explicitImageGenPatterns.any { it.containsMatchIn(clean) }
     }
 
-    /** Strips command prefixes like "/imagine" or "generate an image of" for cleaner image prompt. */
+    /** Strips command wrappers like "/imagine", "generate an image of", or trailing "ki photo banao". */
     fun extractImageGenerationPrompt(rawPrompt: String): String {
         var s = rawPrompt.trim()
-        s = s.replace(Regex("""^/imagine\s+""", RegexOption.IGNORE_CASE), "")
+        s = s.replace(Regex("""^/(imagine|image|img|draw|paint|art)\s+""", RegexOption.IGNORE_CASE), "")
         s = s.replace(
-            Regex("""^(please\s+)?(generate|create|make|draw|paint|render|design)\s+(me\s+)?(an?\s+)?(ai\s+)?(image|photo|picture|illustration|drawing|sketch|artwork)\s+(of\s+|showing\s+|about\s+)?""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\s+|plz\s+|pls\s+|can\s+you\s+|could\s+you\s+|will\s+you\s+)?(?:generate|create|make|render|produce|imagine)\s+(?:me\s+)?(?:an?\s+)?(?:ai\s+)?(?:new\s+)?(?:image|photo|photograph|picture|pic)\s+(?:of\s+|showing\s+|about\s+|with\s+)?""", RegexOption.IGNORE_CASE),
             ""
         )
+        s = s.replace(
+            Regex("""^(?:please\s+|plz\s+|pls\s+|can\s+you\s+|could\s+you\s+)?(?:draw|paint|sketch)\s+(?:me\s+)?(?:an?\s+)?(?:image|photo|picture|pic)\s+(?:of\s+|showing\s+)?""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        val strippedTrailing = s
+            .replace(
+                Regex("""\s+(?:ka|ki|ke)?\s*(?:image|img|imge|photo|phto|foto|fto|pic|picture|tasveer|tasvir|taswir|chitra|chitr)\s+(?:bana|banao|banaa|banado|banade|banaye|banaiye|banayein|banakar|banake|bana\s*do|bana\s*de|bana\s*dijiye|bana\s*kar\s*do|bana\s*ke\s*do|bna|bnao|bnaao|bnado|bnade|bna\s*do|bna\s*de|bna\s*d|create\s*kar\w*|generate\s*kar\w*|genrate\s*kar\w*|draw\s*kar\w*)\s*[.!?।]*$""", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .replace(
+                Regex("""\s*(?:का|की|के)?\s*(?:तस्वीर|तसवीर|चित्र|इमेज|फ़ोटो|फोटो|पिक्चर|पिक)\s*(?:बनाइए|बनाइये|बनाओ|बनाएं|बनाएँ|बना\s*दीजिए|बना\s*दीजिये|बना\s*दो|बना\s*दे|बना\s*दें|बनाकर\s*दो|बनाके\s*दो|जनरेट\s*कर\S*|जेनरेट\s*कर\S*|क्रिएट\s*कर\S*)\s*[.!?।]*$"""),
+                ""
+            )
+            .trim()
+        if (strippedTrailing.length >= 2) s = strippedTrailing
         return s.trim().ifBlank { rawPrompt.trim() }
+    }
+
+    /**
+     * Returns true when an image prompt is non-English (contains non-ASCII script like Hindi,
+     * Urdu, Bengali, Tamil, Arabic, Japanese, Chinese, Korean, Russian, etc.) or Hinglish words,
+     * so we can translate/enrich it into crisp English for much higher image accuracy.
+     */
+    fun shouldTranslateImagePrompt(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return false
+        if (clean.any { it.code > 127 }) return true
+        return Regex(
+            """\b(ek|ka|ki|ke|ko|me|mein|aur|wala|wali|wale|sundar|khubsurat|khoobsurat|pyara|pyari|accha|achha|acha|bada|chhota|chota|chitra|tasveer|tasvir|banao|bana|bna|bnado|bnao|karo|kardo|krdo|mujhe|mera|meri|mere|saath|sath|raat|subah|shaam|sham|din|pahad|pahar|nadi|jheel|samundar|aasman|aasmaan|suraj|chand|taare|baadal|barish|baarish|barf|jungle|ped|phool|billi|kutta|sher|hathi|ghoda|pakshi|ladka|ladki|bachha|baccha|gaon|gaav|shehar|ghar|mandir|duniya|sapna|neela|laal|hara|peela|kala|safed|rang|rangin|rangeen|chamakta)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(clean)
+    }
+
+    /**
+     * Extracts a `[GENERATE_IMAGE: ...]` tag emitted by the AI Tutor (for any-language image
+     * generation requests & conversational image edits) and returns (cleanVisibleText, promptOrNull).
+     */
+    fun extractGenerateImageTag(aiResponse: String): Pair<String, String?> {
+        var firstPrompt: String? = null
+        generateImageTagRegex.findAll(aiResponse).forEach { match ->
+            val p = match.groupValues[1]
+                .trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .trim()
+            if (firstPrompt == null && p.length >= 2) {
+                firstPrompt = p
+            }
+        }
+        val cleaned = generateImageTagRegex.replace(aiResponse, "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+        return cleaned to firstPrompt
     }
 
     fun isExplicitShowRealImageRequest(prompt: String): Boolean {

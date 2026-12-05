@@ -21,7 +21,7 @@ enum class ImageGenEngine(val id: String, val label: String, val subtitle: Strin
     AUTO("auto", "Auto (Best Available)", "Uses Gemini/OpenAI key if saved, else Free Pollinations"),
     FREE_POLLINATIONS("pollinations", "Free (Pollinations AI)", "No API key needed · fast HD generation"),
     GEMINI("gemini", "Google Gemini Image", "Uses your saved Google Gemini API key"),
-    OPENAI("openai", "OpenAI Image (DALL·E 3)", "Uses your saved OpenAI API key");
+    OPENAI("openai", "OpenAI GPT Image", "Uses your saved OpenAI API key");
 
     companion object {
         fun fromId(raw: String?): ImageGenEngine =
@@ -110,7 +110,11 @@ object GuruImageGenerator {
         apiKey: String,
         prompt: String
     ): Result<GeneratedImageResult> {
-        val models = listOf("gemini-2.0-flash-preview-image-generation", "gemini-2.0-flash-exp-image-generation")
+        val models = listOf(
+            "gemini-3.1-flash-image",
+            "gemini-3-pro-image",
+            "gemini-2.5-flash-image"
+        )
         var lastError = "Gemini image model unavailable."
         for (model in models) {
             var conn: HttpURLConnection? = null
@@ -197,56 +201,77 @@ object GuruImageGenerator {
         apiKey: String,
         prompt: String
     ): Result<GeneratedImageResult> {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = URL("https://api.openai.com/v1/images/generations").openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 20_000
-            conn.readTimeout = 70_000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            conn.setRequestProperty("Authorization", "Bearer $apiKey")
-
-            val payload = JSONObject()
-                .put("model", "dall-e-3")
-                .put("prompt", prompt)
-                .put("n", 1)
-                .put("size", "1024x1024")
-                .put("response_format", "b64_json")
-
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val body = if (code in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-            }
-            if (code !in 200..299) {
-                throw Exception(redactSecret("OpenAI HTTP $code: ${body.take(180)}", apiKey))
-            }
-            val dataObj = JSONObject(body).optJSONArray("data")?.optJSONObject(0)
-                ?: throw Exception("Empty OpenAI image response.")
-            val b64 = dataObj.optString("b64_json")
-            val revised = dataObj.optString("revised_prompt")
-            val bytes = if (b64.isNotBlank()) {
-                Base64.decode(b64, Base64.DEFAULT)
-            } else {
-                val imgUrl = dataObj.optString("url")
-                fetchImageBytes(imgUrl) ?: throw Exception("Could not download OpenAI image.")
-            }
-            val bmp = decodeBoundedBitmap(bytes, 1280)
-                ?: throw Exception("Could not decode OpenAI image.")
+        val models = listOf(
+            "gpt-image-2.5-flare",
+            "gpt-image-2.5-sunburst",
+            "gpt-image-2",
+            "gpt-image-1.5"
+        )
+        var lastError = "OpenAI image model unavailable."
+        for (model in models) {
+            var conn: HttpURLConnection? = null
             try {
-                val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
-                Result.success(GeneratedImageResult(path, "OpenAI DALL·E 3", revised))
+                conn = URL("https://api.openai.com/v1/images/generations").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 75_000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                conn.setRequestProperty("Authorization", "Bearer $apiKey")
+
+                val payload = JSONObject()
+                    .put("model", model)
+                    .put("prompt", prompt)
+                    .put("n", 1)
+                    .put("size", "1024x1024")
+
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                }
+                if (code !in 200..299) {
+                    lastError = redactSecret("OpenAI HTTP $code: ${body.take(180)}", apiKey)
+                    if (code == 401 || code == 403) break
+                    continue
+                }
+                val dataObj = JSONObject(body).optJSONArray("data")?.optJSONObject(0)
+                if (dataObj == null) {
+                    lastError = "Empty OpenAI image response."
+                    continue
+                }
+                val b64 = dataObj.optString("b64_json")
+                val revised = dataObj.optString("revised_prompt")
+                val bytes = if (b64.isNotBlank()) {
+                    Base64.decode(b64, Base64.DEFAULT)
+                } else {
+                    val imgUrl = dataObj.optString("url")
+                    fetchImageBytes(imgUrl)
+                        ?: run {
+                            lastError = "Could not download OpenAI image."
+                            continue
+                        }
+                }
+                val bmp = decodeBoundedBitmap(bytes, 1280)
+                if (bmp == null) {
+                    lastError = "Could not decode OpenAI image."
+                    continue
+                }
+                return try {
+                    val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                    Result.success(GeneratedImageResult(path, "OpenAI GPT Image", revised))
+                } finally {
+                    bmp.recycle()
+                }
+            } catch (e: Exception) {
+                lastError = redactSecret(e.message ?: "OpenAI image failed.", apiKey)
             } finally {
-                bmp.recycle()
+                conn?.disconnect()
             }
-        } catch (e: Exception) {
-            Result.failure(Exception(redactSecret(e.message ?: "OpenAI image failed.", apiKey)))
-        } finally {
-            conn?.disconnect()
         }
+        return Result.failure(Exception(lastError))
     }
 
     private fun generateViaPollinations(
@@ -255,39 +280,66 @@ object GuruImageGenerator {
         width: Int,
         height: Int
     ): Result<GeneratedImageResult> {
-        return try {
-            val encoded = URLEncoder.encode(prompt, "UTF-8").replace("+", "%20")
-            val w = width.coerceIn(512, 1280)
-            val h = height.coerceIn(512, 1280)
-            val seed = (System.currentTimeMillis() % 999999L).toInt()
-            val url = "https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&seed=$seed&nologo=true"
-            val bytes = fetchImageBytes(url, readTimeoutMs = 55_000)
-                ?: throw Exception("Free image service is temporarily busy. Try again or connect Gemini/OpenAI key.")
-            val bmp = decodeBoundedBitmap(bytes, 1280)
-                ?: throw Exception("Invalid image response from free image service.")
-            try {
-                val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
-                Result.success(GeneratedImageResult(path, "Pollinations AI (Free)"))
-            } finally {
-                bmp.recycle()
-            }
-        } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: "Image generation failed."))
+        val encoded = encodeUrlPathBounded(prompt, maxEncodedChars = 900)
+        if (encoded.isBlank()) {
+            return Result.failure(Exception("Image prompt is empty."))
         }
+        val w = width.coerceIn(512, 1280)
+        val h = height.coerceIn(512, 1280)
+        val baseSeed = (System.currentTimeMillis() % 999999L).toInt()
+        val candidateUrls = listOf(
+            "https://image.pollinations.ai/prompt/$encoded?model=flux&width=$w&height=$h&seed=$baseSeed&nologo=true",
+            "https://image.pollinations.ai/prompt/$encoded?model=zimage&width=$w&height=$h&seed=${baseSeed + 1}&nologo=true",
+            "https://image.pollinations.ai/prompt/$encoded?width=$w&height=$h&seed=${baseSeed + 2}&nologo=true"
+        )
+        var lastError = "Free image service is temporarily busy. Try again or connect a Gemini/OpenAI key in Settings."
+        for ((idx, url) in candidateUrls.withIndex()) {
+            try {
+                val (bytes, statusCode) = fetchImageBytesWithStatus(url, readTimeoutMs = 55_000)
+                if (bytes != null) {
+                    val bmp = decodeBoundedBitmap(bytes, 1280)
+                    if (bmp != null && bmp.width >= 32 && bmp.height >= 32) {
+                        return try {
+                            val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                            Result.success(GeneratedImageResult(path, "Pollinations AI (Free)"))
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                    bmp?.recycle()
+                    lastError = "Invalid image response from free image service."
+                } else if (statusCode == 429) {
+                    lastError = "Free image service is busy right now (rate limit). Wait a few seconds and tap Regenerate, or add a Gemini/OpenAI key in Settings."
+                    if (idx < candidateUrls.lastIndex) {
+                        runCatching { Thread.sleep(2_500L) }
+                    }
+                } else if (statusCode > 0) {
+                    lastError = "Free image service returned HTTP $statusCode. Tap Regenerate or add a Gemini/OpenAI key in Settings."
+                }
+            } catch (e: Exception) {
+                lastError = e.message ?: lastError
+            }
+        }
+        return Result.failure(Exception(lastError))
     }
 
-    fun fetchImageBytes(rawUrl: String, readTimeoutMs: Int = 18_000): ByteArray? {
-        if (!isSafeExternalWebUrl(rawUrl)) return null
+    fun fetchImageBytes(rawUrl: String, readTimeoutMs: Int = 18_000): ByteArray? =
+        fetchImageBytesWithStatus(rawUrl, readTimeoutMs).first
+
+    private fun fetchImageBytesWithStatus(rawUrl: String, readTimeoutMs: Int = 18_000): Pair<ByteArray?, Int> {
+        if (!isSafeExternalWebUrl(rawUrl)) return null to -1
         var conn: HttpURLConnection? = null
         return try {
             conn = URL(rawUrl).openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = true
-            conn.connectTimeout = 12_000
+            conn.connectTimeout = 14_000
             conn.readTimeout = readTimeoutMs
             conn.setRequestProperty("User-Agent", "SmartFocusAI/1.3 (Android Study Tutor)")
             conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.use { input ->
+            val code = conn.responseCode
+            if (code !in 200..299) return null to code
+            if (!isAcceptableImageContentType(conn.contentType)) return null to code
+            val bytes = conn.inputStream.use { input ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(8192)
                 var total = 0
@@ -295,13 +347,14 @@ object GuruImageGenerator {
                     val n = input.read(buf)
                     if (n == -1) break
                     total += n
-                    if (total > MAX_REMOTE_IMAGE_BYTES) return null
+                    if (total > MAX_REMOTE_IMAGE_BYTES) return null to code
                     out.write(buf, 0, n)
                 }
                 out.toByteArray()
             }
+            bytes to code
         } catch (_: Exception) {
-            null
+            null to -1
         } finally {
             conn?.disconnect()
         }
@@ -396,6 +449,34 @@ object GuruImageGenerator {
             Result.success(Uri.fromFile(outFile))
         }
     }
+}
+
+internal fun isAcceptableImageContentType(contentType: String?): Boolean {
+    val clean = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    if (clean.isEmpty()) return true
+    if (clean.startsWith("image/")) return true
+    if (clean == "application/octet-stream" || clean == "binary/octet-stream") return true
+    return false
+}
+
+/**
+ * URL-encodes a prompt segment safely along Unicode code-point boundaries so non-Latin prompts
+ * (Hindi, Bengali, Arabic, CJK, emoji) never produce HTTP 414 URI Too Long or broken `%XX` bytes.
+ */
+internal fun encodeUrlPathBounded(rawPrompt: String, maxEncodedChars: Int = 900): String {
+    val clean = rawPrompt.trim().replace(Regex("""\s+"""), " ")
+    if (clean.isEmpty() || maxEncodedChars <= 0) return ""
+    val out = StringBuilder()
+    var i = 0
+    while (i < clean.length) {
+        val cp = Character.codePointAt(clean, i)
+        val piece = String(Character.toChars(cp))
+        val enc = URLEncoder.encode(piece, "UTF-8").replace("+", "%20")
+        if (out.length + enc.length > maxEncodedChars) break
+        out.append(enc)
+        i += Character.charCount(cp)
+    }
+    return out.toString()
 }
 
 internal fun sanitizeExportFileName(raw: String, fallback: String): String {

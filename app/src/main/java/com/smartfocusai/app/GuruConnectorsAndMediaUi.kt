@@ -1458,7 +1458,7 @@ internal fun GuruConnectorsScreen(
         item {
             ConnectorSectionCard(
                 title = "AI Image Engine (In-Chat)",
-                subtitle = "Merged into AI Chat — ask “photo banao” or tap “Create Image” above the chat box",
+                subtitle = "Auto in AI Chat (no toggle needed) — just ask in Hindi, English, or any language",
                 icon = Icons.Default.Image,
                 tint = FocusPalette.Violet,
                 badgeText = "BUILT-IN",

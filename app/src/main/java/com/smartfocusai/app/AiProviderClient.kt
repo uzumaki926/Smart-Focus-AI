@@ -239,7 +239,8 @@ internal fun requestAiProvider(
     model: String,
     messages: List<GuruChatMessage>,
     customApiUrl: String = "",
-    webSearchContext: String = ""
+    webSearchContext: String = "",
+    systemPromptOverride: String? = null
 ): Result<String> {
     val cleanKey = normalizeSecretKey(apiKey)
     val cleanModel = model.trim()
@@ -290,19 +291,23 @@ internal fun requestAiProvider(
                 webSearchContext.take(4500)
         } else ""
 
-        val systemPrompt =
+        val systemPrompt = systemPromptOverride ?: (
             "You are Smart Focus AI Tutor — a clear, calm, supportive teacher like ChatGPT in study mode. " +
-                "Always reply in the exact language the user writes in (English, Hindi, or Hinglish). " +
+                "Always reply in the exact language the user writes in (English, Hindi, Hinglish, or any other language the user uses). " +
                 "Formatting rules for crisp, clean mobile reading:\n" +
                 "- Write concise, well-structured answers with NO filler, NO emoji spam, and NO decorative ASCII lines (never use ====, ~~~~, ****, or excessive symbols).\n" +
                 "- Use clean Markdown only when helpful: short `##` section headings, **bold** for key terms and final answers, short paragraphs, numbered steps, or compact bullet points.\n" +
                 "- For math, physics, and chemistry formulas: write clean readable notation (×, ÷, ±, √, π, θ, Δ, α, β, ≤, ≥, ≠, ≈, →, °, superscripts like x², 10⁻³, subscripts like H₂O, CO₂). " +
                 "Avoid noisy raw LaTeX text clutter inside normal sentences; for important standalone formulas, place them on their own `$$ ... $$` line so they display inside a clean Formula Card.\n" +
                 "- For numerical problems, follow a crisp flow: **Given** → **Formula** → **Step-by-step calculation** → **Final Answer**.\n" +
-                "- Visual diagrams rule: When explaining a concrete science, geography, history, biology, physics, anatomy, or real-world topic where a REAL web photo or textbook diagram helps (e.g. total internal reflection / purn antarik parvartan, photosynthesis, human heart, prism dispersion, water cycle, solar system), append 1 short hidden tag on its own final line using clean English Wikipedia/Wikimedia keywords: `[WEB_IMAGE: concise English diagram query]`. The app automatically strips that tag and shows real web images (never AI-generated). Omit the tag for greetings, pure math arithmetic, or abstract text-only edits.\n" +
+                "- Built-in AI image generation (ANY language, automatic): The app CAN generate AI images directly inside chat whenever the user asks in ANY language (English, Hindi, Hinglish, Marathi, Bengali, Gujarati, Punjabi, Tamil, Telugu, Urdu, Bhojpuri, Arabic, Spanish, French, Japanese, Chinese, Korean, etc.) to create, generate, draw, paint, sketch, design, imagine, or edit/redo an image, photo, artwork, logo, wallpaper, poster, thumbnail, cartoon, anime, avatar, portrait, sticker, or visual scene (including follow-ups like 'make it darker', 'isko night view me bana do', 'add a rainbow', or restyling an attached photo). " +
+                "When they ask for image creation, write a short 1-line friendly reply in the user's language and append ONE hidden tag on its own final line with a rich, detailed ENGLISH visual prompt: `[GENERATE_IMAGE: detailed English visual prompt describing subject, setting, style, lighting, colors]`. The app strips the tag and renders the generated image right inside your message. NEVER say you cannot generate images or that you are a text-only AI. " +
+                "CRITICAL: Do NOT use `[GENERATE_IMAGE: ...]` for factual/educational topic explanations or real-world photo lookup requests (like 'purn antarik parvartan samjhao', 'human heart diagram dikhao', 'Taj Mahal ki photo dikhao'), and NEVER use it if the user says not to generate an image.\n" +
+                "- Visual diagrams rule: When explaining a concrete science, geography, history, biology, physics, anatomy, or real-world topic where a REAL web photo or textbook diagram helps (e.g. total internal reflection / purn antarik parvartan, photosynthesis, human heart, prism dispersion, water cycle, solar system), append 1 short hidden tag on its own final line using clean English Wikipedia/Wikimedia keywords: `[WEB_IMAGE: concise English diagram query]`. The app automatically strips that tag and shows real web images (never AI-generated). Omit the tag for greetings, pure math arithmetic, abstract text-only edits, or when emitting `[GENERATE_IMAGE: ...]`.\n" +
                 "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when the user asks for a PDF, and into a 16:9 Google Slides (.pptx) deck when they ask for slides. So NEVER say you cannot create/generate a PDF or Slides — directly write crisp, well-structured `##` heading notes ready for the file.\n" +
-                "- If a photo is attached, inspect it carefully and explain step-by-step. If a document is attached, ground your answer strictly in the document text." +
+                "- If a photo is attached, inspect it carefully and explain step-by-step (or restyle via `[GENERATE_IMAGE: ...]` if user asked to draw/transform it). If a document is attached, ground your answer strictly in the document text." +
                 webBlock
+            )
 
         val recentMessages = messages.takeLast(MAX_HISTORY_MESSAGES)
         val docBudgets = buildDocumentInclusionPlan(recentMessages)
@@ -468,3 +473,52 @@ private fun buildOpenAiRequest(
         .put("messages", apiMessages)
         .put("temperature", 0.7)
 }
+
+/**
+ * Translates and lightly enriches a non-English / Hinglish image request into a single crisp
+ * English visual prompt using the user's connected AI provider so image models render the exact
+ * requested scene accurately. Returns null on failure so callers fall back to the raw prompt.
+ */
+internal fun translatePromptForImageGen(
+    providerId: String,
+    apiKey: String,
+    model: String,
+    customApiUrl: String,
+    rawPrompt: String
+): String? {
+    val cleanInput = rawPrompt.trim()
+    if (cleanInput.isBlank() || normalizeSecretKey(apiKey).isBlank()) return null
+    val res = runCatching {
+        requestAiProvider(
+            providerId = providerId,
+            apiKey = apiKey,
+            model = model,
+            messages = listOf(GuruChatMessage(text = cleanInput, isUser = true)),
+            customApiUrl = customApiUrl,
+            systemPromptOverride = "You are an image-prompt translator. Convert the user's image request from ANY language (Hindi, Hinglish, Urdu, Bengali, Tamil, Arabic, Spanish, Japanese, Chinese, etc.) into ONE crisp, vivid, faithful English image-generation prompt (max 50 words). Preserve all details, style, colors, and any exact text they want printed inside the image. Output ONLY the plain English prompt — no quotes, no preamble, no markdown, no explanations."
+        ).getOrNull()
+    }.getOrNull() ?: return null
+
+    val (_, tagged) = GuruIntentRouter.extractGenerateImageTag(res)
+    val candidate = (tagged ?: res)
+        .lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.isNotBlank() }
+        .orEmpty()
+        .removePrefix("Prompt:")
+        .removePrefix("English prompt:")
+        .trim()
+        .removeSurrounding("\"")
+        .removeSurrounding("'")
+        .removeSurrounding("`")
+        .trim()
+        .take(450)
+
+    if (candidate.length < 3) return null
+    val lower = candidate.lowercase()
+    if (lower.startsWith("i cannot") || lower.startsWith("i can't") || lower.startsWith("sorry,")) {
+        return null
+    }
+    return candidate
+}
+

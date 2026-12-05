@@ -171,7 +171,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
         private set
-    var createImageMode by mutableStateOf(false)
     var createPdfMode by mutableStateOf(false)
     var imageGenEngine by mutableStateOf(GoogleCloudConnector.getPreferredImageEngine(appCtx))
         private set
@@ -716,7 +715,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val lastAssistantMsg = baseMessagesPreview.lastOrNull { !it.isUser && it.text.isNotBlank() }
 
         val pdfModeActive = createPdfMode
-        val imageModeActive = createImageMode
         val emptyQuickPdf = question.isEmpty() && !hasAttachment && pdfModeActive && lastAssistantMsg != null
 
         if (question.isEmpty() && !hasAttachment && !emptyQuickPdf) return
@@ -725,17 +723,20 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val effectiveQuestion = if (emptyQuickPdf) "Make a PDF of the previous answer" else question
 
         // Instant in-chat PDF export for whole chat or follow-up ("iska pdf bana do" / "is chat ka pdf bana do")
-        val isWholeChatPdf = !hasAttachment && !imageModeActive &&
+        val isWholeChatPdf = !hasAttachment &&
             baseMessagesPreview.isNotEmpty() && GuruIntentRouter.isWholeChatPdfRequest(effectiveQuestion)
-        val isPrevAnswerPdf = !hasAttachment && !imageModeActive && !isWholeChatPdf &&
+        val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
             lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
 
-        // ONLY trigger AI image generation when user toggled Create Image OR explicitly asked to generate/create/draw an image.
-        val isExplicitImageGen = !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf &&
-            (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
+        // Auto-detect explicit image generation in English, Hindi, Hinglish & 20+ languages (no toggle needed!).
+        // Any other language, dialect, typo, or conversational follow-up ("isko night view banao") is
+        // automatically caught inside executeEnrichedAiTurn via the AI's `[GENERATE_IMAGE: ...]` tag.
+        val isExplicitImageGen = !hasAttachment && !pdfModeActive && !isWholeChatPdf && !isPrevAnswerPdf &&
+            GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion)
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !isProviderSavedConnected(provider.id)) {
+        val providerConnected = isProviderSavedConnected(provider.id)
+        if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !providerConnected) {
             statusMessage = "Please add and save an API key in Settings first."
             screen = "settings"
             return
@@ -810,7 +811,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         selectedDocumentName = null
         selectedDocumentText = null
         editingMessageIndex = null
-        createImageMode = false
         createPdfMode = false
         loading = true
         statusMessage = ""
@@ -870,42 +870,27 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (isExplicitImageGen) {
             loadingStage = "Generating AI image..."
             viewModelScope.launch {
-                val cleanPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
-                val genRes = withContext(Dispatchers.IO) {
-                    GuruImageGenerator.generate(
-                        context = appCtx,
-                        prompt = cleanPrompt,
-                        preferredEngine = selectedEngine,
-                        geminiApiKey = geminiKeyCopy,
-                        openAiApiKey = openAiKeyCopy
-                    )
-                }
+                val outcome = generateImageTurn(
+                    rawQuestion = effectiveQuestion,
+                    preferredEngine = selectedEngine,
+                    geminiApiKey = geminiKeyCopy,
+                    openAiApiKey = openAiKeyCopy,
+                    canTranslate = providerConnected && apiKey.isNotBlank(),
+                    providerId = provider.id,
+                    providerApiKey = apiKey,
+                    providerModel = model,
+                    customEndpoint = customEndpoint
+                )
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
-                if (genRes.isSuccess && latestChat != null) {
-                    val out = genRes.getOrThrow()
-                    val caption = buildString {
-                        append("Here is your generated image for **")
-                        append(cleanPrompt.take(120))
-                        append("**.")
-                        if (out.revisedPrompt.isNotBlank()) {
-                            append("\n\n")
-                            append(out.revisedPrompt.take(260))
-                        }
-                    }
+                if (outcome.isSuccess && latestChat != null) {
                     val finalChat = latestChat.copy(
                         updatedAt = System.currentTimeMillis(),
-                        messages = latestChat.messages + GuruChatMessage(
-                            text = caption,
-                            isUser = false,
-                            imagePath = out.localPath,
-                            imageMimeType = "image/jpeg",
-                            isGeneratedImage = true,
-                            imageEngineLabel = out.engineLabel
-                        )
+                        messages = latestChat.messages + outcome.getOrThrow()
                     )
                     updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                } else if (genRes.isFailure) {
-                    statusMessage = "Image generation failed: ${genRes.exceptionOrNull()?.message ?: "Unknown error"}"
+                    statusMessage = ""
+                } else if (outcome.isFailure) {
+                    statusMessage = "Image generation failed: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
                 }
                 loading = false
                 loadingStage = "Thinking..."
@@ -921,6 +906,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 model = model,
                 customEndpoint = customEndpoint,
                 tavilyKey = tavilyKeyCopy,
+                geminiApiKey = geminiKeyCopy,
+                openAiApiKey = openAiKeyCopy,
+                preferredImageEngine = selectedEngine,
                 conversation = updatedMessages,
                 userQuestion = effectiveQuestion,
                 titleHint = chatTitleHint,
@@ -945,12 +933,81 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private suspend fun generateImageTurn(
+        rawQuestion: String,
+        preferredEngine: ImageGenEngine,
+        geminiApiKey: String,
+        openAiApiKey: String,
+        canTranslate: Boolean,
+        providerId: String,
+        providerApiKey: String,
+        providerModel: String,
+        customEndpoint: String
+    ): Result<GuruChatMessage> {
+        val displayPrompt = GuruIntentRouter.extractImageGenerationPrompt(rawQuestion)
+        var enginePrompt = displayPrompt
+
+        // Translate Hindi / Hinglish / any non-English prompt into crisp English via the connected LLM
+        // for far more accurate image generation (gracefully falls back to raw prompt on any failure).
+        if (canTranslate && GuruIntentRouter.shouldTranslateImagePrompt(rawQuestion)) {
+            loadingStage = "Understanding prompt..."
+            val translated = withContext(Dispatchers.IO) {
+                translatePromptForImageGen(
+                    providerId = providerId,
+                    apiKey = providerApiKey,
+                    model = providerModel,
+                    customApiUrl = customEndpoint,
+                    rawPrompt = rawQuestion
+                )
+            }
+            if (!translated.isNullOrBlank()) {
+                enginePrompt = translated
+            }
+        }
+
+        loadingStage = "Generating AI image..."
+        val genRes = withContext(Dispatchers.IO) {
+            GuruImageGenerator.generate(
+                context = appCtx,
+                prompt = enginePrompt,
+                preferredEngine = preferredEngine,
+                geminiApiKey = geminiApiKey,
+                openAiApiKey = openAiApiKey
+            )
+        }
+        if (genRes.isFailure) return Result.failure(genRes.exceptionOrNull()!!)
+
+        val out = genRes.getOrThrow()
+        val caption = buildString {
+            append("Here is your generated image for **")
+            append(displayPrompt.take(120))
+            append("**.")
+            if (out.revisedPrompt.isNotBlank()) {
+                append("\n\n")
+                append(out.revisedPrompt.take(260))
+            }
+        }
+        return Result.success(
+            GuruChatMessage(
+                text = caption,
+                isUser = false,
+                imagePath = out.localPath,
+                imageMimeType = "image/jpeg",
+                isGeneratedImage = true,
+                imageEngineLabel = out.engineLabel
+            )
+        )
+    }
+
     private suspend fun executeEnrichedAiTurn(
         providerId: String,
         apiKey: String,
         model: String,
         customEndpoint: String,
         tavilyKey: String,
+        geminiApiKey: String,
+        openAiApiKey: String,
+        preferredImageEngine: ImageGenEngine,
         conversation: List<GuruChatMessage>,
         userQuestion: String,
         titleHint: String,
@@ -996,12 +1053,55 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
 
-        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(aiRes.getOrThrow())
+        // Layer 2: Multilingual automatic AI image generation triggered via `[GENERATE_IMAGE: ...]` tag
+        val (withoutGenTag, aiGenImagePrompt) = GuruIntentRouter.extractGenerateImageTag(aiRes.getOrThrow())
+        val (strippedText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutGenTag)
+        var cleanText = strippedText
+
+        var generatedImagePath: String? = null
+        var generatedEngineLabel: String? = null
+        val promptToGenerate = aiGenImagePrompt?.takeIf {
+            it.isNotBlank() && !GuruIntentRouter.isImageGenerationNegated(userQuestion)
+        }
+
+        if (promptToGenerate != null) {
+            loadingStage = "Generating AI image..."
+            val genRes = withContext(Dispatchers.IO) {
+                GuruImageGenerator.generate(
+                    context = appCtx,
+                    prompt = promptToGenerate,
+                    preferredEngine = preferredImageEngine,
+                    geminiApiKey = geminiApiKey,
+                    openAiApiKey = openAiApiKey
+                )
+            }
+            if (genRes.isSuccess) {
+                val out = genRes.getOrThrow()
+                generatedImagePath = out.localPath
+                generatedEngineLabel = out.engineLabel
+                if (cleanText.isBlank()) {
+                    cleanText = "Here is your generated image."
+                }
+                // Keep generated-artwork replies clean without unrelated search snippets
+                webSources = emptyList()
+            } else {
+                val errMsg = genRes.exceptionOrNull()?.message ?: "Unknown error"
+                cleanText = buildString {
+                    if (cleanText.isNotBlank()) {
+                        append(cleanText)
+                        append("\n\n")
+                    }
+                    append("*Image generation failed: ")
+                    append(errMsg)
+                    append(" — tap Regenerate to try again or switch engine in Connectors.*")
+                }
+            }
+        }
 
         // Fetch REAL web diagrams/photos (Wikipedia / Wikimedia / Tavily) — NEVER AI-generated!
         val finalImages = mutableListOf<GuruWebImage>()
         val seenImgUrls = HashSet<String>()
-        if (fetchRealImages) {
+        if (fetchRealImages && generatedImagePath == null && promptToGenerate == null) {
             val explicitShow = GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
             if (imageTagQueries.isNotEmpty() || explicitShow) {
                 loadingStage = "Fetching real web images..."
@@ -1032,6 +1132,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     context = appCtx,
                     title = t,
                     markdownBody = cleanText,
+                    localImagePaths = listOfNotNull(generatedImagePath),
                     remoteImages = finalImages.take(2),
                     sources = webSources
                 )
@@ -1071,11 +1172,15 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             GuruChatMessage(
                 text = cleanText,
                 isUser = false,
+                imagePath = generatedImagePath,
+                imageMimeType = if (generatedImagePath != null) "image/jpeg" else null,
                 webImages = finalImages,
                 webSources = webSources,
                 pdfFilePath = pdfPath,
                 pdfTitle = pdfTitle,
-                slidesFilePath = slidesPath
+                slidesFilePath = slidesPath,
+                isGeneratedImage = generatedImagePath != null,
+                imageEngineLabel = generatedEngineLabel
             )
         )
     }
@@ -1170,8 +1275,15 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val lastUserIdx = targetChat.messages.indexOfLast { it.isUser }
         if (lastUserIdx < 0) return
 
+        val lastQuestion = targetChat.messages[lastUserIdx].text
+        val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
+        val hasImg = !targetChat.messages[lastUserIdx].imagePath.isNullOrBlank()
+        val isExplicitImageGen = !hasDoc && !hasImg &&
+            GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion)
+
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        if (!isProviderSavedConnected(provider.id)) {
+        val providerConnected = isProviderSavedConnected(provider.id)
+        if (!isExplicitImageGen && !providerConnected) {
             statusMessage = "Please add and save an API key in Settings first."
             return
         }
@@ -1180,9 +1292,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val model = savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel }
         val customEndpoint = savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
-        val lastQuestion = targetChat.messages[lastUserIdx].text
-        val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
-        val hasImg = !targetChat.messages[lastUserIdx].imagePath.isNullOrBlank()
+        val geminiKeyCopy = savedKeys["gemini"].orEmpty()
+        val openAiKeyCopy = savedKeys["openai"].orEmpty()
+        val selectedEngine = imageGenEngine
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
         val shouldAttachWebImages = autoWebImagesEnabled
 
@@ -1194,25 +1306,46 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         updateAndPersistChats(listOf(trimmedChat) + chats.filterNot { it.id == targetChat.id })
 
         loading = true
-        loadingStage = if (shouldAutoWeb) "Searching the web..." else "Thinking..."
+        loadingStage = when {
+            isExplicitImageGen -> "Generating AI image..."
+            shouldAutoWeb -> "Searching the web..."
+            else -> "Thinking..."
+        }
         statusMessage = ""
         val targetId = targetChat.id
 
         viewModelScope.launch {
-            val outcome = executeEnrichedAiTurn(
-                providerId = provider.id,
-                apiKey = apiKey,
-                model = model,
-                customEndpoint = customEndpoint,
-                tavilyKey = tavilyKeyCopy,
-                conversation = conversation,
-                userQuestion = lastQuestion,
-                titleHint = targetChat.title,
-                runAutoWeb = shouldAutoWeb,
-                fetchRealImages = shouldAttachWebImages,
-                wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion),
-                wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
-            )
+            val outcome = if (isExplicitImageGen) {
+                generateImageTurn(
+                    rawQuestion = lastQuestion,
+                    preferredEngine = selectedEngine,
+                    geminiApiKey = geminiKeyCopy,
+                    openAiApiKey = openAiKeyCopy,
+                    canTranslate = providerConnected && apiKey.isNotBlank(),
+                    providerId = provider.id,
+                    providerApiKey = apiKey,
+                    providerModel = model,
+                    customEndpoint = customEndpoint
+                )
+            } else {
+                executeEnrichedAiTurn(
+                    providerId = provider.id,
+                    apiKey = apiKey,
+                    model = model,
+                    customEndpoint = customEndpoint,
+                    tavilyKey = tavilyKeyCopy,
+                    geminiApiKey = geminiKeyCopy,
+                    openAiApiKey = openAiKeyCopy,
+                    preferredImageEngine = selectedEngine,
+                    conversation = conversation,
+                    userQuestion = lastQuestion,
+                    titleHint = targetChat.title,
+                    runAutoWeb = shouldAutoWeb,
+                    fetchRealImages = shouldAttachWebImages,
+                    wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion),
+                    wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
+                )
+            }
             val latestChat = chats.firstOrNull { it.id == targetId }
             if (outcome.isSuccess && latestChat != null) {
                 val updated = latestChat.copy(
@@ -2940,7 +3073,7 @@ fun AiTutorPage(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Clean explanations, step-by-step math formulas, photo doubts, and PDF/DOCX notes.",
+                                        text = "Answers, math formulas, real web diagrams, auto image generation (any language) & PDF notes.",
                                         color = FocusPalette.TextMuted,
                                         fontSize = 13.5.sp,
                                         lineHeight = 20.sp,
@@ -3172,7 +3305,7 @@ fun AiTutorPage(
                             (vm.createPdfMode && hasPrevAiReply)
                         )
 
-                    // Compact quick-controls strip inside chat: Auto Web · Web Photos · Create Image · Create PDF · Connectors
+                    // Compact quick-controls strip inside chat (AI image generation is automatic in any language — no toggle needed)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3225,40 +3358,12 @@ fun AiTutorPage(
                             }
                         }
 
-                        val genImgOn = vm.createImageMode
-                        Surface(
-                            color = if (genImgOn) FocusPalette.Violet.copy(alpha = 0.25f) else FocusPalette.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (genImgOn) FocusPalette.Violet else FocusPalette.Violet.copy(alpha = 0.4f)),
-                            modifier = Modifier.clickable {
-                                vm.createImageMode = !genImgOn
-                                if (vm.createImageMode) vm.createPdfMode = false
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = if (genImgOn) Color.White else FocusPalette.Violet, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = if (genImgOn) "Image · ON" else "Create Image",
-                                    color = if (genImgOn) Color.White else FocusPalette.Violet,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
                         val pdfOn = vm.createPdfMode
                         Surface(
                             color = if (pdfOn) FocusPalette.Rose.copy(alpha = 0.22f) else FocusPalette.Surface,
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, if (pdfOn) FocusPalette.Rose else FocusPalette.Rose.copy(alpha = 0.4f)),
-                            modifier = Modifier.clickable {
-                                vm.createPdfMode = !pdfOn
-                                if (vm.createPdfMode) vm.createImageMode = false
-                            }
+                            modifier = Modifier.clickable { vm.createPdfMode = !pdfOn }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -3370,10 +3475,9 @@ fun AiTutorPage(
                             textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.5.sp, lineHeight = 22.sp),
                             placeholder = {
                                 val hint = when {
-                                    vm.createImageMode -> "Describe the image to generate..."
                                     vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
                                     vm.createPdfMode -> "Enter topic for PDF notes..."
-                                    else -> "Message AI Tutor..."
+                                    else -> "Ask, create image, or make PDF..."
                                 }
                                 Text(hint, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
@@ -3401,7 +3505,6 @@ fun AiTutorPage(
                                 .background(
                                     when {
                                         !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
-                                        vm.createImageMode -> Brush.linearGradient(listOf(FocusPalette.Violet, FocusPalette.Pink))
                                         vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
                                         else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
                                     },

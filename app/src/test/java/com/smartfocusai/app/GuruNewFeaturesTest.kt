@@ -26,6 +26,101 @@ class GuruNewFeaturesTest {
         assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("photosynthesis kya hota hai explain karo"))
         assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("image generate na karo sirf photo dikhao"))
         assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("do not generate an image, explain refraction"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("तस्वीर मत बनाओ सिर्फ समझाओ"))
+
+        // Natural English / Hinglish / Hindi phrasings (no manual toggle required!)
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("draw a cute cat"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("hey can you paint a mountain lake at sunrise"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("generate a realistic futuristic city photo"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("make me a cool gaming logo"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ek sher ka phto bna do"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("bna do ek sunset ki photo"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ek mountain wallpaper chahiye"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("एक सुंदर पहाड़ और झील की फोटो बना दीजिए"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("बना दो एक शेर की तस्वीर"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("मुझे एक गेमिंग लोगो चाहिए"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("/draw neon cyber owl"))
+
+        // Regional Indian & global languages (Layer 1 instant detection)
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("एक सुंदर डोंगराचे चित्र बनवा")) // Marathi
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("একটি বিড়ালের ছবি বানাও")) // Bengali
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("એક બિલાડીનો ફોટો બનાવો")) // Gujarati
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ਇੱਕ ਬਿੱਲੀ ਦੀ ਫੋਟੋ ਬਣਾਓ")) // Punjabi
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ஒரு பூனையின் படம் உருவாக்கு")) // Tamil
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ఒక పిల్లి చిత్రం తయారు చేయి")) // Telugu
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ایک بلی کی تصویر بنائیں")) // Urdu
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("أنشئ صورة لقطة لطيفة")) // Arabic
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("genera una imagen de un gato")) // Spanish
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("génère une image d'un chat")) // French
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("erstelle ein bild von einer katze")) // German
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("gere uma imagem de um gato")) // Portuguese
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("создай изображение кота")) // Russian
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("猫の画像を生成して")) // Japanese
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("生成一张可爱的猫图片")) // Chinese
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("고양이 이미지 만들어줘")) // Korean
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("buat gambar kucing lucu")) // Indonesian
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("sevimli kedi resim çiz")) // Turkish (accented ç)
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("bir görsel üret")) // Turkish (accented ü)
+
+        // Study/physics/tutorial/PDF false-positive guards -> MUST BE FALSE
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("When does a concave mirror create a real image?"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("How to create a logo in Canva?"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("Canva me logo kaise banaye"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("लोगो कैसे बनाएं"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("write python code to draw a circle"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("draw a conclusion from this experiment"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("is photo ka pdf bana do"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("convert this image to pdf"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("ek study timetable bana do"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("give me a photo of Taj Mahal"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("ताजमहल की असली फोटो दिखाओ"))
+    }
+
+    @Test
+    fun extractGenerateImageTagAndTranslationHelpers() {
+        val aiReply = """
+            ये रही आपकी सुंदर तस्वीर!
+
+            [GENERATE_IMAGE: A majestic golden lion standing on a misty mountain peak at sunrise, photorealistic, warm light]
+        """.trimIndent()
+        val (clean, prompt) = GuruIntentRouter.extractGenerateImageTag(aiReply)
+        assertFalse(clean.contains("GENERATE_IMAGE"))
+        assertTrue(clean.contains("ये रही आपकी सुंदर तस्वीर!"))
+        assertEquals(
+            "A majestic golden lion standing on a misty mountain peak at sunrise, photorealistic, warm light",
+            prompt
+        )
+
+        val (noTagText, noTagPrompt) = GuruIntentRouter.extractGenerateImageTag("Normal physics explanation.")
+        assertEquals("Normal physics explanation.", noTagText)
+        assertEquals(null, noTagPrompt)
+
+        assertEquals("calm sunset beach", GuruIntentRouter.extractImageGenerationPrompt("generate an image of calm sunset beach"))
+        assertEquals("ek sunset", GuruIntentRouter.extractImageGenerationPrompt("ek sunset ki photo bana do"))
+        assertEquals("एक सुंदर पहाड़", GuruIntentRouter.extractImageGenerationPrompt("एक सुंदर पहाड़ की फोटो बना दीजिए"))
+
+        assertTrue(GuruIntentRouter.shouldTranslateImagePrompt("एक सुंदर पहाड़ की फोटो बनाओ"))
+        assertTrue(GuruIntentRouter.shouldTranslateImagePrompt("ek sundar pahad aur nadi"))
+        assertTrue(GuruIntentRouter.shouldTranslateImagePrompt("猫の画像を生成して"))
+        assertFalse(GuruIntentRouter.shouldTranslateImagePrompt("minimalist snow mountain lake at sunrise"))
+    }
+
+    @Test
+    fun imageUrlPathBoundingAndContentTypeValidation() {
+        val longHindi = "एक सुंदर बर्फीले पहाड़ के पास शांत झील और उगते सूरज का दृश्य ".repeat(10)
+        val encoded = encodeUrlPathBounded(longHindi, maxEncodedChars = 300)
+        assertTrue(encoded.isNotEmpty())
+        assertTrue(encoded.length <= 300)
+        // Must decode cleanly back to valid UTF-8 without broken trailing %XX sequences
+        val decoded = java.net.URLDecoder.decode(encoded, "UTF-8")
+        assertTrue(longHindi.startsWith(decoded))
+
+        assertTrue(isAcceptableImageContentType("image/jpeg"))
+        assertTrue(isAcceptableImageContentType("image/png; charset=binary"))
+        assertTrue(isAcceptableImageContentType("image/webp"))
+        assertTrue(isAcceptableImageContentType(null))
+        assertFalse(isAcceptableImageContentType("text/html; charset=utf-8"))
+        assertFalse(isAcceptableImageContentType("application/json"))
     }
 
     @Test
