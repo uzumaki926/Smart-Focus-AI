@@ -323,7 +323,9 @@ class AppBlockerService : AccessibilityService() {
         val root = findTargetWindowRoot(targetPackage)
         if (root == null) {
             if (AiDelegationOverlayManager.isShowing && (nowWall - session.startedAtMs) > SUBMIT_TIMEOUT_MS) {
-                val nextApp = if (InstalledAiAppBridge.isMultiAiRaceEnabled(applicationContext) &&
+                val lockedSinglePkg = InstalledAiAppBridge.getPreferredChatAiApp(applicationContext)
+                val nextApp = if (lockedSinglePkg.isBlank() &&
+                    InstalledAiAppBridge.isMultiAiRaceEnabled(applicationContext) &&
                     session.triedPackages.size < 3 &&
                     !session.autoSubmitted
                 ) {

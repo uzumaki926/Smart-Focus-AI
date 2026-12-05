@@ -774,34 +774,40 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             (isImageRefinement || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        val providerConnected = isProviderSavedConnected(provider.id)
         val routeMode = chatRouteMode
+        val lockedPhoneProviderId = if (routeMode == AiChatRouteMode.PHONE_AI) {
+            resolveMatchingConnectedApiProviderId(preferredChatAiPkg)
+        } else null
+        val effectiveProvider = if (lockedPhoneProviderId != null) {
+            allProviders().firstOrNull { it.id == lockedPhoneProviderId } ?: provider
+        } else provider
+        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
         val canUseDirectGoogle = imagePath.isNullOrBlank() && (
             routeMode == AiChatRouteMode.GOOGLE_DIRECT ||
                 routeMode == AiChatRouteMode.PHONE_AI ||
                 (routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK && !providerConnected)
             )
-        val canRouteChatViaPhoneAi = imagePath.isNullOrBlank() &&
-            routeMode == AiChatRouteMode.PHONE_AI &&
-            InstalledAiAppBridge.canRunSeamlessCover(appCtx) &&
-            InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT).any { !it.isLimited }
+        // Strict No-Overlay Policy: NEVER pop up the blocking "Connecting to Gemini/ChatGPT" screen
+        // during chat. Stay 100% inside AI Tutor chat using the selected AI's official API key if
+        // saved, or its direct in-app personality engine if no key is saved!
+        val canRouteChatViaPhoneAi = false
         val useDirectGoogleChat = imagePath.isNullOrBlank() && (
             routeMode == AiChatRouteMode.GOOGLE_DIRECT ||
-                (routeMode == AiChatRouteMode.PHONE_AI && !canRouteChatViaPhoneAi) ||
+                (routeMode == AiChatRouteMode.PHONE_AI && lockedPhoneProviderId == null) ||
                 (routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK && !providerConnected)
             )
         if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canUseDirectGoogle) {
             statusMessage = if (!imagePath.isNullOrBlank()) {
-                "Image vision analysis needs an API key in Settings (text chat works free in Direct Google mode)."
+                "Image / photo analysis ke liye Settings me API key connect karein (text chat free kaam karta hai)."
             } else {
-                "API Key Only mode active — add an API key in Settings or switch to Direct Google."
+                "API Key Only mode active — Settings me API key add karein ya Google Direct / Gemini / ChatGPT choose karein."
             }
             screen = "settings"
             return
         }
 
-        val apiKey = savedKeys[provider.id].orEmpty()
-        val model = savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel }
+        val apiKey = savedKeys[effectiveProvider.id].orEmpty()
+        val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
         val customEndpoint = savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
         val geminiKeyCopy = savedKeys["gemini"].orEmpty()
@@ -1182,12 +1188,15 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        // 2) Direct Google & Parallel Multi-AI In-App route (DEFAULT — zero overlay popup, zero app open, fast!)
+        // 2) Direct Google / Single AI Persona / Parallel Multi-AI In-App route (zero overlay popup, zero app open!)
         if (useDirectGoogleChat) {
+            val (_, activeStageLabel) = resolveActivePersonaAndLabel()
+            val stageName = activeStageLabel ?: "Google Direct"
             loadingStage = when {
-                multiAiRaceEnabled && shouldAutoWeb -> "Racing Google + AI engines..."
-                shouldAutoWeb -> "Fetching from Google directly..."
-                else -> "Thinking (Google Direct)..."
+                routeMode == AiChatRouteMode.GOOGLE_DIRECT && multiAiRaceEnabled && shouldAutoWeb -> "Racing Google + AI..."
+                routeMode == AiChatRouteMode.GOOGLE_DIRECT && multiAiRaceEnabled -> "Multi-AI thinking..."
+                shouldAutoWeb -> "$stageName · searching web..."
+                else -> "$stageName is thinking..."
             }
             viewModelScope.launch {
                 val directOutcome = executeDirectGoogleTurn(
@@ -1203,8 +1212,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     docText = docText
                 )
 
-                // Always deliver the fast direct Google / live AI reply STRAIGHT inside AI Tutor chat
-                // — NEVER interrupt the user with the full-screen "Connecting to Google" overlay!
+                // Always deliver reply STRAIGHT inside AI Tutor chat — zero blocking overlay!
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
                 if (directOutcome.isSuccess && latestChat != null) {
                     val finalChat = latestChat.copy(
@@ -1213,12 +1221,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     )
                     updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
                     statusMessage = ""
-                } else if (providerConnected && apiKey.isNotBlank()) {
-                    // Only fall back to saved API key if direct Google/Web couldn't answer at all
-                    loadingStage = "Finishing with backup API..."
+                } else if (providerConnected && apiKey.isNotBlank() && routeMode != AiChatRouteMode.PHONE_AI) {
+                    // Only fall back to saved API key when not locked to a different single AI
+                    loadingStage = "Finishing with ${effectiveProvider.name}..."
                     val backup = executeEnrichedAiTurn(
                         targetChatId = targetChatId,
-                        providerId = provider.id,
+                        providerId = effectiveProvider.id,
                         apiKey = apiKey,
                         model = model,
                         customEndpoint = customEndpoint,
@@ -1257,11 +1265,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        loadingStage = if (shouldAutoWeb) "Searching the web..." else "Thinking..."
+        loadingStage = if (shouldAutoWeb) "${effectiveProvider.name} · searching web..." else "${effectiveProvider.name} is thinking..."
         viewModelScope.launch {
             val outcome = executeEnrichedAiTurn(
                 targetChatId = targetChatId,
-                providerId = provider.id,
+                providerId = effectiveProvider.id,
                 apiKey = apiKey,
                 model = model,
                 customEndpoint = customEndpoint,
@@ -1361,11 +1369,70 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         InstalledAiAppBridge.setMultiAiRaceEnabled(appCtx, enabled)
     }
 
-    /** Genspark-style 1-tap AI app selection directly from the AI Dashboard. */
+    /**
+     * When the user locks a single AI (e.g. Gemini or ChatGPT), maps it to the user's saved
+     * official API provider ID if they connected that key — otherwise null (uses keyless in-app
+     * engine with that AI's exact personality and zero external app popup).
+     */
+    fun resolveMatchingConnectedApiProviderId(pkg: String): String? {
+        return when (pkg) {
+            InstalledAiAppBridge.GEMINI_PACKAGE -> if (isProviderSavedConnected("gemini")) "gemini" else null
+            InstalledAiAppBridge.CHATGPT_PACKAGE -> if (isProviderSavedConnected("openai")) "openai" else null
+            else -> null
+        }
+    }
+
+    /** Returns the active single-AI persona & clean consistent engine label for in-app replies. */
+    fun resolveActivePersonaAndLabel(): Pair<AiPersonaStyle, String?> {
+        return when (chatRouteMode) {
+            AiChatRouteMode.GOOGLE_DIRECT -> {
+                if (multiAiRaceEnabled) {
+                    AiPersonaStyle.AUTO_BALANCED to "Multi-AI Race"
+                } else {
+                    AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
+                }
+            }
+            AiChatRouteMode.PHONE_AI -> {
+                val chosenApp = installedDashboardAiApps.firstOrNull { it.packageName == preferredChatAiPkg }
+                val persona = DirectGoogleChatClient.resolvePersonaFromPackage(
+                    preferredChatAiPkg,
+                    chosenApp?.displayName
+                )
+                val label = when (persona) {
+                    AiPersonaStyle.GEMINI -> "Gemini"
+                    AiPersonaStyle.CHATGPT -> "ChatGPT"
+                    AiPersonaStyle.GOOGLE_DIRECT -> "Google Direct"
+                    AiPersonaStyle.AUTO_BALANCED -> chosenApp?.displayName?.takeIf { it.isNotBlank() } ?: "Google Direct"
+                }
+                persona to label
+            }
+            AiChatRouteMode.API_WITH_PHONE_FALLBACK,
+            AiChatRouteMode.API_ONLY -> {
+                when (selectedProviderId) {
+                    "gemini" -> AiPersonaStyle.GEMINI to "Gemini"
+                    "openai" -> AiPersonaStyle.CHATGPT to "ChatGPT"
+                    else -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
+                }
+            }
+        }
+    }
+
+    /** Locks chat strictly to a single AI (turns OFF multi-AI mixing & shows zero external popup). */
+    fun selectSingleAiChoice(packageName: String) {
+        updateMultiAiRaceEnabled(false)
+        InstalledAiAppBridge.setPreferredChatAiApp(appCtx, packageName)
+        preferredChatAiPkg = packageName
+        updateChatRouteMode(AiChatRouteMode.PHONE_AI)
+        refreshDetectedChatAiName()
+    }
+
+    /** Genspark-style 1-tap AI app selection directly from the AI Dashboard or Chat dropdown. */
     fun selectDashboardAiApp(app: InstalledAiAppInfo) {
         if (app.isLimited) {
             InstalledAiAppBridge.clearAppLimit(appCtx, app.packageName)
         }
+        // Strictly single-AI selection: disable Multi-AI racing so no other random AIs mix in!
+        updateMultiAiRaceEnabled(false)
         InstalledAiAppBridge.setPreferredChatAiApp(appCtx, app.packageName)
         if (app.supportsImage) {
             InstalledAiAppBridge.setPreferredAiApp(appCtx, app.packageName)
@@ -1402,10 +1469,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         preferPackage: String? = null,
         allowVisibleFallbackDialog: Boolean = false
     ): Boolean {
+        // Strict In-App Policy: NEVER pop up the blocking "Connecting to Gemini/ChatGPT/Google"
+        // full-screen overlay automatically during chat, regenerate, or image generation!
+        if (!allowVisibleFallbackDialog) return false
         val canCover = InstalledAiAppBridge.canRunSeamlessCover(appCtx)
-        // Strict No-Open Policy: never dump the user into Gemini / ChatGPT / Google App or show
-        // an "Opening / Redirecting" flash popup unless Seamless Cover is active (or explicitly requested).
-        if (!canCover && !allowVisibleFallbackDialog) return false
 
         val (installed, loadInfo) = withContext(Dispatchers.IO) {
             InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = taskType) to
@@ -2172,13 +2239,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         if (runAutoWeb) {
             loadingStage = "Searching the web..."
+            val includeInitialImgs = fetchRealImages && GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
             val searchRes = withContext(Dispatchers.IO) {
                 runCatching {
                     searchGuruWeb(
                         apiKey = tavilyKey,
                         query = userQuestion,
                         maxResults = 5,
-                        includeImages = fetchRealImages
+                        includeImages = includeInitialImgs
                     )
                 }.getOrNull()
             }
@@ -2268,23 +2336,26 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Fetch REAL web diagrams/photos (Wikipedia / Wikimedia / Tavily) — NEVER AI-generated!
+        // Fetch REAL web diagrams/photos ONLY when genuinely needed — NEVER spam on casual/normal chat!
         val finalImages = mutableListOf<GuruWebImage>()
         val seenImgUrls = HashSet<String>()
-        if (fetchRealImages && generatedImagePath == null && promptToGenerate == null) {
-            val explicitShow = GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
-            if (imageTagQueries.isNotEmpty() || explicitShow) {
-                loadingStage = "Fetching real web images..."
-                val queries = if (imageTagQueries.isNotEmpty()) imageTagQueries else listOf(userQuestion)
-                val fetched = withContext(Dispatchers.IO) {
-                    queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
-                }
-                fetched.forEach {
-                    if (finalImages.size < 4 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
-                }
+        if (fetchRealImages && generatedImagePath == null && promptToGenerate == null &&
+            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)
+        ) {
+            loadingStage = "Fetching real web images..."
+            val queries = when {
+                imageTagQueries.isNotEmpty() -> imageTagQueries
+                GuruIntentRouter.isKnownVisualDiagramConcept(userQuestion) ->
+                    listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
+                else -> listOf(userQuestion)
             }
-            // Only fall back to general search images when the topic is actually visual or user asked for images
-            if (finalImages.isEmpty() && (imageTagQueries.isNotEmpty() || explicitShow)) {
+            val fetched = withContext(Dispatchers.IO) {
+                queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
+            }
+            fetched.forEach {
+                if (finalImages.size < 4 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
+            }
+            if (finalImages.isEmpty()) {
                 initialImages.forEach {
                     if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
                 }
@@ -2374,6 +2445,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         docName: String? = null,
         docText: String? = null
     ): Result<Pair<GuruChatMessage, Boolean>> {
+        val (activePersona, activeLabel) = resolveActivePersonaAndLabel()
+        val shouldRace = chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && multiAiRaceEnabled
         val directRes = withContext(Dispatchers.IO) {
             DirectGoogleChatClient.answer(
                 conversation = conversation,
@@ -2383,7 +2456,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 wantsPdf = wantsPdf,
                 documentName = docName,
                 documentText = docText,
-                raceParallel = multiAiRaceEnabled
+                raceParallel = shouldRace,
+                persona = activePersona,
+                customEngineLabel = activeLabel
             )
         }
         if (directRes.isFailure) {
@@ -2395,26 +2470,23 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val (withoutGenTag, _) = GuruIntentRouter.extractGenerateImageTag(payload.replyText)
         val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutGenTag)
 
-        // Fetch real educational web diagrams/photos when helpful — NEVER AI-generated!
+        // Fetch REAL web diagrams/photos ONLY when genuinely needed (explicit request or concrete
+        // visual textbook diagram) — NEVER on casual chat, general Q&A, math, coding, or greetings!
         val finalImages = mutableListOf<GuruWebImage>()
         val seenImgUrls = HashSet<String>()
-        if (fetchRealImages) {
-            val explicitShow = GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
-            val conceptHint = GuruIntentRouter.expandConceptQueryForImages(userQuestion)
-            val isConceptVisual = conceptHint.isNotBlank() &&
-                !conceptHint.equals(userQuestion.trim(), ignoreCase = true)
-            if (imageTagQueries.isNotEmpty() || explicitShow || isConceptVisual) {
-                loadingStage = "Fetching real diagrams..."
-                val queries = when {
-                    imageTagQueries.isNotEmpty() -> imageTagQueries
-                    else -> listOf(userQuestion)
-                }
-                val fetched = withContext(Dispatchers.IO) {
-                    queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
-                }
-                fetched.forEach {
-                    if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
-                }
+        if (fetchRealImages && GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)) {
+            loadingStage = "Fetching real diagrams..."
+            val queries = when {
+                imageTagQueries.isNotEmpty() -> imageTagQueries
+                GuruIntentRouter.isKnownVisualDiagramConcept(userQuestion) ->
+                    listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
+                else -> listOf(userQuestion)
+            }
+            val fetched = withContext(Dispatchers.IO) {
+                queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
+            }
+            fetched.forEach {
+                if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
             }
         }
 
@@ -2572,26 +2644,30 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion)
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        val providerConnected = isProviderSavedConnected(provider.id)
         val routeMode = chatRouteMode
+        val lockedPhoneProviderId = if (routeMode == AiChatRouteMode.PHONE_AI) {
+            resolveMatchingConnectedApiProviderId(preferredChatAiPkg)
+        } else null
+        val effectiveProvider = if (lockedPhoneProviderId != null) {
+            allProviders().firstOrNull { it.id == lockedPhoneProviderId } ?: provider
+        } else provider
+        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
         val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
         val wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
-        val usePhoneAiForChat = !isExplicitImageGen && !hasImg &&
-            routeMode == AiChatRouteMode.PHONE_AI &&
-            InstalledAiAppBridge.canRunSeamlessCover(appCtx) &&
-            InstalledAiAppBridge.discoverInstalledAiApps(appCtx, taskType = DelegationTaskType.CHAT).any { !it.isLimited }
+        // Strict No-Overlay Policy: never pop up "Connecting to Gemini/ChatGPT" on regenerate either!
+        val usePhoneAiForChat = false
         val useDirectGoogleForChat = !isExplicitImageGen && !hasImg && (
             routeMode == AiChatRouteMode.GOOGLE_DIRECT ||
-                (routeMode == AiChatRouteMode.PHONE_AI && !usePhoneAiForChat) ||
+                (routeMode == AiChatRouteMode.PHONE_AI && lockedPhoneProviderId == null) ||
                 (routeMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK && !providerConnected)
             )
-        if (!isExplicitImageGen && !providerConnected && !usePhoneAiForChat && !useDirectGoogleForChat) {
+        if (!isExplicitImageGen && !providerConnected && !useDirectGoogleForChat) {
             statusMessage = "Please add an API key in Settings (or switch mode to Direct Google)."
             return
         }
 
-        val apiKey = savedKeys[provider.id].orEmpty()
-        val model = savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel }
+        val apiKey = savedKeys[effectiveProvider.id].orEmpty()
+        val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
         val customEndpoint = savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
         val geminiKeyCopy = savedKeys["gemini"].orEmpty()
@@ -2707,7 +2783,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     geminiApiKey = geminiKeyCopy,
                     openAiApiKey = openAiKeyCopy,
                     canTranslate = providerConnected && apiKey.isNotBlank(),
-                    providerId = provider.id,
+                    providerId = effectiveProvider.id,
                     providerApiKey = apiKey,
                     providerModel = model,
                     customEndpoint = customEndpoint
@@ -2715,7 +2791,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 executeEnrichedAiTurn(
                     targetChatId = targetId,
-                    providerId = provider.id,
+                    providerId = effectiveProvider.id,
                     apiKey = apiKey,
                     model = model,
                     customEndpoint = customEndpoint,
@@ -3008,6 +3084,32 @@ fun AiTutorPage(
         )
     }
 
+    val tutorConsentPrefs = remember {
+        context.getSharedPreferences(FocusSchedulePrefs.PREFS, Context.MODE_PRIVATE)
+    }
+    var aiTutorNoticeSeen by remember {
+        mutableStateOf(AppConsentPrefs.hasSeenAiTutorNotice(tutorConsentPrefs))
+    }
+
+    if (!aiTutorNoticeSeen) {
+        AiTutorFirstLaunchNoticeScreen(
+            accent = accent,
+            onContinue = {
+                AppConsentPrefs.markAiTutorNoticeSeen(tutorConsentPrefs)
+                aiTutorNoticeSeen = true
+            },
+            onConnectApiKey = {
+                AppConsentPrefs.markAiTutorNoticeSeen(tutorConsentPrefs)
+                aiTutorNoticeSeen = true
+                expandAllProviders = false
+                vm.statusMessage = ""
+                vm.tavilyStatusMessage = ""
+                vm.screen = "settings"
+            }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3050,16 +3152,21 @@ fun AiTutorPage(
                 var dashboardPrompt by remember { mutableStateOf("") }
                 val activeEngineLabel = when (vm.chatRouteMode) {
                     AiChatRouteMode.GOOGLE_DIRECT -> if (vm.multiAiRaceEnabled) {
-                        "Auto Multi-AI Race · Google Direct"
+                        "Multi-AI Fast Race · In-App"
                     } else {
-                        "Google Direct · No API Key"
+                        "Only Google Direct · In-App"
                     }
                     AiChatRouteMode.PHONE_AI -> {
-                        val chosen = vm.installedDashboardAiApps
-                            .firstOrNull { it.packageName == vm.preferredChatAiPkg }
-                            ?.displayName
-                            ?: vm.primaryChatAiLabel.ifBlank { "Google Direct" }
-                        if (vm.multiAiRaceEnabled) "$chosen + Cloud Race" else "$chosen (No-Open)"
+                        val chosen = when (vm.preferredChatAiPkg) {
+                            InstalledAiAppBridge.GEMINI_PACKAGE -> "Gemini"
+                            InstalledAiAppBridge.CHATGPT_PACKAGE -> "ChatGPT"
+                            else -> vm.installedDashboardAiApps
+                                .firstOrNull { it.packageName == vm.preferredChatAiPkg }
+                                ?.displayName
+                                ?: vm.primaryChatAiLabel.ifBlank { "Google Direct" }
+                        }
+                        val hasOfficialKey = vm.resolveMatchingConnectedApiProviderId(vm.preferredChatAiPkg) != null
+                        if (hasOfficialKey) "Only $chosen · Official API" else "Only $chosen · Free In-App"
                     }
                     AiChatRouteMode.API_WITH_PHONE_FALLBACK,
                     AiChatRouteMode.API_ONLY -> {
@@ -3422,45 +3529,119 @@ fun AiTutorPage(
                                         }
                                     }
 
-                                    // Dynamic pills: every installed AI app on this phone
-                                    vm.installedDashboardAiApps.forEach { appInfo ->
-                                        val selected = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
-                                            vm.preferredChatAiPkg == appInfo.packageName
-                                        Surface(
-                                            color = if (selected) accent.copy(alpha = 0.24f) else FocusPalette.Card,
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                when {
-                                                    selected -> accent
-                                                    appInfo.isLimited -> FocusPalette.Amber.copy(alpha = 0.55f)
-                                                    else -> FocusPalette.BorderStrong
-                                                }
-                                            ),
-                                            modifier = Modifier.clickable {
-                                                vm.selectDashboardAiApp(appInfo)
-                                            }
+                                    // Pill 3: Only Gemini (official API if key saved, else Gemini personality in-chat)
+                                    val isGeminiLocked = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
+                                        vm.preferredChatAiPkg == InstalledAiAppBridge.GEMINI_PACKAGE
+                                    Surface(
+                                        color = if (isGeminiLocked) FocusPalette.Blue.copy(alpha = 0.24f) else FocusPalette.Card,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isGeminiLocked) FocusPalette.Blue else FocusPalette.BorderStrong
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            vm.selectSingleAiChoice(InstalledAiAppBridge.GEMINI_PACKAGE)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Icon(
-                                                    if (selected) Icons.Default.Check else Icons.Default.PhoneAndroid,
-                                                    null,
-                                                    tint = if (selected) accent else FocusPalette.TextSecondary,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Text(
-                                                    text = appInfo.displayName,
-                                                    color = if (selected) Color.White else FocusPalette.TextPrimary,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                            }
+                                            Icon(
+                                                if (isGeminiLocked) Icons.Default.Check else Icons.Default.AutoAwesome,
+                                                null,
+                                                tint = FocusPalette.Blue,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Gemini",
+                                                color = if (isGeminiLocked) Color.White else FocusPalette.TextPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isGeminiLocked) FontWeight.Bold else FontWeight.SemiBold
+                                            )
                                         }
                                     }
+
+                                    // Pill 4: Only ChatGPT (official API if key saved, else ChatGPT personality in-chat)
+                                    val isChatGptLocked = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
+                                        vm.preferredChatAiPkg == InstalledAiAppBridge.CHATGPT_PACKAGE
+                                    Surface(
+                                        color = if (isChatGptLocked) accent.copy(alpha = 0.24f) else FocusPalette.Card,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isChatGptLocked) accent else FocusPalette.BorderStrong
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            vm.selectSingleAiChoice(InstalledAiAppBridge.CHATGPT_PACKAGE)
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                if (isChatGptLocked) Icons.Default.Check else Icons.Default.AutoAwesome,
+                                                null,
+                                                tint = accent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "ChatGPT",
+                                                color = if (isChatGptLocked) Color.White else FocusPalette.TextPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isChatGptLocked) FontWeight.Bold else FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
+                                    // Dynamic pills: any other unique installed AI apps on this phone
+                                    vm.installedDashboardAiApps
+                                        .filterNot {
+                                            it.packageName == InstalledAiAppBridge.GEMINI_PACKAGE ||
+                                                it.packageName == InstalledAiAppBridge.CHATGPT_PACKAGE ||
+                                                it.packageName == InstalledAiAppBridge.GOOGLE_APP_PACKAGE
+                                        }
+                                        .forEach { appInfo ->
+                                            val selected = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
+                                                vm.preferredChatAiPkg == appInfo.packageName
+                                            Surface(
+                                                color = if (selected) accent.copy(alpha = 0.24f) else FocusPalette.Card,
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        selected -> accent
+                                                        appInfo.isLimited -> FocusPalette.Amber.copy(alpha = 0.55f)
+                                                        else -> FocusPalette.BorderStrong
+                                                    }
+                                                ),
+                                                modifier = Modifier.clickable {
+                                                    vm.selectDashboardAiApp(appInfo)
+                                                }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (selected) Icons.Default.Check else Icons.Default.PhoneAndroid,
+                                                        null,
+                                                        tint = if (selected) accent else FocusPalette.TextSecondary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = appInfo.displayName,
+                                                        color = if (selected) Color.White else FocusPalette.TextPrimary,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                    )
+                                                }
+                                            }
+                                        }
 
                                     // Optional BYOK API Key pill
                                     val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK ||
@@ -3502,15 +3683,30 @@ fun AiTutorPage(
                                     }
                                 }
 
-                                val phoneCount = vm.installedDashboardAiApps.size
                                 val selectorFootNote = when (vm.chatRouteMode) {
-                                    AiChatRouteMode.GOOGLE_DIRECT ->
-                                        "Zero popup · stays 100% inside chat. ${if (phoneCount > 0) "$phoneCount phone AI apps detected." else "Tap refresh to scan phone AI apps."}"
-                                    AiChatRouteMode.PHONE_AI ->
-                                        "Android allows 1 app window at a time, so cloud AI races in parallel while phone AI rotates fast if slow."
+                                    AiChatRouteMode.GOOGLE_DIRECT -> if (vm.multiAiRaceEnabled) {
+                                        "Zero popup · stays 100% inside chat. Fast parallel engines race and first reply wins."
+                                    } else {
+                                        "Locked strictly to Google Direct inside chat — zero popup, no switching to other AIs."
+                                    }
+                                    AiChatRouteMode.PHONE_AI -> {
+                                        val chosen = when (vm.preferredChatAiPkg) {
+                                            InstalledAiAppBridge.GEMINI_PACKAGE -> "Gemini"
+                                            InstalledAiAppBridge.CHATGPT_PACKAGE -> "ChatGPT"
+                                            else -> vm.installedDashboardAiApps
+                                                .firstOrNull { it.packageName == vm.preferredChatAiPkg }
+                                                ?.displayName ?: "Selected AI"
+                                        }
+                                        val hasKey = vm.resolveMatchingConnectedApiProviderId(vm.preferredChatAiPkg) != null
+                                        if (hasKey) {
+                                            "Locked strictly to $chosen (Official API connected) — zero popup, no other AI mixed."
+                                        } else {
+                                            "Locked strictly to $chosen personality in-chat (zero popup). Add API key in Settings for images, PDFs & official API."
+                                        }
+                                    }
                                     AiChatRouteMode.API_WITH_PHONE_FALLBACK,
                                     AiChatRouteMode.API_ONLY ->
-                                        "Using your encrypted personal API key (auto-falls back to free Google Direct if needed)."
+                                        "Using your encrypted personal API key (zero popup, works for images & PDFs)."
                                 }
                                 Text(
                                     text = selectorFootNote,
@@ -5484,12 +5680,11 @@ fun AiTutorPage(
                                                 if (app.isLimited) {
                                                     InstalledAiAppBridge.clearAppLimit(context, app.packageName)
                                                     Toast.makeText(context, "${app.displayName} limit cleared", Toast.LENGTH_SHORT).show()
+                                                    vm.refreshDetectedChatAiName()
                                                 } else {
-                                                    InstalledAiAppBridge.setPreferredChatAiApp(context, app.packageName)
-                                                    vm.updateChatRouteMode(AiChatRouteMode.PHONE_AI)
-                                                    Toast.makeText(context, "Chatting via ${app.displayName} (Phone AI)", Toast.LENGTH_SHORT).show()
+                                                    vm.selectDashboardAiApp(app)
+                                                    Toast.makeText(context, "Locked to ${app.displayName} (in-chat)", Toast.LENGTH_SHORT).show()
                                                 }
-                                                vm.refreshDetectedChatAiName()
                                                 showRouteMenu = false
                                             }
                                         )

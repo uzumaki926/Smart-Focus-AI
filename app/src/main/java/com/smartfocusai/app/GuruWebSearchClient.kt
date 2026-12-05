@@ -302,7 +302,118 @@ internal object GuruIntentRouter {
     fun isSlidesExportRequest(prompt: String): Boolean =
         slidesRequestPatterns.any { it.containsMatchIn(prompt.trim()) }
 
-    /** Determines whether auto web search should enrich the prompt (skips trivial greetings/math). */
+    private val casualConversationPatterns = listOf(
+        // Greetings & wellbeing (English, Hinglish, Hindi)
+        Regex("""^(hi+|hii+|hello+|hey+|heyy+|hlo+|yo+|sup|namaste|namaskar|pranam|salaam|salam|ram\s*ram|radhe\s*radhe|good\s*(morning|afternoon|evening|night|day)|gm|gn|morning|bye+|byee+|goodbye|see\s*you|take\s*care|alvida|tata)(\s+(bhai|bro|dost|yaar|friend|sir|ji|guru|tutor|ai|buddy|mate|gemini|chatgpt))?[!.,?\s।]*$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:(?:hi+|hii+|hello+|hey+|heyy+|hlo+|yo+|namaste|namaskar|pranam|bro|bhai|yaar|dost|ji|sir|good\s*(?:morning|evening|afternoon))[,!\s]+)*(how\s+are\s+you|how\s+r\s+u|how'?s\s+it\s+going|what'?s\s+up|wassup|wbu|how\s+do\s+you\s+do|are\s+you\s+(ok|okay|fine|good|there|real|alive)|kaise\s+ho|kaisi\s+ho|kaise\s+hain|aap\s+kaise|tum\s+kaise|tu\s+kaisa|kya\s+haal(\s+hai|\s+chal)?|haal\s+chaal|kya\s+chal\s+raha(\s+hai)?|aur\s+batao|sab\s+(thik|theek|badhiya|badiya)(\s+hai)?|kya\s+kar\s+rahe(\s+ho)?|kya\s+kar\s+rahi(\s+ho)?|tum\s+kya\s+kar\s+rahe)[\s\w!.,?।]*$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:(?:नमस्ते|नमस्कार|प्रणाम|हैलो|हेलो|हाय|अरे|भाई|दोस्त|जी)[,!\s]+)*(नमस्ते|नमस्कार|प्रणाम|हैलो|हेलो|हाय|कैसे\s*हो|कैसी\s*हो|आप\s*कैसे\s*हैं|तुम\s*कैसे\s*हो|क्या\s*हाल\s*है|क्या\s*चल\s*रहा\s*है|तुम\s*कौन\s*हो|आप\s*कौन\s*हैं|तुम्हारा\s*नाम\s*क्या\s*है|धन्यवाद|शुक्रिया|ठीक\s*है|अच्छा|हाँ|जी|बाय|शुभ\s*रात्रि|सुप्रभात)[!.,?\s।]*$"""),
+        // Assistant identity & chitchat
+        Regex("""^(?:(?:hi+|hello+|hey+|hlo+|bhai|yaar|accha|achha|batao)[,!\s]+)*(who\s+are\s+you|what\s+is\s+your\s+name|what'?s\s+your\s+name|introduce\s+yourself|tell\s+me\s+about\s+yourself|who\s+made\s+you|who\s+created\s+you|tum\s+kaun\s+ho|tu\s+kaun\s+hai|aap\s+kaun\s+ho|aap\s+kaun\s+hain|tumhara\s+naam(\s+kya\s+hai)?|aapka\s+naam(\s+kya\s+hai)?|tera\s+naam(\s+kya\s+hai)?|apne\s+baare\s+me\s+batao|kya\s+kar\s+sakte\s+ho|what\s+can\s+you\s+do|can\s+we\s+(talk|chat)|let'?s\s+(talk|chat)|mujhse\s+baat\s+karo|baat\s+karo|thodi\s+baat\s+kare)[!.,?\s।]*$""", RegexOption.IGNORE_CASE),
+        // Gratitude, short reactions & affirmations
+        Regex("""^(thanks?(\s+you|\s+a\s+lot|\s+so\s+much|\s+bhai|\s+bro|\s+yaar)?|thank\s+you(\s+so\s+much|\s+very\s+much)?|thx|ty|tysm|shukriya|dhanyawad|dhanyavaad|welcome|no\s+problem|np|ok+|okay+|okk+|alright|got\s+it|understood|samajh\s+(gaya|gayi|aa\s+gaya|aa\s+gayi)|haan+|ha+|ji|yes|yep|yeah|nahi|no|nope|nice|great|awesome|cool|super|good|very\s+good|good\s+job|well\s+done|badhiya|badiya|mast|sahi(\s+hai)?|thik\s*hai|theek\s*hai|accha|achha|acha|wow|hmm+|hehe|haha|lol|sorry|my\s+bad|maaf\s+karo)[!.,?\s।]*$""", RegexOption.IGNORE_CASE),
+        // Feelings, motivation, casual boredom, jokes & shayari
+        Regex("""\b(i\s+am|i'?m|main|mai|mujhe|mujhko)\s+(feeling\s+)?(so\s+|very\s+|bahut\s+|bohot\s+)?(bored|bore\s+ho|sad|udaas|udas|tired|thak\s+gaya|thak\s+gayi|stressed|tension|demotivated|lonely|akela|happy|khush|nervous|sleepy|neend\s+aa)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(motivate\s+me|need\s+motivation|give\s+me\s+motivation|padhai\s+me(in)?\s+man\s+nahi|focus\s+nahi\s+ho\s+raha|tell\s+me\s+a\s+joke|ek\s+joke\s+sunao|joke\s+sunao|chutkula|shayari\s+sunao|ek\s+shayari)\b""", RegexOption.IGNORE_CASE),
+        Regex("""^(my\s+name\s+is|i\s+am|mera\s+naam|mai\s+hu)\s+[\p{L}]{2,24}(\s+hai|\s+hoon|\s+hu)?[!.,\s।]*$""", RegexOption.IGNORE_CASE)
+    )
+
+    private val webImageNegationPatterns = listOf(
+        Regex("""\b(no|without|don'?t\s+(?:show|add|send|attach|include)|do\s+not\s+(?:show|add|send|attach|include))\s+(?:any\s+|me\s+)?(web\s+|real\s+)?(images?|photos?|pics?|pictures?|diagrams?)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(bina|no)\s+(photo|image|pic|picture|diagram|tasveer|chitra)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(photo|image|pic|picture|diagram|tasveer|chitra)\s*(mat|na|nahi|nahin)\s*(dikhao|bhejo|lao|lagao|do|chahiye)\b""", RegexOption.IGNORE_CASE),
+        Regex("""(फोटो|इमेज|तस्वीर|चित्र|डायग्राम)\s*(मत|न|नहीं)\s*(दिखाओ|भेजो|लाओ|लगाओ|दो|चाहिए)""")
+    )
+
+    private val knownVisualConceptKeywords = listOf(
+        "purn antarik parvartan", "poorn antarik paravartan", "पूर्ण आंतरिक परावर्तन",
+        "total internal reflection",
+        "prakash sanshleshan", "प्रकाश संश्लेषण", "photosynthesis",
+        "prakash ka apvartan", "refraction of light",
+        "prakash ka paravartan", "reflection of light",
+        "manav hriday", "मानव हृदय", "human heart", "heart anatomy", "heart structure",
+        "manav mastishk", "मानव मस्तिष्क", "human brain", "brain anatomy", "brain structure",
+        "pachan tantra", "पाचन तंत्र", "digestive system",
+        "shwasan tantra", "श्वसन तंत्र", "respiratory system",
+        "nervous system", "tantrika tantra", "तंत्रिका तंत्र",
+        "circulatory system", "excretory system", "skeletal system", "muscular system",
+        "saur mandal", "सौर मंडल", "solar system",
+        "jal chakra", "जल चक्र", "water cycle", "carbon cycle", "nitrogen cycle", "rock cycle",
+        "parmanu sanrachna", "atomic structure", "bohr model", "periodic table",
+        "vidyut chumbakiya preran", "electromagnetic induction",
+        "ohm ka niyam", "circuit diagram", "electric circuit",
+        "koshika", "कोशिका", "animal cell", "plant cell", "cell structure", "eukaryotic cell", "prokaryotic cell",
+        "dna double helix", "structure of dna", "dna structure",
+        "mitochondria", "mitochondrion", "chloroplast", "nephron", "neuron", "synapse", "reflex arc",
+        "human eye", "मानव नेत्र", "human ear", "parts of a flower", "parts of flower", "flower structure",
+        "prism dispersion", "dispersion of light", "varn vikshepan", "concave mirror", "convex lens", "ray diagram",
+        "layers of earth", "layers of the earth", "volcano structure", "tectonic plates",
+        "food chain", "food web", "mitosis", "meiosis", "world map", "india map", "map of "
+    )
+
+    private val visualContextTriggerRegex = Regex(
+        """\b(diagram|anatomy|structure\s+of|cross\s*section|ray\s+diagram|circuit|flowchart|labelled|labeled|sketch\s+of|map\s+of|monument|landmark|taj\s+mahal|red\s+fort|qutub\s+minar|eiffel\s+tower|pyramids?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val nonVisualTopicRegex = Regex(
+        """\b(code|coding|program|python|java|kotlin|javascript|html|css|sql|bug|error|regex|algorithm|email|letter|application|essay|speech|poem|story|joke|shayari|quote|caption|bio|resume|translate|translation|grammar|tense|synonym|antonym|meaning\s+of|full\s+form|solve|calculate|differentiate|integrate|factorise|factorize|equation|timetable|routine|schedule|advice|tips|motivate|motivation|salary|price|news|score|date|time|weather)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Returns true for everyday casual chat, greetings, feelings, jokes, or small talk. */
+    fun isCasualConversation(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return true
+        if (trivialGreetingRegex.matches(clean)) return true
+        // Explicit factual / search signals always win as non-casual
+        if (Regex("""\b(latest|news|update|search|google|wikipedia|formula|diagram|explain|define|pdf|slides|mission|isro|president|prime\s+minister|capital\s+of|theorem|equation)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+            return false
+        }
+        return casualConversationPatterns.any { it.containsMatchIn(clean) }
+    }
+
+    /** Returns true when user explicitly requested NO real web images/photos. */
+    fun isWebImageNegated(prompt: String): Boolean {
+        val clean = prompt.trim()
+        return clean.isNotEmpty() && webImageNegationPatterns.any { it.containsMatchIn(clean) }
+    }
+
+    /** Returns true ONLY for concrete textbook visual concepts where a diagram genuinely helps. */
+    fun isKnownVisualDiagramConcept(prompt: String): Boolean {
+        val lower = prompt.trim().lowercase()
+        if (lower.length < 3) return false
+        if (nonVisualTopicRegex.containsMatchIn(lower) && !visualContextTriggerRegex.containsMatchIn(lower)) {
+            return false
+        }
+        return knownVisualConceptKeywords.any { lower.contains(it) }
+    }
+
+    /**
+     * Strict gate deciding whether real web photos/diagrams should be fetched & attached.
+     * Prevents spamming random web images on casual chat, general Q&A, math, coding, or news.
+     */
+    fun shouldAttachRealWebImages(
+        prompt: String,
+        aiImageTagQueries: List<String> = emptyList()
+    ): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return false
+        if (isWebImageNegated(clean)) return false
+        if (isExplicitImageGenerationRequest(clean)) return false
+        if (isExplicitShowRealImageRequest(clean)) return true
+        if (isCasualConversation(clean)) return false
+        if (pureArithmeticRegex.matches(clean)) return false
+        if (isKnownVisualDiagramConcept(clean)) return true
+        if (aiImageTagQueries.isNotEmpty() &&
+            !nonVisualTopicRegex.containsMatchIn(clean) &&
+            visualContextTriggerRegex.containsMatchIn(clean)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** Determines whether auto web search should enrich the prompt (skips casual chat, greetings & math). */
     fun shouldAutoWebSearch(prompt: String, hasAttachedDocument: Boolean, hasAttachedImage: Boolean): Boolean {
         val clean = prompt.trim()
         if (clean.length < 4) return false
@@ -312,6 +423,7 @@ internal object GuruIntentRouter {
         }
         if (isExplicitImageGenerationRequest(clean)) return false
         if (trivialGreetingRegex.matches(clean)) return false
+        if (isCasualConversation(clean)) return false
         if (pureArithmeticRegex.matches(clean)) return false
         return true
     }

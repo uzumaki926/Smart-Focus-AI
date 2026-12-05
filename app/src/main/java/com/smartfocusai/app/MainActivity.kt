@@ -316,7 +316,6 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, hardBackBlockCallback)
         FocusSessionStore.registerListener(applicationContext, sessionPrefListener)
 
-        requestNotificationPermissionOnce()
         handleNavigationIntent(intent)
 
         setContent {
@@ -326,7 +325,9 @@ class MainActivity : ComponentActivity() {
                 externalPreset = externalPresetState,
                 onExternalPresetConsumed = { externalPresetState = null },
                 shouldShowSplash = !splashShownInProcess,
-                onSplashFinished = { splashShownInProcess = true }
+                onSplashFinished = { splashShownInProcess = true },
+                onPrivacyReady = { requestNotificationPermissionOnce() },
+                onExitBeforeConsent = { finish() }
             )
         }
     }
@@ -553,7 +554,9 @@ fun SmartFocusApp(
     externalPreset: FocusPresetRequest? = null,
     onExternalPresetConsumed: () -> Unit = {},
     shouldShowSplash: Boolean = false,
-    onSplashFinished: () -> Unit = {}
+    onSplashFinished: () -> Unit = {},
+    onPrivacyReady: () -> Unit = {},
+    onExitBeforeConsent: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember {
@@ -561,8 +564,15 @@ fun SmartFocusApp(
     }
 
     var showSplash by remember { mutableStateOf(shouldShowSplash) }
+    var privacyAccepted by remember { mutableStateOf(AppConsentPrefs.isPrivacyPolicyAccepted(prefs)) }
     var selectedPage by rememberSaveable { mutableStateOf(requestedTab) }
     var pendingFocusPreset by remember { mutableStateOf<FocusPresetRequest?>(null) }
+
+    LaunchedEffect(privacyAccepted, showSplash) {
+        if (privacyAccepted && !showSplash) {
+            onPrivacyReady()
+        }
+    }
 
     LaunchedEffect(requestedTabNonce) {
         if (requestedTabNonce > 0) {
@@ -691,6 +701,14 @@ fun SmartFocusApp(
             ) {
                 SplashWelcomeBranding()
             }
+        } else if (!privacyAccepted) {
+            PrivacyPolicyConsentGateScreen(
+                onAccepted = {
+                    AppConsentPrefs.markPrivacyPolicyAccepted(prefs)
+                    privacyAccepted = true
+                },
+                onExitApp = onExitBeforeConsent
+            )
         } else {
             Surface(
                 modifier = Modifier.fillMaxSize(),

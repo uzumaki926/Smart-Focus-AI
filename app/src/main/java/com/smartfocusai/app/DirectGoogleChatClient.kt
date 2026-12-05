@@ -13,6 +13,33 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class AiPersonaStyle(
+    val id: String,
+    val displayName: String,
+    val systemDirective: String
+) {
+    GEMINI(
+        id = "gemini",
+        displayName = "Gemini",
+        systemDirective = "Adopt Google Gemini's warm, bright, natural, curious, and sharp conversational personality. For casual chats, sound like a genuinely helpful, friendly human companion. For study questions, explain cleanly with intuitive examples, crisp bullet points, and an optional helpful follow-up question."
+    ),
+    CHATGPT(
+        id = "chatgpt",
+        displayName = "ChatGPT",
+        systemDirective = "Adopt ChatGPT's calm, articulate, deeply helpful, and structured conversational personality. For casual chats, reply naturally, empathetically, and thoughtfully without sounding stiff or robotic. For study questions, walk through ideas clearly step-by-step with bold key takeaways."
+    ),
+    GOOGLE_DIRECT(
+        id = "google_direct",
+        displayName = "Google Direct",
+        systemDirective = "Adopt a crisp, accurate, Google-grounded assistant personality paired with Gemini/ChatGPT's warm conversational flow. For casual everyday chat, talk naturally like a supportive smart friend. For factual/study topics, prioritize accuracy, clarity, and clean Markdown structure."
+    ),
+    AUTO_BALANCED(
+        id = "auto_balanced",
+        displayName = "Multi-AI Race",
+        systemDirective = "Blend Gemini's warm approachable tone with ChatGPT's clear structured reasoning. For casual conversation, chat naturally and warmly without textbook headers. For study or factual doubts, give sharp, well-organized, accurate answers."
+    )
+}
+
 data class DirectGoogleChatResult(
     val replyText: String,
     val sources: List<GuruWebSource>,
@@ -88,6 +115,17 @@ object DirectGoogleChatClient {
     private val htmlTagRegex = Regex("""<[^>]+>""")
     private val devanagariRegex = Regex("""[\u0900-\u097F]""")
 
+    fun resolvePersonaFromPackage(packageName: String?, displayName: String? = null): AiPersonaStyle {
+        val pkg = packageName.orEmpty().lowercase(Locale.US)
+        val name = displayName.orEmpty().lowercase(Locale.US)
+        return when {
+            pkg == InstalledAiAppBridge.GEMINI_PACKAGE || name.contains("gemini") -> AiPersonaStyle.GEMINI
+            pkg == InstalledAiAppBridge.CHATGPT_PACKAGE || name.contains("chatgpt") || name.contains("openai") -> AiPersonaStyle.CHATGPT
+            pkg == InstalledAiAppBridge.GOOGLE_APP_PACKAGE || name == "google" || name.contains("google direct") -> AiPersonaStyle.GOOGLE_DIRECT
+            else -> AiPersonaStyle.AUTO_BALANCED
+        }
+    }
+
     fun answer(
         conversation: List<GuruChatMessage>,
         userQuestion: String,
@@ -96,7 +134,9 @@ object DirectGoogleChatClient {
         wantsPdf: Boolean = false,
         documentName: String? = null,
         documentText: String? = null,
-        raceParallel: Boolean = true
+        raceParallel: Boolean = true,
+        persona: AiPersonaStyle = AiPersonaStyle.GOOGLE_DIRECT,
+        customEngineLabel: String? = null
     ): Result<DirectGoogleChatResult> {
         val startedMs = System.currentTimeMillis()
         val cleanQuestion = userQuestion.trim()
@@ -104,8 +144,17 @@ object DirectGoogleChatClient {
             return Result.failure(Exception("Please type a question."))
         }
 
-        // 1. PARALLEL live Google + Wikipedia + DDG/Tavily grounding (hard cap ~3.2s!)
-        val (mergedSources, combinedWebContext) = if (runLiveSearch) {
+        val isCasual = documentText.isNullOrBlank() && GuruIntentRouter.isCasualConversation(cleanQuestion)
+        val resolvedLabel = customEngineLabel?.takeIf { it.isNotBlank() } ?: when (persona) {
+            AiPersonaStyle.GEMINI -> "Gemini Style · In-App"
+            AiPersonaStyle.CHATGPT -> "ChatGPT Style · In-App"
+            AiPersonaStyle.GOOGLE_DIRECT -> "Google Direct"
+            AiPersonaStyle.AUTO_BALANCED -> if (raceParallel) "Multi-AI Race" else "Google Direct"
+        }
+
+        // 1. PARALLEL live Google + Wikipedia + DDG/Tavily grounding (skipped for casual chat so we never pull random news!)
+        val effectiveLiveSearch = runLiveSearch && !isCasual
+        val (mergedSources, combinedWebContext) = if (effectiveLiveSearch) {
             gatherWebContextParallel(cleanQuestion, tavilyApiKey)
         } else {
             emptyList<GuruWebSource>() to ""
@@ -117,24 +166,26 @@ object DirectGoogleChatClient {
             webContext = combinedWebContext,
             wantsPdf = wantsPdf,
             documentName = documentName,
-            documentText = documentText
+            documentText = documentText,
+            persona = persona,
+            isCasual = isCasual
         )
 
-        // 2. Build candidate keyless AI tasks & RACE them simultaneously (first valid reply wins!)
+        // 2. Build candidate keyless AI tasks (single strict model label when single AI selected!)
         val now = System.currentTimeMillis()
         val hasSources = mergedSources.isNotEmpty()
         val candidates = mutableListOf<Pair<String, (AtomicBoolean) -> Result<String>>>()
 
         if (now >= pollinationsClassicBlockedUntilMs) {
             candidates.add(
-                (if (hasSources) "Google Direct · Live AI" else "Direct AI") to { cancelled ->
+                resolvedLabel to { cancelled ->
                     val res = callOpenAiCompatibleEndpoint(
                         endpointUrl = "https://text.pollinations.ai/openai",
                         model = "openai",
                         messages = messagesJson,
                         authBearer = null,
                         extraHeaders = emptyMap(),
-                        readTimeoutMs = 15_000,
+                        readTimeoutMs = if (isCasual) 8_000 else 14_000,
                         cancelled = cancelled
                     )
                     if (res.isFailure) {
@@ -150,14 +201,14 @@ object DirectGoogleChatClient {
 
         if (now >= pollinationsUnifiedBlockedUntilMs) {
             candidates.add(
-                (if (hasSources) "Google Direct · Fast AI" else "Fast Cloud AI") to { cancelled ->
+                resolvedLabel to { cancelled ->
                     val res = callOpenAiCompatibleEndpoint(
                         endpointUrl = "https://gen.pollinations.ai/v1/chat/completions",
                         model = "openai",
                         messages = messagesJson,
                         authBearer = null,
                         extraHeaders = emptyMap(),
-                        readTimeoutMs = 15_000,
+                        readTimeoutMs = if (isCasual) 8_000 else 14_000,
                         cancelled = cancelled
                     )
                     if (res.isFailure) {
@@ -172,10 +223,10 @@ object DirectGoogleChatClient {
         }
 
         // Ultra-lightweight GET fallback route when user question + context fits comfortably
-        if (raceParallel && now >= pollinationsGetBlockedUntilMs && documentText.isNullOrBlank() && cleanQuestion.length <= 420) {
+        if (now >= pollinationsGetBlockedUntilMs && documentText.isNullOrBlank() && cleanQuestion.length <= 420) {
             candidates.add(
-                (if (hasSources) "Google Direct · Express" else "Express AI") to { cancelled ->
-                    val res = callPollinationsFastGet(cleanQuestion, combinedWebContext, wantsPdf, cancelled)
+                resolvedLabel to { cancelled ->
+                    val res = callPollinationsFastGet(cleanQuestion, combinedWebContext, wantsPdf, persona, isCasual, cancelled)
                     if (res.isFailure) {
                         val (code, _) = res.exceptionOrNull().extractHttpCodeAndMsg()
                         if (code == 402 || code == 429) {
@@ -189,7 +240,7 @@ object DirectGoogleChatClient {
 
         if (now >= aiHordeBlockedUntilMs) {
             candidates.add(
-                (if (hasSources) "Google Direct · Open AI" else "Open Cluster AI") to { cancelled ->
+                resolvedLabel to { cancelled ->
                     val modelId = getOrFetchAiHordeModel()
                     if (modelId.isNullOrBlank() || cancelled.get()) {
                         Result.failure(Exception("Open AI worker unavailable."))
@@ -200,7 +251,7 @@ object DirectGoogleChatClient {
                             messages = messagesJson,
                             authBearer = "0000000000",
                             extraHeaders = mapOf("Client-Agent" to "SmartFocusAI:1.2:android"),
-                            readTimeoutMs = 16_000,
+                            readTimeoutMs = if (isCasual) 9_000 else 15_000,
                             cancelled = cancelled
                         )
                         if (res.isFailure) {
@@ -215,80 +266,102 @@ object DirectGoogleChatClient {
             )
         }
 
-        val raceBudgetMs = if (hasSources) AI_RACE_BUDGET_WITH_WEB_MS else AI_RACE_BUDGET_NO_WEB_MS
+        val raceBudgetMs = when {
+            isCasual -> 6_500L
+            hasSources -> AI_RACE_BUDGET_WITH_WEB_MS
+            else -> AI_RACE_BUDGET_NO_WEB_MS
+        }
         var lastErr = ""
 
         if (candidates.isNotEmpty()) {
-            val winner = if (raceParallel && candidates.size > 1) {
+            // Even in single-AI persona mode we try the user's selected persona cleanly in parallel
+            // across keyless transport mirrors when raceParallel is true, or quickly fail over to
+            // the same persona mirror if the primary endpoint returns 402/401 — keeping the EXACT
+            // selected single AI persona & label with zero random AI mixing!
+            val winner = if (candidates.size > 1) {
                 raceFirstSuccess(candidates, timeoutMs = raceBudgetMs)
             } else {
                 val cancelled = AtomicBoolean(false)
-                var hit: Pair<String, String>? = null
-                for ((label, task) in candidates) {
-                    val r = task(cancelled)
-                    if (r.isSuccess && r.getOrNull()?.isNotBlank() == true) {
-                        hit = label to r.getOrThrow()
-                        break
-                    } else {
-                        lastErr = r.exceptionOrNull()?.message.orEmpty()
-                    }
+                val (label, task) = candidates.first()
+                val r = task(cancelled)
+                if (r.isSuccess && !r.getOrNull().isNullOrBlank()) {
+                    Result.success(label to r.getOrThrow())
+                } else {
+                    Result.failure(Exception(r.exceptionOrNull()?.message.orEmpty()))
                 }
-                hit?.let { Result.success(it) } ?: Result.failure(Exception(lastErr))
             }
 
             if (winner.isSuccess) {
-                val (winLabel, winReply) = winner.getOrThrow()
+                val (_, winReply) = winner.getOrThrow()
                 val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
-                lastWinnerLabel = winLabel
+                lastWinnerLabel = resolvedLabel
                 lastLatencyMs = elapsed
                 return Result.success(
                     DirectGoogleChatResult(
                         replyText = winReply,
-                        sources = mergedSources.take(6),
-                        engineLabel = winLabel,
+                        sources = if (isCasual) emptyList() else mergedSources.take(6),
+                        engineLabel = resolvedLabel,
                         usedWebDigestOnly = false,
                         latencyMs = elapsed,
-                        racedEnginesCount = candidates.size
+                        racedEnginesCount = if (raceParallel) candidates.size else 1
                     )
                 )
             }
             lastErr = winner.exceptionOrNull()?.message.orEmpty()
         }
 
-        // 3. Instant grounded Google & Wikipedia answer (zero 60s wait, zero dead error, zero app popup!)
+        // 3. For casual conversation, NEVER dump random Google News — reply warmly using Gemini/ChatGPT persona!
+        if (isCasual) {
+            val friendly = buildCasualPersonaFallbackReply(cleanQuestion, persona)
+            val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            lastWinnerLabel = resolvedLabel
+            lastLatencyMs = elapsed
+            return Result.success(
+                DirectGoogleChatResult(
+                    replyText = friendly,
+                    sources = emptyList(),
+                    engineLabel = resolvedLabel,
+                    usedWebDigestOnly = false,
+                    latencyMs = elapsed,
+                    racedEnginesCount = 1
+                )
+            )
+        }
+
+        // 4. Instant grounded Google & Wikipedia answer for factual/study queries (zero dead error!)
         if (mergedSources.isNotEmpty()) {
             val digest = buildGroundedWebDigest(cleanQuestion, mergedSources)
             if (digest.isNotBlank()) {
                 val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
-                lastWinnerLabel = "Google Live Web"
+                lastWinnerLabel = "$resolvedLabel · Web"
                 lastLatencyMs = elapsed
                 return Result.success(
                     DirectGoogleChatResult(
                         replyText = digest,
                         sources = mergedSources.take(6),
-                        engineLabel = "Google Direct · Live Web",
+                        engineLabel = "$resolvedLabel · Live Web",
                         usedWebDigestOnly = true,
                         latencyMs = elapsed,
-                        racedEnginesCount = candidates.size.coerceAtLeast(1)
+                        racedEnginesCount = 1
                     )
                 )
             }
         }
 
-        // Last quick synchronous Google/Wiki fetch if runLiveSearch was false (e.g. short phrase)
-        if (!runLiveSearch) {
+        // Last quick synchronous Google/Wiki fetch only for non-casual factual queries
+        if (!effectiveLiveSearch && !isCasual) {
             val (retrySources, _) = gatherWebContextParallel(cleanQuestion, tavilyApiKey)
             if (retrySources.isNotEmpty()) {
                 val digest = buildGroundedWebDigest(cleanQuestion, retrySources)
                 if (digest.isNotBlank()) {
                     val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
-                    lastWinnerLabel = "Google Live Web"
+                    lastWinnerLabel = "$resolvedLabel · Web"
                     lastLatencyMs = elapsed
                     return Result.success(
                         DirectGoogleChatResult(
                             replyText = digest,
                             sources = retrySources.take(6),
-                            engineLabel = "Google Direct · Live Web",
+                            engineLabel = "$resolvedLabel · Live Web",
                             usedWebDigestOnly = true,
                             latencyMs = elapsed,
                             racedEnginesCount = 1
@@ -301,7 +374,7 @@ object DirectGoogleChatClient {
         return Result.failure(
             Exception(
                 lastErr.ifBlank {
-                    "Live Google/Web servers busy lag rahe hain. Internet check karke retry karein."
+                    "Free AI server abhi temporarily busy hai. Thodi der baad retry karein ya Settings me apni free Gemini/Groq API key add karein."
                 }
             )
         )
@@ -609,17 +682,25 @@ object DirectGoogleChatClient {
         webContext: String,
         wantsPdf: Boolean,
         documentName: String?,
-        documentText: String?
+        documentText: String?,
+        persona: AiPersonaStyle = AiPersonaStyle.GOOGLE_DIRECT,
+        isCasual: Boolean = false
     ): JSONArray {
         val sys = buildString {
-            append("You are Smart Focus AI Tutor — an accurate, fast, friendly study assistant. ")
-            append("ALWAYS reply in the same language as the user (Hindi Devanagari, Hinglish, or English). ")
-            append("Use crisp Markdown headings, bullet points, bold key terms, and readable Unicode math notation for formulas. ")
+            append("You are Smart Focus AI Tutor. ")
+            append(persona.systemDirective)
+            append(" ALWAYS reply in the exact same language as the user (Hindi Devanagari, Hinglish, or English). ")
+            if (isCasual) {
+                append("Keep this casual reply warm, natural, friendly, and concise (2-5 sentences) — no heavy headings or textbook formatting. ")
+            } else {
+                append("Use crisp Markdown headings, bullet points, bold key terms, and readable Unicode math notation for formulas. ")
+            }
+            append("Do NOT emit `[WEB_IMAGE: ...]` tags unless the user explicitly asks to see a real diagram/photo/map. ")
             append("Never mention redirecting the user to Google or any external app. ")
             if (wantsPdf) {
                 append("Produce clean A4 PDF-ready study notes with Title, Overview, Key Points, Examples, and Quick Revision Summary. ")
             }
-            if (webContext.isNotBlank()) {
+            if (webContext.isNotBlank() && !isCasual) {
                 append("\n\nVerified LIVE Google & Wikipedia facts:\n")
                 append(webContext)
             }
@@ -654,6 +735,8 @@ object DirectGoogleChatClient {
         question: String,
         webContext: String,
         wantsPdf: Boolean,
+        persona: AiPersonaStyle,
+        isCasual: Boolean,
         cancelled: AtomicBoolean
     ): Result<String> {
         if (cancelled.get()) return Result.failure(Exception("Cancelled"))
@@ -661,23 +744,28 @@ object DirectGoogleChatClient {
         return try {
             val promptCombined = buildString {
                 append(question.take(360))
-                if (webContext.isNotBlank()) {
+                if (webContext.isNotBlank() && !isCasual) {
                     append("\nFacts: ")
                     append(webContext.take(450))
                 }
             }
             val encodedPrompt = URLEncoder.encode(promptCombined, "UTF-8").replace("+", "%20")
-            val sysHint = if (wantsPdf) {
-                "Smart Focus AI Tutor. Reply in user's language with structured Markdown PDF study notes."
-            } else {
-                "Smart Focus AI Tutor. Reply fast, clearly, accurately in user's language (Hindi/Hinglish/English) using clean Markdown."
+            val styleHint = when (persona) {
+                AiPersonaStyle.GEMINI -> "warm, bright Gemini-like style"
+                AiPersonaStyle.CHATGPT -> "calm, thoughtful ChatGPT-like style"
+                else -> "friendly, clear Gemini/ChatGPT style"
+            }
+            val sysHint = when {
+                wantsPdf -> "Smart Focus AI Tutor ($styleHint). Reply in user's language with structured Markdown PDF study notes."
+                isCasual -> "Smart Focus AI Tutor ($styleHint). Have a warm, natural, friendly casual chat in the user's exact language (Hindi/Hinglish/English)."
+                else -> "Smart Focus AI Tutor ($styleHint). Reply fast, clearly, accurately in user's language (Hindi/Hinglish/English) using clean Markdown."
             }
             val encodedSys = URLEncoder.encode(sysHint, "UTF-8")
             val url = URL("https://text.pollinations.ai/$encodedPrompt?model=openai&system=$encodedSys")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 5_500
-                readTimeout = 13_000
+                connectTimeout = 5_000
+                readTimeout = if (isCasual) 7_500 else 13_000
                 setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Accept", "text/plain, application/json;q=0.8")
             }
@@ -690,9 +778,9 @@ object DirectGoogleChatClient {
             if (code !in 200..299) {
                 return Result.failure(HttpStatusException(code, "HTTP $code: ${body.take(120)}"))
             }
-            val cleaned = parseOpenAiContent(body).trim()
-            if (cleaned.length < 2 || cleaned.startsWith("<!DOCTYPE", ignoreCase = true) || cleaned.startsWith("<html", ignoreCase = true)) {
-                Result.failure(Exception("Empty/HTML response"))
+            val cleaned = sanitizeAiReply(parseOpenAiContent(body))
+            if (cleaned.isNullOrBlank()) {
+                Result.failure(Exception("Filtered notice/empty response"))
             } else {
                 Result.success(cleaned)
             }
@@ -745,9 +833,9 @@ object DirectGoogleChatClient {
             if (code !in 200..299) {
                 return Result.failure(HttpStatusException(code, "HTTP $code: ${body.take(140)}"))
             }
-            val parsed = parseOpenAiContent(body)
-            if (parsed.isBlank()) {
-                Result.failure(Exception("Empty AI response."))
+            val parsed = sanitizeAiReply(parseOpenAiContent(body))
+            if (parsed.isNullOrBlank()) {
+                Result.failure(Exception("Filtered or empty AI response."))
             } else {
                 Result.success(parsed)
             }
@@ -755,6 +843,161 @@ object DirectGoogleChatClient {
             Result.failure(e)
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    /**
+     * Strips third-party sponsor/ad footers and rejects HTTP-200 deprecation, rate-limit,
+     * auth, or HTML error pages so broken responses never leak into chat.
+     */
+    internal fun sanitizeAiReply(raw: String): String? {
+        var text = raw.trim()
+        if (text.length < 2) return null
+
+        // Strip trailing sponsor blocks injected by free gateways
+        val sponsorMarkers = listOf(
+            "\n---\n**Support Pollinations",
+            "\n---\nSupport Pollinations",
+            "\n**Sponsor**",
+            "\n🌸 **Ad**"
+        )
+        for (marker in sponsorMarkers) {
+            val idx = text.indexOf(marker, ignoreCase = true)
+            if (idx > 0) {
+                text = text.substring(0, idx).trim()
+            }
+        }
+
+        val lower = text.lowercase(Locale.US)
+        val blockedPrefixes = listOf("<!doctype", "<html", "<?xml", "{\"error\"")
+        if (blockedPrefixes.any { lower.startsWith(it) }) return null
+
+        val errorBannerSignatures = listOf(
+            "important notice: the legacy",
+            "this endpoint has been deprecated",
+            "this endpoint is deprecated",
+            "please migrate to enter.pollinations.ai",
+            "get your api key at enter.pollinations.ai",
+            "payment required",
+            "rate limit exceeded",
+            "too many requests",
+            "502 bad gateway",
+            "503 service unavailable",
+            "cloudflare ray id",
+            "error 1015",
+            "unauthorized: missing api key"
+        )
+        if (text.length < 700 && errorBannerSignatures.any { lower.contains(it) }) {
+            return null
+        }
+
+        return text.takeIf { it.length >= 2 }
+    }
+
+    /**
+     * Instant, warm, natural Gemini/ChatGPT-style conversational reply used ONLY when the user
+     * is casually chatting and free remote keyless AI endpoints are temporarily rate-limited.
+     * Prevents dumping unrelated Google News headlines on "hi" or "kaise ho"!
+     */
+    internal fun buildCasualPersonaFallbackReply(
+        question: String,
+        persona: AiPersonaStyle
+    ): String {
+        val q = question.trim()
+        val lower = q.lowercase(Locale.US)
+        val isHindi = devanagariRegex.containsMatchIn(q)
+        val isHinglish = !isHindi && Regex(
+            """\b(kaise|kaisi|haal|kya|tum|tu|aap|bhai|dost|yaar|padhai|man|nahi|raha|rahi|hoon|hu|hai|hain|shukriya|dhanyawad|namaste|namaskar|sunao|batao|baat|karo|thik|theek|accha|achha|badhiya|mast|mera|naam|bore|thak|udaas|neend|samajh)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        val geminiTone = persona == AiPersonaStyle.GEMINI
+
+        return when {
+            Regex("""(motivate|motivation|padhai\s+me|focus\s+nahi|demotivated|stressed|tension|tired|thak|udaas|sad|sleepy|neend)""").containsMatchIn(lower) -> when {
+                isHindi -> "बिलकुल समझ सकता हूँ — कभी-कभी पढ़ाई या काम से थकान और बोरियत होना बिल्कुल सामान्य है। आज बस एक छोटा **15–25 मिनट का Focus Session** रखिए और सिर्फ एक आसान टॉपिक खत्म कीजिए। छोटी शुरुआत ही बड़ा मोमेंटम बनाती है! बताइए, किस विषय से शुरुआत करें?"
+                isHinglish -> if (geminiTone) {
+                    "Bilkul samajh sakta hoon yaar — har din full energy nahi rehti, aur ye completely normal hai! Aaj poora syllabus mat dekho, bas **15–20 minute ka ek chhota target** pick karo aur timer start kar do. Ek baar flow ban gaya to khud maza aane lagega. Batao, kaunsa subject abhi sabse easy lagega?"
+                } else {
+                    "Koi baat nahi — thoda thak jaana ya focus tootna bilkul normal hai. Ek simple trick try karo: **5-minute rule**. Bas 5 minute ke liye apni book ya ek aasaan topic kholo, pressure bilkul mat lo. Agar chaho to main us topic ko short bullet points me easy bana deta hoon — kya padhna hai?"
+                }
+                else -> if (geminiTone) {
+                    "Totally hear you — low-energy days happen to everyone! Don't look at the whole mountain right now. Pick just **one tiny 15-minute goal**, take a sip of water, and start small. Momentum shows up after you begin. Want me to break your next topic into quick, easy steps?"
+                } else {
+                    "That's completely normal. When focus feels heavy, shrink the task until it feels effortless: try a single **10–15 minute Focus sprint** on the easiest item on your list. Tell me what you're working on, and we can tackle it step by step together."
+                }
+            }
+            Regex("""(joke|chutkula)""").containsMatchIn(lower) -> when {
+                isHindi -> "चलिए एक हल्का-फुल्का स्टडी जोक सुनिए:\n\n**टीचर:** \"तुमने होमवर्क क्यों नहीं किया?\"\n**स्टूडेंट:** \"सर, मैं स्मार्ट स्टडी कर रहा था — लाइट नहीं थी तो अंधेरे में रिविज़न विज़ुअलाइज़ कर लिया!\" 😄\n\nअब थोड़ा मूड फ्रेश हुआ? आगे क्या करें?"
+                isHinglish -> "Chalo ek quick study joke suno:\n\n**Dost:** \"Bhai syllabus kitna bacha hai?\"\n**Main:** \"Bas itna ki agar aaj se padhna shuru karun, to agle janam me topper pakka!\" 😄\n\nMood fresh hua? Ab batao, koi doubt clear karein ya thodi aur baat?"
+                else -> "Here's a quick one:\n\nWhy did the physics textbook look so stressed?\nBecause it had too many **problems** and couldn't find its **potential**! 😄\n\nWant another one, or ready to dive into something?"
+            }
+            Regex("""(shayari)""").containsMatchIn(lower) -> when {
+                isHindi -> "*\"मंज़िलें उन्हीं को मिलती हैं जिनके सपनों में जान होती है,\nपंखों से कुछ नहीं होता, हौसलों से उड़ान होती है।\"*\n\nबढ़िया लगन से आगे बढ़ते रहिए — आज क्या पढ़ना या पूछना है?"
+                else -> "*\"Manzilein unhi ko milti hain jinke sapno me jaan hoti hai,\nPankhon se kuch nahi hota, hauslon se udaan hoti hai.\"*\n\nMast energy rakho! Batao, aaj kis cheez me help karoon?"
+            }
+            Regex("""(who\s+are\s+you|your\s+name|introduce|about\s+yourself|tum\s+kaun|tu\s+kaun|aap\s+kaun|tumhara\s+naam|aapka\s+naam|tera\s+naam|what\s+can\s+you\s+do|kya\s+kar\s+sakte|तुम\s*कौन|आप\s*कौन|नाम\s*क्या)""").containsMatchIn(lower) -> when {
+                isHindi -> "मैं **Smart Focus AI Tutor** हूँ — आपका पढ़ाई और रोज़मर्रा की बातचीत का साथी। मैं सवाल समझाने, नोट्स/PDF बनाने, क्विज़ तैयार करने, वेब सर्च और सिम्पल बातचीत में आपकी मदद कर सकता हूँ। बताइए, आज क्या शुरू करें?"
+                isHinglish -> if (geminiTone) {
+                    "Main **Smart Focus AI Tutor** hoon (${persona.displayName} style me)! Mujhse aap study doubts pooch sakte ho, PDF/slides notes banwa sakte ho, practice MCQs kar sakte ho, ya bas aise hi casual baat kar sakte ho. Batao, aaj kya chal raha hai?"
+                } else {
+                    "Main **Smart Focus AI Tutor** hoon — aapka study aur conversation assistant. Chahe kisi concept ko simple Hinglish me samajhna ho, formulas solve karne hon, notes/PDF banana ho, ya normally baat karni ho — main yahin hoon. Kisse start karein?"
+                }
+                else -> if (geminiTone) {
+                    "I'm **Smart Focus AI Tutor** (chatting in ${persona.displayName} style) — here to help you study smarter, break down tricky concepts, create notes or quizzes, or just chat casually whenever you need a breather. What's on your mind today?"
+                } else {
+                    "I'm **Smart Focus AI Tutor**, your study and everyday conversation assistant. I can explain topics clearly, solve problems step by step, build revision notes/PDFs, or just chat with you. How can I help today?"
+                }
+            }
+            Regex("""(kaise\s+ho|kaisi\s+ho|kaise\s+hain|kya\s+haal|haal\s+chaal|how\s+are\s+you|how\s+r\s+u|how'?s\s+it|what'?s\s+up|wassup|kya\s+chal\s+raha|kya\s+kar\s+rahe|कैसे\s*हो|कैसी\s*हो|कैसे\s*हैं|क्या\s*हाल|क्या\s*चल\s*रहा)""").containsMatchIn(lower) -> when {
+                isHindi -> "मैं बिल्कुल बढ़िया हूँ, पूछने के लिए धन्यवाद! आप कैसे हैं और आज आपकी पढ़ाई या दिन कैसा चल रहा है?"
+                isHinglish -> if (geminiTone) {
+                    "Main ekdum badhiya hoon, thank you poochne ke liye! Aap kaise ho? Aaj ka din kaisa jaa raha hai — koi padhai ka target hai ya bas chill baat karni hai?"
+                } else {
+                    "Main bilkul theek hoon! Aap batao, aap kaise ho aur aaj kis cheez pe kaam chal raha hai? Koi topic samajhna ho ya bas baat karni ho, bolo."
+                }
+                else -> if (geminiTone) {
+                    "I'm doing great, thanks for asking! How's your day going — tackling anything interesting, or just taking a quick break?"
+                } else {
+                    "Doing well, thanks for asking! How are you doing today, and what's on your agenda?"
+                }
+            }
+            Regex("""(thank|thx|tysm|shukriya|dhanyawad|धन्यवाद|शुक्रिया)""").containsMatchIn(lower) -> when {
+                isHindi -> "आपका स्वागत है! जब भी कोई सवाल हो या बात करनी हो, बेझिझक पूछिएगा।"
+                isHinglish -> "Most welcome yaar! Jab bhi koi doubt aaye ya phir se baat karni ho, bas message kar dena."
+                else -> "You're very welcome! Anytime you have another question or just want to brainstorm, I'm right here."
+            }
+            Regex("""(bye|goodbye|see\s+you|take\s+care|alvida|tata|good\s*night|^gn\b|शुभ\s*रात्रि|बाय)""").containsMatchIn(lower) -> when {
+                isHindi -> "अलविदा, अपना ख्याल रखिए! फिर मिलते हैं।"
+                isHinglish -> "Bye! Apna khayal rakhna aur badhiya focus ke saath aage badho. Phir milte hain!"
+                else -> "Take care! Wishing you a great rest of your day — see you whenever you're back."
+            }
+            Regex("""(bored|bore\s+ho|baat\s+karo|can\s+we\s+(talk|chat)|let'?s\s+(talk|chat))""").containsMatchIn(lower) -> when {
+                isHindi -> "बिल्कुल, बात करते हैं! बताइए — कोई मज़ेदार ट्रिविया सुनना चाहेंगे, कोई छोटा क्विज़ खेलें, या आज दिन में क्या हुआ वो शेयर करेंगे?"
+                isHinglish -> "Haan bilkul, bolo! Kya baat karein — koi funny joke sunau, interesting fact bataun, rapid-fire quiz khelein, ya aaj din me kya hua wo batao?"
+                else -> "I'm all ears! We can chat about your day, play a quick trivia round, swap interesting facts, or brainstorm something cool. What sounds fun?"
+            }
+            Regex("""^(my\s+name\s+is|mera\s+naam)\s+""").containsMatchIn(lower) -> when {
+                isHinglish -> "Aapse milkar bahut accha laga! Bataiye, aaj hum kya explore karein ya kis topic par baat karein?"
+                else -> "Nice to meet you! Great having you here — what would you like to chat about or explore today?"
+            }
+            Regex("""^(ok+|okay+|okk+|alright|got\s+it|understood|samajh|haan+|ha+|ji|yes|yep|yeah|nice|great|awesome|cool|badhiya|badiya|mast|sahi|thik|theek|accha|achha|acha|wow|hmm+|ठीक|अच्छा|हाँ|जी)""").containsMatchIn(lower) -> when {
+                isHindi -> "बढ़िया! बताइए, अब आगे क्या जानना या बात करना चाहेंगे?"
+                isHinglish -> "Badhiya! Batao, ab aage kya karein — koi naya doubt, revision questions, ya kuch aur baat?"
+                else -> "Awesome! Let me know whenever you're ready for the next question or topic."
+            }
+            else -> when {
+                isHindi -> "नमस्ते! बताइए, आज क्या चल रहा है? पढ़ाई का कोई सवाल हो या बस ऐसे ही बात करनी हो, मैं सुन रहा हूँ!"
+                isHinglish -> if (geminiTone) {
+                    "Hey! Namaste — batao kya haal hain? Aaj koi study doubt solve karein, notes banayein, ya bas aise hi baat karein?"
+                } else {
+                    "Hello! Kaise ho? Batao, aaj kis cheez me madad karoon — padhai, coding, ideas, ya simple chat?"
+                }
+                else -> if (geminiTone) {
+                    "Hey there! Good to see you. What's on your mind — a quick study question, a new idea, or just hanging out for a chat?"
+                } else {
+                    "Hello! How can I help you today? Feel free to ask a question or just chat."
+                }
+            }
         }
     }
 

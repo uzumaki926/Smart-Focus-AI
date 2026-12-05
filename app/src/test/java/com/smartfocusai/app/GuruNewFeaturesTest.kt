@@ -634,4 +634,81 @@ class GuruNewFeaturesTest {
         )
         assertTrue(timedOut.isFailure)
     }
+
+    @Test
+    fun privacyPolicyAndAiTutorNoticeDefaultFalseAndPersistOnceAccepted() {
+        val prefs = InMemorySharedPreferences()
+        assertFalse(AppConsentPrefs.isPrivacyPolicyAccepted(prefs))
+        assertFalse(AppConsentPrefs.hasSeenAiTutorNotice(prefs))
+
+        AppConsentPrefs.markPrivacyPolicyAccepted(prefs, acceptedAtMs = 1_765_000_000_000L)
+        assertTrue(AppConsentPrefs.isPrivacyPolicyAccepted(prefs))
+        assertFalse(AppConsentPrefs.hasSeenAiTutorNotice(prefs))
+
+        AppConsentPrefs.markAiTutorNoticeSeen(prefs)
+        assertTrue(AppConsentPrefs.hasSeenAiTutorNotice(prefs))
+    }
+
+    @Test
+    fun strictWebImageGateSkipsCasualAndGeneralChatButAllowsRealVisualTopics() {
+        // Must NOT attach web images on everyday chat, greetings, general Q&A, coding, or math
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("hi"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("hello kaise ho bhai"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("what is your name"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("tum kaun ho"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("padhai me man nahi lag raha"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("write a python for loop"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("what is the meaning of integrity"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("who won yesterday cricket match"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("explain inflation in simple hindi"))
+        // Even if LLM emits a spurious tag on casual/coding talk, strict gate blocks it
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("write an email to teacher", listOf("email")))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("kaise ho yaar", listOf("friends")))
+        // Explicit negation always blocks images
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("explain photosynthesis bina photo"))
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("human heart explain no image"))
+
+        // MUST attach when user explicitly asks for photo/diagram OR asks a concrete textbook visual topic
+        assertTrue(GuruIntentRouter.shouldAttachRealWebImages("Taj Mahal ki photo dikhao"))
+        assertTrue(GuruIntentRouter.shouldAttachRealWebImages("show me a diagram of an engine"))
+        assertTrue(GuruIntentRouter.shouldAttachRealWebImages("purn antarik parvartan samjhao"))
+        assertTrue(GuruIntentRouter.shouldAttachRealWebImages("photosynthesis kya hai"))
+        assertTrue(GuruIntentRouter.shouldAttachRealWebImages("explain human heart anatomy"))
+        assertTrue(GuruIntentRouter.shouldAttachRealWebImages("solar system explain karo"))
+    }
+
+    @Test
+    fun casualChatSkipsAutoWebSearchAndUsesGeminiOrChatGptPersonaFallback() {
+        assertTrue(GuruIntentRouter.isCasualConversation("hello kaise ho"))
+        assertTrue(GuruIntentRouter.isCasualConversation("tum kaun ho"))
+        assertTrue(GuruIntentRouter.isCasualConversation("padhai me man nahi lag raha"))
+        assertTrue(GuruIntentRouter.isCasualConversation("ek joke sunao"))
+        assertTrue(GuruIntentRouter.isCasualConversation("thank you so much"))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("hello kaise ho bhai", false, false))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("tum kaun ho", false, false))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("padhai me man nahi lag raha", false, false))
+
+        // Factual / study queries MUST still auto-search
+        assertFalse(GuruIntentRouter.isCasualConversation("latest ISRO Chandrayaan mission updates"))
+        assertTrue(GuruIntentRouter.shouldAutoWebSearch("latest ISRO Chandrayaan mission updates", false, false))
+
+        // Persona resolution & warm language-matched fallback replies
+        assertEquals(AiPersonaStyle.GEMINI, DirectGoogleChatClient.resolvePersonaFromPackage(InstalledAiAppBridge.GEMINI_PACKAGE))
+        assertEquals(AiPersonaStyle.CHATGPT, DirectGoogleChatClient.resolvePersonaFromPackage(InstalledAiAppBridge.CHATGPT_PACKAGE))
+        val hinglishReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("kaise ho bhai?", AiPersonaStyle.GEMINI)
+        assertTrue(hinglishReply.isNotBlank())
+        assertFalse(hinglishReply.contains("Live Google & Web Highlights"))
+        val hindiReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("नमस्ते कैसे हो?", AiPersonaStyle.CHATGPT)
+        assertTrue(hindiReply.contains("बढ़िया"))
+    }
+
+    @Test
+    fun sanitizeAiReplyStripsSponsorsAndRejectsErrorOrDeprecationPages() {
+        val withSponsor = "Newton's first law explains inertia.\n---\n**Support Pollinations.AI:** donate here"
+        assertEquals("Newton's first law explains inertia.", DirectGoogleChatClient.sanitizeAiReply(withSponsor))
+        assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("<!DOCTYPE html><html>502 Bad Gateway</html>"))
+        assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("IMPORTANT NOTICE: The legacy text endpoint is deprecated. Please migrate to enter.pollinations.ai"))
+        assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("{\"error\":\"Unauthorized: missing api key\"}"))
+        assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("   "))
+    }
 }
