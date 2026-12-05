@@ -59,8 +59,9 @@ internal object GuruIntentRouter {
 
     private val pdfRequestPatterns = listOf(
         Regex("""\b(make|create|generate|export|save|give|convert\s+to|download)\s+(a\s+|an\s+|me\s+a\s+|its\s+|this\s+as\s+)?pdf\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(convert|turn|export|save)\s+.{0,40}\b(to|into|as)\s+(a\s+)?pdf\b""", RegexOption.IGNORE_CASE),
         Regex("""\bpdf\s+(bana|banao|bana\s*do|bana\s*de|banaiye|generate|create|download|do|bhejo|de\s*do|file)\b""", RegexOption.IGNORE_CASE),
-        Regex("""(पीडीएफ|pdf)\s*(बना|बनाओ|बना\s*दो|डाउनलोड)""", RegexOption.IGNORE_CASE)
+        Regex("""(पीडीएफ|pdf)\s*(बनाओ|बनाइए|बना\s*दो|बना|डाउनलोड)""", RegexOption.IGNORE_CASE)
     )
 
     private val slidesRequestPatterns = listOf(
@@ -131,7 +132,7 @@ internal object GuruIntentRouter {
                 Regex("""\b(please|pls|plz|bhai|sir|guru|ji|now|ab|abhi|iska|isaka|isska|eska|iski|is|iss|ye|yeh|upar|uper|wale|wala|pichle|last|previous|above|this|that|its|it|the|a|an|me|my|as|to|of|into|answer|reply|response|explanation|notes|note|message|content|text|make|create|generate|export|save|give|convert|download|send|turn|pdf|file|bana|banao|bnado|bna|bnao|banaiye|banaye|do|de|bhejo|karo|kar|karna|chahiye|ka|ki|ke|ko|in|for)\b"""),
                 " "
             )
-            .replace(Regex("""(इसका|इसकी|इस|ऊपर|पिछले|जवाब|उत्तर|का|की|को|पीडीएफ|बना|बनाओ|बनाइए|दो|दे|डाउनलोड|भेजो|करो)"""), " ")
+            .replace(Regex("""(इसका|इसकी|पिछले|डाउनलोड|बनाइए|बनाओ|पीडीएफ|जवाब|उत्तर|ऊपर|भेजो|बना|करो|इस|का|की|को|दो|दे)"""), " ")
             .replace(Regex("""[^\p{L}\p{N}]"""), "")
             .trim()
         return remainder.isEmpty()
