@@ -675,6 +675,15 @@ object FocusSessionStore {
     private var lastAllowedLaunchRealtimeMs: Long = 0L
 
     @Volatile
+    private var allowedLaunchGraceStartRealtimeMs: Long = 0L
+
+    @Volatile
+    private var allowedLaunchWallMs: Long = 0L
+
+    @Volatile
+    private var allowedExternalArrived: Boolean = false
+
+    @Volatile
     private var allowedExternalSessionActive: Boolean = false
 
     @Volatile
@@ -685,15 +694,19 @@ object FocusSessionStore {
 
     /**
      * Marks an intentional launch of an allowed external app (Dialer, SMS, Contacts, Study Slot,
-     * Camera/Document picker, or missing-permission setup) so MainActivity does not immediately
-     * snap the user back when onUserLeaveHint / onStop fires.
+     * Camera/Document picker, or missing-permission setup) so MainActivity, AppBlockerService, and
+     * FocusTimerService's watchdog do not immediately re-lock over the app while it is opening.
      */
     fun markAllowedExternalLaunch(
         nowRealtimeMs: Long = SystemClock.elapsedRealtime(),
         packageName: String? = null,
-        isPermissionSetup: Boolean = false
+        isPermissionSetup: Boolean = false,
+        nowWallMs: Long = System.currentTimeMillis()
     ) {
         lastAllowedLaunchRealtimeMs = nowRealtimeMs
+        allowedLaunchGraceStartRealtimeMs = nowRealtimeMs
+        allowedLaunchWallMs = nowWallMs
+        allowedExternalArrived = false
         allowedExternalSessionActive = true
         allowedExternalPackageName = packageName?.takeIf { it.isNotBlank() }
         if (isPermissionSetup) {
@@ -712,6 +725,32 @@ object FocusSessionStore {
         return valid
     }
 
+    /**
+     * Non-destructive transition grace window while an intentionally launched allowed app
+     * (Phone, SMS, Contacts, Study Slot, or delegated AI app) is cold-starting. Cleared the
+     * instant the target app arrives via [markAllowedExternalAppArrived] so pressing Home
+     * afterwards still re-locks immediately with zero delay.
+     */
+    fun isAllowedLaunchInGraceWindow(
+        windowMs: Long = 3_800L,
+        nowRealtimeMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        if (!allowedExternalSessionActive || allowedExternalArrived) return false
+        val ts = allowedLaunchGraceStartRealtimeMs
+        if (ts <= 0L) return false
+        return (nowRealtimeMs - ts) in 0L..windowMs
+    }
+
+    fun markAllowedExternalAppArrived() {
+        allowedExternalArrived = true
+        allowedLaunchGraceStartRealtimeMs = 0L
+    }
+
+    fun getAllowedLaunchWallMs(): Long = allowedLaunchWallMs
+
+    fun getAllowedExternalPackageName(): String? =
+        if (allowedExternalSessionActive) allowedExternalPackageName else null
+
     fun hasActiveAllowedExternalSession(): Boolean = allowedExternalSessionActive
 
     fun isPermissionSetupInProgress(
@@ -727,6 +766,9 @@ object FocusSessionStore {
 
     fun clearAllowedExternalSession() {
         lastAllowedLaunchRealtimeMs = 0L
+        allowedLaunchGraceStartRealtimeMs = 0L
+        allowedLaunchWallMs = 0L
+        allowedExternalArrived = false
         allowedExternalSessionActive = false
         allowedExternalPackageName = null
         permissionSetupStartedRealtimeMs = 0L

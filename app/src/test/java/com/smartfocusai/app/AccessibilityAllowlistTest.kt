@@ -166,4 +166,35 @@ class AccessibilityAllowlistTest {
             )
         }
     }
+
+    @Test
+    fun allowsAndroidIntentResolversAndExtendedOemCommunicationPackages() {
+        val allowed = listOf(
+            "com.android.intentresolver",
+            "com.google.android.intentresolver",
+            "com.samsung.android.app.telephonyui",
+            "com.nothing.dialer",
+            "com.transsion.dialer",
+            "com.sh.smart.caller",
+            "com.realme.contacts",
+            "com.huawei.contacts",
+            "com.hihonor.contacts",
+            "com.hihonor.mms",
+            "com.transsion.mms"
+        )
+        allowed.forEach { pkg ->
+            assertEquals(
+                "Expected $pkg to be ALLOW during active focus",
+                PackageLockAction.ALLOW,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.DEEP_LOCK,
+                    slotPackages = emptySet(),
+                    dynamicEssentialPackages = emptySet(),
+                    launcherPackages = dynamicLaunchers
+                )
+            )
+        }
+    }
 }

@@ -151,6 +151,7 @@ class AppBlockerService : AccessibilityService() {
                 } else if (!AccessibilityHelper.isSystemChromeOrIme(this, packageName)) {
                     // User entered an allowed external app (Phone, SMS, Contacts, Study Slot, or Delegated AI App)
                     lastBlockedPackage = null
+                    FocusSessionStore.markAllowedExternalAppArrived()
                     if (!AiDelegationOverlayManager.isShowing) {
                         FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
                     }
@@ -158,6 +159,14 @@ class AppBlockerService : AccessibilityService() {
             }
 
             PackageLockAction.RETURN_TO_TIMER -> {
+                // While an intentionally tapped Phone / SMS / Contacts / Study Slot app is cold-starting,
+                // hiding the full-screen overlay briefly exposes the Home launcher underneath — do NOT
+                // immediately slam the lock back shut during that transition window!
+                if (FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 3_200L) &&
+                    !PackageAllowlistPolicy.isRecentsWindow(packageName, className)
+                ) {
+                    return
+                }
                 // User pressed Home or opened Recents/Overview — lock immediately with ZERO flashing!
                 lastBlockedPackage = null
                 FocusSessionStore.clearAllowedExternalSession()
@@ -176,6 +185,9 @@ class AppBlockerService : AccessibilityService() {
             }
 
             PackageLockAction.BLOCK_WITH_SHIELD -> {
+                if (FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 3_200L)) {
+                    return
+                }
                 FocusSessionStore.clearAllowedExternalSession()
                 AiDelegationOverlayManager.hide(this)
                 val hasOverlay = AccessibilityHelper.hasOverlayPermission(this)

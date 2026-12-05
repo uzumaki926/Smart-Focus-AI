@@ -332,5 +332,47 @@ class FocusSessionStoreTest {
 
         FocusSessionStore.clearAllowedExternalSession()
         assertFalse(FocusSessionStore.hasActiveAllowedExternalSession())
+        assertEquals(null, FocusSessionStore.getAllowedExternalPackageName())
+    }
+
+    @Test
+    fun allowedLaunchGraceWindowSurvivesSingleUseConsumeAndClearsOnArrival() {
+        FocusSessionStore.clearAllowedExternalSession()
+        FocusSessionStore.markAllowedExternalLaunch(
+            nowRealtimeMs = 100_000L,
+            packageName = "com.google.android.dialer",
+            nowWallMs = 1_750_000_000_000L
+        )
+        assertEquals("com.google.android.dialer", FocusSessionStore.getAllowedExternalPackageName())
+        assertEquals(1_750_000_000_000L, FocusSessionStore.getAllowedLaunchWallMs())
+        assertTrue(FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 4_000L, nowRealtimeMs = 100_500L))
+
+        // onUserLeaveHint consuming the single-use flag must NOT collapse the watchdog grace window
+        assertTrue(FocusSessionStore.consumeAllowedExternalLaunch(windowMs = 3_500L, nowRealtimeMs = 100_600L))
+        assertTrue(FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 4_000L, nowRealtimeMs = 102_500L))
+
+        // Expires automatically if the target app fails to appear
+        assertFalse(FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 4_000L, nowRealtimeMs = 104_500L))
+
+        // Arrival of the target app clears grace immediately so a subsequent Home press locks at 0ms
+        FocusSessionStore.markAllowedExternalAppArrived()
+        assertFalse(FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 4_000L, nowRealtimeMs = 101_000L))
+        // Still keeps active external session package until user leaves to Home/blocked app
+        assertTrue(FocusSessionStore.hasActiveAllowedExternalSession())
+        assertEquals("com.google.android.dialer", FocusSessionStore.getAllowedExternalPackageName())
+
+        FocusSessionStore.clearAllowedExternalSession()
+        assertFalse(FocusSessionStore.hasActiveAllowedExternalSession())
+        assertEquals(null, FocusSessionStore.getAllowedExternalPackageName())
+    }
+
+    @Test
+    fun parsesRoutineTimelineTimeSortKeysChronologically() {
+        val sorted = listOf("9:30 PM", "", "6:00 AM", "12:30 PM", "12:00 AM", "7:15 AM")
+            .sortedBy { parseRoutineTimeSortKey(it) }
+        assertEquals(
+            listOf("12:00 AM", "6:00 AM", "7:15 AM", "12:30 PM", "9:30 PM", ""),
+            sorted
+        )
     }
 }

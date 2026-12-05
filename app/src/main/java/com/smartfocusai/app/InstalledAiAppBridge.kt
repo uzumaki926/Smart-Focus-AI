@@ -946,6 +946,7 @@ object InstalledAiAppBridge {
         // 2. Allow Focus Lock / Screen Pin to open THIS specific AI app without blocking or flashing.
         MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
         FocusSessionStore.markAllowedExternalLaunch(packageName = targetApp.packageName)
+        FocusTimerService.notifyAllowedAppLaunching(targetApp.packageName)
 
         // 3. Raise Seamless No-Open Cover BEFORE startActivity so the user doesn't see the AI app flash open!
         val activeSession = currentSession

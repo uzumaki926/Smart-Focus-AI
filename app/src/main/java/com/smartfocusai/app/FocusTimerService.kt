@@ -50,6 +50,22 @@ class FocusTimerService : Service() {
         var isServiceRunning: Boolean = false
             private set
 
+        @Volatile
+        private var watchdogResetNonce: Long = 0L
+
+        /**
+         * Wipes stale cached foreground-package state (e.g. Home launcher or a previously blocked
+         * app) right when the user intentionally taps Phone, SMS, Contacts, a Study Slot app, or
+         * an AI Tutor delegated app so the 220ms watchdog does not slam the lock back shut while
+         * the target app is cold-starting.
+         */
+        fun notifyAllowedAppLaunching(packageName: String? = null) {
+            watchdogResetNonce = System.nanoTime()
+            if (!packageName.isNullOrBlank()) {
+                AccessibilityHelper.invalidateAllowlistCache()
+            }
+        }
+
         fun start(context: Context) {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, FocusTimerService::class.java).apply {
@@ -357,6 +373,7 @@ class FocusTimerService : Service() {
     private var lastKnownForegroundPkg: String = ""
     private var lastKnownForegroundCls: String = ""
     private var lastUsageScanWallMs: Long = 0L
+    private var lastHandledWatchdogResetNonce: Long = 0L
 
     private fun isDeviceScreenOn(): Boolean = try {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -385,6 +402,15 @@ class FocusTimerService : Service() {
 
         val hasOverlay = AccessibilityHelper.hasOverlayPermission(this)
         val hasUsage = DigitalWellbeingUsage.hasUsageAccess(this)
+        val inLaunchGrace = FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 4_000L)
+        val resetNonce = watchdogResetNonce
+        if (resetNonce != lastHandledWatchdogResetNonce) {
+            lastHandledWatchdogResetNonce = resetNonce
+            lastKnownForegroundPkg = ""
+            lastKnownForegroundCls = ""
+            lastWatchdogPkg = null
+            lastUsageScanWallMs = FocusSessionStore.getAllowedLaunchWallMs()
+        }
 
         // Case 1: Usage Access is granted — incrementally track exact foreground package forever.
         if (hasUsage) {
@@ -392,7 +418,14 @@ class FocusTimerService : Service() {
                 val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
                 if (usm != null) {
                     val now = System.currentTimeMillis()
-                    val startMs = if (lastUsageScanWallMs > 0L) {
+                    val launchFloorMs = if (inLaunchGrace) {
+                        (FocusSessionStore.getAllowedLaunchWallMs() - 150L).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
+                    val startMs = if (inLaunchGrace && launchFloorMs > 0L) {
+                        launchFloorMs
+                    } else if (lastUsageScanWallMs > 0L) {
                         (lastUsageScanWallMs - 1_500L).coerceAtLeast(now - 120_000L)
                     } else {
                         now - 30_000L
@@ -405,7 +438,7 @@ class FocusTimerService : Service() {
                         UsageEvents.Event.MOVE_TO_FOREGROUND
                     }
                     val event = UsageEvents.Event()
-                    var latestTs = 0L
+                    var latestTs = launchFloorMs
                     var foundPkg: String? = null
                     var foundCls = ""
                     while (events != null && events.hasNextEvent()) {
@@ -442,11 +475,21 @@ class FocusTimerService : Service() {
                 when (action) {
                     PackageLockAction.ALLOW -> {
                         lastWatchdogPkg = null
-                        if (pkg != packageName && !AccessibilityHelper.isSystemChromeOrIme(this, pkg) && hasOverlay) {
-                            FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
+                        if (pkg != packageName && !AccessibilityHelper.isSystemChromeOrIme(this, pkg)) {
+                            FocusSessionStore.markAllowedExternalAppArrived()
+                            if (hasOverlay) {
+                                FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
+                            }
                         }
                     }
                     PackageLockAction.RETURN_TO_TIMER -> {
+                        // Ignore transient underneath-launcher frames while the tapped Phone/SMS/Contacts/Slot app opens
+                        if (inLaunchGrace) {
+                            if (hasOverlay) {
+                                FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
+                            }
+                            return
+                        }
                         FocusSessionStore.clearAllowedExternalSession()
                         if (hasOverlay) {
                             // Overlay covers Home/Recents instantaneously with zero activity flicker
@@ -460,6 +503,13 @@ class FocusTimerService : Service() {
                         }
                     }
                     PackageLockAction.BLOCK_WITH_SHIELD -> {
+                        // Do not re-lock over a previously-blocked app still closing while allowed app opens
+                        if (inLaunchGrace) {
+                            if (hasOverlay) {
+                                FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
+                            }
+                            return
+                        }
                         FocusSessionStore.clearAllowedExternalSession()
                         if (lastWatchdogPkg != pkg || (nowRt - lastWatchdogActionRt) >= 1_800L) {
                             val isNewAttempt = lastWatchdogPkg != pkg

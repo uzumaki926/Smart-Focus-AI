@@ -1,12 +1,18 @@
 package com.smartfocusai.app
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -49,11 +55,14 @@ internal object PackageAllowlistPolicy {
         "com.android.documentsui",
         "com.google.android.documentsui",
         "com.android.providers.media.module",
-        "com.google.android.providers.media.module"
+        "com.google.android.providers.media.module",
+        "com.android.intentresolver",
+        "com.google.android.intentresolver",
+        "com.huawei.android.internal.app"
     )
 
     private val essentialCommunicationAndImePrefixes = listOf(
-        // Dialer, Phone, InCall, Emergency (AOSP, Google, Samsung, Xiaomi, OnePlus, Oppo/Realme, Vivo, Nothing, Moto)
+        // Dialer, Phone, InCall, Emergency (AOSP, Google, Samsung, Xiaomi, OnePlus, Oppo/Realme, Vivo, Nothing, Moto, Huawei/Honor, Transsion/Infinix/Tecno)
         "com.android.dialer",
         "com.google.android.dialer",
         "com.android.incallui",
@@ -63,11 +72,15 @@ internal object PackageAllowlistPolicy {
         "com.google.android.safetyhub",
         "com.samsung.android.dialer",
         "com.samsung.android.incallui",
+        "com.samsung.android.app.telephonyui",
         "com.oneplus.dialer",
         "com.oplus.dialer",
         "com.coloros.dialer",
         "com.vivo.dialer",
         "com.miui.dialer",
+        "com.nothing.dialer",
+        "com.transsion.dialer",
+        "com.sh.smart.caller",
         "com.asus.contacts",
         "com.truecaller",
         // SMS / Messaging
@@ -81,6 +94,9 @@ internal object PackageAllowlistPolicy {
         "com.coloros.mms",
         "com.vivo.mms",
         "com.motorola.messaging",
+        "com.huawei.mms",
+        "com.hihonor.mms",
+        "com.transsion.mms",
         // Contacts
         "com.android.contacts",
         "com.google.android.contacts",
@@ -89,8 +105,12 @@ internal object PackageAllowlistPolicy {
         "com.oneplus.contacts",
         "com.oplus.contacts",
         "com.coloros.contacts",
+        "com.realme.contacts",
         "com.vivo.contacts",
         "com.motorola.contacts",
+        "com.huawei.contacts",
+        "com.hihonor.contacts",
+        "com.transsion.contacts",
         "com.sonyericsson.android.socialphonebook",
         // Common Keyboards / IMEs (fallback alongside dynamic InputMethodManager resolution)
         "com.google.android.inputmethod",
@@ -399,7 +419,20 @@ object AccessibilityHelper {
         className: String = "",
         blockMode: FocusBlockMode = FocusSessionStore.getCurrentBlockMode(context)
     ): PackageLockAction {
-        // Temporarily allow the active delegated AI app ONLY while launched from AI Tutor for image handoff
+        refreshDynamicCacheIfNeeded(context)
+
+        // Allow an intentionally launched external app (Phone, SMS, Contacts, Study Slot, or
+        // delegated AI app) for as long as the user stayed inside that launch without going Home.
+        val intentionalPkg = FocusSessionStore.getAllowedExternalPackageName()
+        if (!intentionalPkg.isNullOrBlank() &&
+            packageName == intentionalPkg &&
+            packageName !in cachedLaunchers &&
+            !PackageAllowlistPolicy.isRecentsWindow(packageName, className)
+        ) {
+            return PackageLockAction.ALLOW
+        }
+
+        // Temporarily allow the active delegated AI app ONLY while launched from AI Tutor
         val delegatedPkg = InstalledAiAppBridge.getActiveAllowedPackage()
         if (!delegatedPkg.isNullOrBlank() &&
             packageName == delegatedPkg &&
@@ -407,7 +440,7 @@ object AccessibilityHelper {
         ) {
             return PackageLockAction.ALLOW
         }
-        refreshDynamicCacheIfNeeded(context)
+
         val slots = if (blockMode == FocusBlockMode.ALLOWLIST_SLOTS) {
             getSlotPackages(context).toSet()
         } else {
@@ -476,65 +509,268 @@ object AccessibilityHelper {
         )
     }
 
-    fun launchEssentialApp(context: Context, appId: String, resolvedPackage: String? = null): Boolean {
-        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-        FocusSessionStore.markAllowedExternalLaunch(packageName = resolvedPackage)
-        val snap = FocusSessionStore.getSnapshot(context)
-        if (snap.isActive && snap.remainingMs > 0L) {
-            FocusOverlayLockManager.showAllowedAppReturnPill(context, snap)
+    private fun findFirstLaunchablePackage(pm: PackageManager, candidates: List<String>): String? {
+        for (pkg in candidates) {
+            if (runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() != null) {
+                return pkg
+            }
         }
-        val pm = context.packageManager
-        val candidates = mutableListOf<Intent>()
+        return null
+    }
+
+    private fun buildBalAllowedOptions(): Bundle? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        return try {
+            ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                .toBundle()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Launches an external allowed app reliably across Android 8–15, whether triggered from the
+     * foreground Compose Activity OR from the full-screen `TYPE_APPLICATION_OVERLAY` lock window
+     * (where Android 14/15 BAL silently drops plain `appCtx.startActivity` without opt-in).
+     */
+    internal fun startExternalActivityReliably(
+        context: Context,
+        intent: Intent,
+        waitAfterPinRelease: Boolean = false
+    ): Boolean {
+        val appCtx = context.applicationContext
+        val fgAct = (context as? Activity)?.takeIf { !it.isFinishing && !it.isDestroyed }
+            ?: MainActivity.getForegroundActivity()
+
+        val prepared = Intent(intent).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val launchBlock = {
+            var launched = false
+            if (fgAct != null) {
+                try {
+                    fgAct.startActivity(prepared)
+                    launched = true
+                } catch (_: Exception) {
+                }
+            }
+            if (!launched) {
+                val balOpts = buildBalAllowedOptions()
+                // PendingIntent.send with MODE_BACKGROUND_ACTIVITY_START_ALLOWED passes Android 14/15 BAL
+                // checks when launched from a SYSTEM_ALERT_WINDOW overlay while MainActivity is paused.
+                try {
+                    val reqCode = ((SystemClock.elapsedRealtime() and 0xFFFFL).toInt()) + 2100
+                    val pi = PendingIntent.getActivity(
+                        appCtx,
+                        reqCode,
+                        prepared,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    if (balOpts != null) {
+                        pi.send(appCtx, 0, null, null, null, null, balOpts)
+                    } else {
+                        pi.send()
+                    }
+                    launched = true
+                } catch (_: Exception) {
+                }
+            }
+            if (!launched) {
+                try {
+                    val balOpts = buildBalAllowedOptions()
+                    if (balOpts != null) {
+                        appCtx.startActivity(prepared, balOpts)
+                    } else {
+                        appCtx.startActivity(prepared)
+                    }
+                    launched = true
+                } catch (_: Exception) {
+                }
+            }
+            launched
+        }
+
+        return if (waitAfterPinRelease) {
+            // Give Android LockTask ~180ms to finish exiting Screen Pinning before starting external app
+            Handler(Looper.getMainLooper()).postDelayed({ launchBlock() }, 180L)
+            true
+        } else {
+            launchBlock()
+        }
+    }
+
+    private fun resolveExplicitLaunchIntent(pm: PackageManager, packageName: String): Intent? {
+        runCatching { pm.getLaunchIntentForPackage(packageName) }.getOrNull()?.let { return it }
+        return try {
+            val query = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(packageName)
+            val ri = pm.queryIntentActivities(query, 0).firstOrNull() ?: return null
+            val actInfo = ri.activityInfo ?: return null
+            Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(ComponentName(actInfo.packageName, actInfo.name))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun launchEssentialApp(context: Context, appId: String, resolvedPackage: String? = null): Boolean {
+        val appCtx = context.applicationContext
+        val pm = appCtx.packageManager
+        val candidates = mutableListOf<Pair<Intent, String?>>()
 
         if (!resolvedPackage.isNullOrBlank()) {
-            pm.getLaunchIntentForPackage(resolvedPackage)?.let { candidates.add(it) }
+            resolveExplicitLaunchIntent(pm, resolvedPackage)?.let { candidates.add(it to resolvedPackage) }
+        }
+
+        val fallbackPkgs = when (appId) {
+            "dialer" -> listOf(
+                "com.google.android.dialer",
+                "com.samsung.android.dialer",
+                "com.android.dialer",
+                "com.oneplus.dialer",
+                "com.oplus.dialer",
+                "com.coloros.dialer",
+                "com.miui.dialer",
+                "com.android.contacts",
+                "com.sh.smart.caller"
+            )
+            "sms" -> listOf(
+                "com.google.android.apps.messaging",
+                "com.samsung.android.messaging",
+                "com.android.mms",
+                "com.miui.mms",
+                "com.oneplus.mms",
+                "com.oplus.mms",
+                "com.coloros.mms",
+                "com.android.messaging"
+            )
+            else -> listOf(
+                "com.google.android.contacts",
+                "com.samsung.android.app.contacts",
+                "com.android.contacts",
+                "com.miui.contacts",
+                "com.oneplus.contacts",
+                "com.oplus.contacts",
+                "com.coloros.contacts",
+                "com.vivo.contacts"
+            )
         }
 
         when (appId) {
             "dialer" -> {
-                candidates.add(Intent(Intent.ACTION_DIAL))
-                candidates.add(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")))
+                candidates.add(Intent(Intent.ACTION_DIAL) to resolvedPackage)
+                candidates.add(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")) to resolvedPackage)
             }
             "sms" -> {
                 candidates.add(
-                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)
+                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING) to resolvedPackage
                 )
-                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("sms:")))
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("sms:")) to resolvedPackage)
             }
             "contacts" -> {
                 candidates.add(
-                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS)
+                    Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS) to resolvedPackage
                 )
-                candidates.add(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI))
+                candidates.add(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI) to resolvedPackage)
+                candidates.add(Intent(Intent.ACTION_VIEW, Uri.parse("content://contacts/people/")) to resolvedPackage)
             }
         }
 
-        for (intent in candidates) {
-            try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-                return true
-            } catch (_: Exception) {
+        val fallbackPkg = findFirstLaunchablePackage(pm, fallbackPkgs)
+        if (!fallbackPkg.isNullOrBlank() && fallbackPkg != resolvedPackage) {
+            resolveExplicitLaunchIntent(pm, fallbackPkg)?.let { candidates.add(it to fallbackPkg) }
+        }
+
+        // Verify candidate actually resolves before dropping the lock overlay
+        val picked = candidates.firstOrNull { (intent, _) ->
+            intent.component != null || runCatching { intent.resolveActivity(pm) }.getOrNull() != null
+        } ?: candidates.firstOrNull() ?: return false
+
+        val (targetIntent, pkgHint) = picked
+        val targetPkg = pkgHint
+            ?: targetIntent.component?.packageName
+            ?: targetIntent.`package`
+            ?: runCatching { targetIntent.resolveActivity(pm)?.packageName }
+                .getOrNull()
+                ?.takeIf { it != "android" }
+
+        val wasPinned = MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        val launchedFromOverlay = !MainActivity.isForeground && FocusOverlayLockManager.isFullScreenShowing
+        FocusSessionStore.markAllowedExternalLaunch(packageName = targetPkg)
+        FocusTimerService.notifyAllowedAppLaunching(targetPkg)
+
+        val snap = FocusSessionStore.getSnapshot(appCtx)
+        var launched = false
+        for ((intent, _) in listOf(picked) + candidates.filter { it !== picked }) {
+            if (startExternalActivityReliably(context, intent, waitAfterPinRelease = wasPinned)) {
+                launched = true
+                break
             }
+        }
+
+        if (launched) {
+            if (snap.isActive && snap.remainingMs > 0L) {
+                if (launchedFromOverlay) {
+                    // Keep the focused TYPE_APPLICATION_OVERLAY window alive ~90ms so Android 10–15
+                    // & OEM ROMs (MIUI/HyperOS/ColorOS/OneUI) grant BAL_ALLOW_SAW_PERMISSION cleanly,
+                    // then swap directly to the floating return capsule without flashing Home.
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        val latest = FocusSessionStore.getSnapshot(appCtx)
+                        if (latest.isActive && latest.remainingMs > 0L && FocusSessionStore.hasActiveAllowedExternalSession()) {
+                            FocusOverlayLockManager.showAllowedAppReturnPill(appCtx, latest)
+                        }
+                    }, 90L)
+                } else {
+                    FocusOverlayLockManager.showAllowedAppReturnPill(appCtx, snap)
+                }
+            }
+            return true
+        }
+
+        // All attempts failed — restore lock state cleanly
+        FocusSessionStore.clearAllowedExternalSession()
+        if (snap.isActive && snap.remainingMs > 0L && !MainActivity.isForeground) {
+            FocusOverlayLockManager.showFullScreenLock(appCtx, snap)
         }
         return false
     }
 
     fun launchAllowedPackage(context: Context, packageName: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        return try {
-            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-            FocusSessionStore.markAllowedExternalLaunch(packageName = packageName)
-            val snap = FocusSessionStore.getSnapshot(context)
+        val appCtx = context.applicationContext
+        val intent = resolveExplicitLaunchIntent(appCtx.packageManager, packageName) ?: return false
+        val wasPinned = MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        val launchedFromOverlay = !MainActivity.isForeground && FocusOverlayLockManager.isFullScreenShowing
+        FocusSessionStore.markAllowedExternalLaunch(packageName = packageName)
+        FocusTimerService.notifyAllowedAppLaunching(packageName)
+
+        val snap = FocusSessionStore.getSnapshot(appCtx)
+        val ok = startExternalActivityReliably(context, intent, waitAfterPinRelease = wasPinned)
+        if (ok) {
             if (snap.isActive && snap.remainingMs > 0L) {
-                FocusOverlayLockManager.showAllowedAppReturnPill(context, snap)
+                if (launchedFromOverlay) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        val latest = FocusSessionStore.getSnapshot(appCtx)
+                        if (latest.isActive && latest.remainingMs > 0L && FocusSessionStore.hasActiveAllowedExternalSession()) {
+                            FocusOverlayLockManager.showAllowedAppReturnPill(appCtx, latest)
+                        }
+                    }, 90L)
+                } else {
+                    FocusOverlayLockManager.showAllowedAppReturnPill(appCtx, snap)
+                }
             }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
+        } else {
+            FocusSessionStore.clearAllowedExternalSession()
+            if (snap.isActive && snap.remainingMs > 0L && !MainActivity.isForeground) {
+                FocusOverlayLockManager.showFullScreenLock(appCtx, snap)
+            }
         }
+        return ok
     }
 
     private fun refreshDynamicCacheIfNeeded(context: Context) {

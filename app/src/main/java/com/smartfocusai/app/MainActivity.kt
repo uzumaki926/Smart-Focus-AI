@@ -193,18 +193,24 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        fun releaseScreenPinIfActive(forAllowedLaunch: Boolean) {
-            val act = activeRef?.get() ?: return
-            try {
+        fun getForegroundActivity(): ComponentActivity? =
+            activeRef?.get()?.takeIf { isForeground && !it.isFinishing && !it.isDestroyed }
+
+        fun releaseScreenPinIfActive(forAllowedLaunch: Boolean): Boolean {
+            val act = activeRef?.get() ?: return false
+            return try {
                 val pinned = isScreenPinned(act)
                 if (pinned) {
                     shouldRepinOnResume = forAllowedLaunch
                     act.stopLockTask()
-                } else if (!forAllowedLaunch) {
-                    shouldRepinOnResume = false
+                    true
+                } else {
+                    if (!forAllowedLaunch) shouldRepinOnResume = false
+                    false
                 }
             } catch (_: Exception) {
                 if (!forAllowedLaunch) shouldRepinOnResume = false
+                false
             }
         }
     }
@@ -666,7 +672,7 @@ fun SmartFocusApp(
     BackHandler(enabled = selectedPage == "Focus" && isFocusLocked) {
         Toast.makeText(
             context,
-            "Focus screen locked — tap End on screen to stop the timer.",
+            "Focus screen locked — unlocks automatically when the timer reaches 00:00.",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -732,12 +738,14 @@ fun SmartFocusApp(
                                         showAppPicker = true
                                     },
                                     onOpenSlotApp = { pkg ->
-                                        AccessibilityHelper.launchAllowedPackage(context, pkg)
+                                        if (!AccessibilityHelper.launchAllowedPackage(context, pkg)) {
+                                            Toast.makeText(context, "Could not open app", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 )
 
                                 "Routine" -> DailyRoutinePage(
-                                    tasks = tasks,
+                                    tasks = tasks.toList(),
                                     taskText = taskText,
                                     taskTimeLabel = taskTimeLabel,
                                     taskDurationMin = taskDurationMin,
