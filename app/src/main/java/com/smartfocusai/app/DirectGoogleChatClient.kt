@@ -376,12 +376,12 @@ object DirectGoogleChatClient {
         val fWikiEn = sharedPool.submit(Callable {
             fetchWikipediaSummaries("en", expandedEn, limit = 3, timeoutMs = 2_800)
         })
-        val fWikiHi = if (isHindi) {
-            sharedPool.submit(Callable {
+        val fWikiHi: Future<List<GuruWebSource>>? = if (isHindi) {
+            sharedPool.submit(Callable<List<GuruWebSource>> {
                 fetchWikipediaSummaries("hi", cleanQuestion, limit = 2, timeoutMs = 2_800)
             })
         } else null
-        val fDdgOrTavily = sharedPool.submit(Callable {
+        val fDdgOrTavily: Future<GuruWebSearchResponse?> = sharedPool.submit(Callable<GuruWebSearchResponse?> {
             if (cleanTavily.isNotBlank()) {
                 runCatching { searchGuruWeb(cleanTavily, cleanQuestion, maxResults = 4, includeImages = false).getOrNull() }
                     .getOrNull()

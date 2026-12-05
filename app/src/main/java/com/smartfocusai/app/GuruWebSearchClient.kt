@@ -792,8 +792,8 @@ private fun searchFreeWebComposite(
             if (body.isNullOrBlank()) emptyList<GuruWebSource>() to emptyList<GuruWebImage>()
             else runCatching { parseWikipediaSearchResponse(body, "en") }.getOrDefault(emptyList<GuruWebSource>() to emptyList())
         })
-        val fWikiHi = if (hasDevanagari) {
-            freeWebPool.submit(Callable {
+        val fWikiHi: Future<Pair<List<GuruWebSource>, List<GuruWebImage>>>? = if (hasDevanagari) {
+            freeWebPool.submit(Callable<Pair<List<GuruWebSource>, List<GuruWebImage>>> {
                 val enc = URLEncoder.encode(query, "UTF-8")
                 val url = "https://hi.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
                     "&gsrsearch=$enc&gsrlimit=2&prop=extracts|pageimages|info&exintro=1&explaintext=1" +
@@ -803,7 +803,7 @@ private fun searchFreeWebComposite(
                 else runCatching { parseWikipediaSearchResponse(body, "hi") }.getOrDefault(emptyList<GuruWebSource>() to emptyList())
             })
         } else null
-        val fDdg = freeWebPool.submit(Callable {
+        val fDdg: Future<GuruWebSearchResponse?> = freeWebPool.submit(Callable<GuruWebSearchResponse?> {
             val ddgEncoded = URLEncoder.encode(expanded, "UTF-8")
             val ddgBody = httpGetString(
                 "https://api.duckduckgo.com/?q=$ddgEncoded&format=json&no_html=1&skip_disambig=1",
@@ -812,8 +812,8 @@ private fun searchFreeWebComposite(
             if (ddgBody.isNullOrBlank()) null
             else runCatching { parseDuckDuckGoResponse(ddgBody, expanded, maxResults) }.getOrNull()
         })
-        val fCommons = if (includeImages) {
-            freeWebPool.submit(Callable { searchWikimediaCommonsImages(expanded, 3) })
+        val fCommons: Future<List<GuruWebImage>>? = if (includeImages) {
+            freeWebPool.submit(Callable<List<GuruWebImage>> { searchWikimediaCommonsImages(expanded, 3) })
         } else null
 
         val deadlineMs = System.currentTimeMillis() + 4_600L

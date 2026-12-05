@@ -3061,7 +3061,8 @@ fun AiTutorPage(
                             ?: vm.primaryChatAiLabel.ifBlank { "Google Direct" }
                         if (vm.multiAiRaceEnabled) "$chosen + Cloud Race" else "$chosen (No-Open)"
                     }
-                    AiChatRouteMode.API_KEY -> {
+                    AiChatRouteMode.API_WITH_PHONE_FALLBACK,
+                    AiChatRouteMode.API_ONLY -> {
                         if (availableProviders.isNotEmpty()) {
                             "API Key: ${activeProvider.name}"
                         } else {
@@ -3462,7 +3463,8 @@ fun AiTutorPage(
                                     }
 
                                     // Optional BYOK API Key pill
-                                    val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_KEY
+                                    val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK ||
+                                        vm.chatRouteMode == AiChatRouteMode.API_ONLY
                                     Surface(
                                         color = if (isApiKey) FocusPalette.Amber.copy(alpha = 0.20f) else FocusPalette.Card,
                                         shape = RoundedCornerShape(12.dp),
@@ -3472,7 +3474,7 @@ fun AiTutorPage(
                                         ),
                                         modifier = Modifier.clickable {
                                             if (availableProviders.isNotEmpty()) {
-                                                vm.updateChatRouteMode(AiChatRouteMode.API_KEY)
+                                                vm.updateChatRouteMode(AiChatRouteMode.API_WITH_PHONE_FALLBACK)
                                             } else {
                                                 expandAllProviders = false
                                                 vm.screen = "settings"
@@ -3506,7 +3508,8 @@ fun AiTutorPage(
                                         "Zero popup · stays 100% inside chat. ${if (phoneCount > 0) "$phoneCount phone AI apps detected." else "Tap refresh to scan phone AI apps."}"
                                     AiChatRouteMode.PHONE_AI ->
                                         "Android allows 1 app window at a time, so cloud AI races in parallel while phone AI rotates fast if slow."
-                                    AiChatRouteMode.API_KEY ->
+                                    AiChatRouteMode.API_WITH_PHONE_FALLBACK,
+                                    AiChatRouteMode.API_ONLY ->
                                         "Using your encrypted personal API key (auto-falls back to free Google Direct if needed)."
                                 }
                                 Text(
