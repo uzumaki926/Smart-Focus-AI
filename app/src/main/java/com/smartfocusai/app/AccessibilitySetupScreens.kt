@@ -105,7 +105,158 @@ internal fun AccessibilityIntroView(
             .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SubScreenTopBar(title = "App Shield Setup", onBack = onBack)
+        SubScreenTopBar(title = "Focus Screen Lock Setup", onBack = onBack)
+
+        val setupCtx = androidx.compose.ui.platform.LocalContext.current
+        val hasOverlayNow = AccessibilityHelper.hasOverlayPermission(setupCtx)
+        val hasUsageNow = DigitalWellbeingUsage.hasUsageAccess(setupCtx)
+        val hasAnyLockNow = hasOverlayNow || isAlreadyEnabled
+
+        // Step 1 (BEST & 1-TAP — NEVER blocked by Android 13-15 sideload Restricted Settings!)
+        Surface(
+            color = if (hasOverlayNow) FocusPalette.Emerald.copy(alpha = 0.11f) else FocusPalette.Cyan.copy(alpha = 0.12f),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(
+                1.5.dp,
+                if (hasOverlayNow) FocusPalette.Emerald.copy(alpha = 0.55f) else FocusPalette.Cyan.copy(alpha = 0.65f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(15.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (hasOverlayNow) Icons.Default.CheckCircle else Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = if (hasOverlayNow) FocusPalette.Emerald else FocusPalette.Cyan,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Step 1 · Instant Screen Lock Overlay (1 Tap)",
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (hasOverlayNow) {
+                                "Allowed ✓ — Home, Back & Recents stay covered by live Focus Timer."
+                            } else {
+                                "Keeps the Focus Timer glued over Home & Recents on every phone (works even on sideloaded APKs without restricted-settings issues)."
+                            },
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+                if (!hasOverlayNow) {
+                    Button(
+                        onClick = { AccessibilityHelper.openOverlaySettings(setupCtx) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FocusPalette.Cyan,
+                            contentColor = FocusPalette.OnAccent
+                        )
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Allow “Display Over Other Apps”", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        // Step 2 (1-TAP — auto re-locks screen the moment user exits a Study Slot / Phone / SMS / Contacts app!)
+        Surface(
+            color = if (hasUsageNow) FocusPalette.Emerald.copy(alpha = 0.09f) else FocusPalette.Surface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(
+                1.dp,
+                if (hasUsageNow) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.BorderStrong
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (hasUsageNow) Icons.Default.CheckCircle else Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = if (hasUsageNow) FocusPalette.Emerald else FocusPalette.Violet,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Step 2 · Auto Re-Lock After Slot Apps (1 Tap)",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (hasUsageNow) {
+                            "Allowed ✓ — Leaving Phone, SMS, Contacts or a Study Slot re-locks automatically."
+                        } else {
+                            "Recommended: lets Focus Timer auto re-lock as soon as you exit Phone or a Study Slot."
+                        },
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+                if (!hasUsageNow) {
+                    OutlinedButton(
+                        onClick = { AccessibilityHelper.openUsageAccessSettingsSafe(setupCtx) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.65f))
+                    ) {
+                        Text("Allow", color = FocusPalette.Violet, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (hasAnyLockNow) {
+            Button(
+                onClick = onVerifyNow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FocusPalette.Emerald,
+                    contentColor = FocusPalette.OnAccent
+                )
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = if (startedFromStartButton) "Start Locked Focus Now" else "Done — Focus Lock Ready",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+        }
+
+        Text(
+            text = "STEP 3 · EXTRA FAST ACCESSIBILITY SHIELD (OPTIONAL)",
+            color = FocusPalette.TextMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.9.sp,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        )
 
         // Prominent disclosure hero card
         Box(
@@ -310,60 +461,6 @@ internal fun AccessibilityIntroView(
                                 )
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Optional Display-Over-Other-Apps helper for instant pull-back on MIUI/HyperOS/ColorOS/OneUI
-        val ctx = androidx.compose.ui.platform.LocalContext.current
-        val hasOverlay = AccessibilityHelper.hasOverlayPermission(ctx)
-        Surface(
-            color = if (hasOverlay) FocusPalette.Emerald.copy(alpha = 0.08f) else FocusPalette.Cyan.copy(alpha = 0.08f),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(
-                1.dp,
-                if (hasOverlay) FocusPalette.Emerald.copy(alpha = 0.35f) else FocusPalette.Cyan.copy(alpha = 0.35f)
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = if (hasOverlay) Icons.Default.CheckCircle else Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = if (hasOverlay) FocusPalette.Emerald else FocusPalette.Cyan,
-                    modifier = Modifier.size(19.dp)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (hasOverlay) "Display Over Other Apps · Allowed" else "Boost Lock on Xiaomi / Samsung / Realme",
-                        color = FocusPalette.TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (hasOverlay) {
-                            "Instant timer snap-back is enabled on your phone."
-                        } else {
-                            "Optional: allow “Display over other apps” so pressing Home/Recents snaps back immediately."
-                        },
-                        color = FocusPalette.TextSecondary,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp
-                    )
-                }
-                if (!hasOverlay) {
-                    OutlinedButton(
-                        onClick = { AccessibilityHelper.openOverlaySettings(ctx) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
-                    ) {
-                        Text("Allow", color = FocusPalette.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

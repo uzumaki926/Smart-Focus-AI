@@ -1,0 +1,974 @@
+package com.smartfocusai.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.abs
+
+/**
+ * Instant, OS-level full-screen Focus Timer Kiosk overlay backed by TYPE_APPLICATION_OVERLAY.
+ *
+ * Why this is essential on Android 10–15:
+ *  - Pressing Home activates Android's 5-second STOP_APP_SWITCHES cooldown and Background Activity
+ *    Launch (BAL) blocks, silently ignoring startActivity() on many phones (Pixel, Samsung, Xiaomi
+ *    MIUI/HyperOS, Realme, Oppo, Vivo, OnePlus).
+ *  - WindowManager.addView(TYPE_APPLICATION_OVERLAY) is NEVER blocked by BAL or STOP_APP_SWITCHES
+ *    and is NOT grayed out by Android 13–15 sideloaded APK "Restricted settings".
+ *  - Covers 100% of the screen in <10 ms, consumes touches and KEYCODE_BACK, renders a live
+ *    countdown, and still gives 1-tap access to Phone, SMS, Contacts, AI Tutor, and Study Slots.
+ */
+object FocusOverlayLockManager {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    var isFullScreenShowing: Boolean = false
+        private set
+
+    @Volatile
+    var isReturnPillShowing: Boolean = false
+        private set
+
+    private var fullScreenView: View? = null
+    private var statusBadgeText: TextView? = null
+    private var attemptsBadgeText: TextView? = null
+    private var blockedBannerText: TextView? = null
+    private var timerDigitsText: TextView? = null
+    private var sessionLabelText: TextView? = null
+    private var progressFillView: View? = null
+    private var progressTrackView: FrameLayout? = null
+    private var endButtonText: TextView? = null
+    private var endConfirmArmedAtRt: Long = 0L
+    private var lastBlockedPkgShown: String = ""
+
+    private var returnPillView: View? = null
+    private var returnPillText: TextView? = null
+
+    private fun canDraw(context: Context): Boolean = try {
+        Settings.canDrawOverlays(context.applicationContext)
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun isScreenInteractive(context: Context): Boolean = try {
+        val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isInteractive != false
+    } catch (_: Exception) {
+        true
+    }
+
+    /**
+     * Shows (or updates) the un-dismissable full-screen Focus Timer lock overlay immediately.
+     */
+    fun showFullScreenLock(
+        context: Context,
+        snapshot: FocusSessionSnapshot = FocusSessionStore.getSnapshot(context),
+        blockedPackage: String = ""
+    ) {
+        val appCtx = context.applicationContext
+        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+            hideAll(appCtx)
+            return
+        }
+        if (!canDraw(appCtx) || !isScreenInteractive(appCtx)) return
+
+        runOnMain {
+            hideReturnPillInternal(appCtx)
+            val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@runOnMain
+
+            if (blockedPackage.isNotBlank()) {
+                lastBlockedPkgShown = blockedPackage
+            }
+
+            if (fullScreenView != null && isFullScreenShowing) {
+                bindSnapshotToOverlay(appCtx, snapshot, lastBlockedPkgShown)
+                return@runOnMain
+            }
+
+            try {
+                endConfirmArmedAtRt = 0L
+                val root = buildFullScreenOverlayView(appCtx, snapshot, lastBlockedPkgShown)
+                val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    flags,
+                    PixelFormat.OPAQUE
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                    title = "SmartFocusLockOverlay"
+                }
+                wm.addView(root, params)
+                fullScreenView = root
+                isFullScreenShowing = true
+                bindSnapshotToOverlay(appCtx, snapshot, lastBlockedPkgShown)
+            } catch (_: Exception) {
+                fullScreenView = null
+                isFullScreenShowing = false
+            }
+        }
+    }
+
+    /**
+     * Hides the full-screen lock while the user is inside an allowed app (Phone, SMS, Contacts,
+     * or a Study Slot) and displays a compact movable floating return capsule at the top edge.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    fun showAllowedAppReturnPill(
+        context: Context,
+        snapshot: FocusSessionSnapshot = FocusSessionStore.getSnapshot(context)
+    ) {
+        val appCtx = context.applicationContext
+        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+            hideAll(appCtx)
+            return
+        }
+        if (!canDraw(appCtx)) return
+
+        runOnMain {
+            hideFullScreenInternal(appCtx)
+            val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@runOnMain
+
+            if (returnPillView != null && isReturnPillShowing) {
+                returnPillText?.text = buildPillLabel(snapshot)
+                return@runOnMain
+            }
+
+            try {
+                val pillParams = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                    x = dp(appCtx, 12)
+                    y = dp(appCtx, 42)
+                    title = "SmartFocusReturnPill"
+                }
+
+                val pill = TextView(appCtx).apply {
+                    text = buildPillLabel(snapshot)
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                    setPadding(dp(appCtx, 12), dp(appCtx, 7), dp(appCtx, 12), dp(appCtx, 7))
+                    background = roundedBg(
+                        fillColor = Color.argb(236, 9, 20, 34),
+                        strokeColor = Color.parseColor("#22D3EE"),
+                        strokePx = dp(appCtx, 1).coerceAtLeast(2),
+                        radiusPx = dp(appCtx, 99).toFloat()
+                    )
+                    elevation = dp(appCtx, 8).toFloat()
+                }
+
+                // Support tapping to return AND dragging so the pill never covers app buttons.
+                var initialX = 0
+                var initialY = 0
+                var touchStartX = 0f
+                var touchStartY = 0f
+                var moved = false
+                pill.setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            initialX = pillParams.x
+                            initialY = pillParams.y
+                            touchStartX = event.rawX
+                            touchStartY = event.rawY
+                            moved = false
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = (touchStartX - event.rawX).toInt()
+                            val dy = (event.rawY - touchStartY).toInt()
+                            if (abs(dx) > dp(appCtx, 6) || abs(dy) > dp(appCtx, 6)) {
+                                moved = true
+                            }
+                            if (moved) {
+                                pillParams.x = (initialX + dx).coerceAtLeast(0)
+                                pillParams.y = (initialY + dy).coerceAtLeast(dp(appCtx, 24))
+                                try {
+                                    wm.updateViewLayout(pill, pillParams)
+                                } catch (_: Exception) {
+                                }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!moved) {
+                                v.performClick()
+                                FocusSessionStore.clearAllowedExternalSession()
+                                FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
+                                val latest = FocusSessionStore.getSnapshot(appCtx)
+                                if (latest.isActive && latest.remainingMs > 0L) {
+                                    showFullScreenLock(appCtx, latest)
+                                }
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+
+                wm.addView(pill, pillParams)
+                returnPillView = pill
+                returnPillText = pill
+                isReturnPillShowing = true
+            } catch (_: Exception) {
+                returnPillView = null
+                returnPillText = null
+                isReturnPillShowing = false
+            }
+        }
+    }
+
+    /**
+     * Updates the live countdown digits/progress on whichever overlay element is currently visible.
+     */
+    fun updateIfVisible(context: Context, snapshot: FocusSessionSnapshot) {
+        val appCtx = context.applicationContext
+        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+            if (isFullScreenShowing || isReturnPillShowing) {
+                hideAll(appCtx)
+            }
+            return
+        }
+        if (!isFullScreenShowing && !isReturnPillShowing) return
+
+        runOnMain {
+            if (isFullScreenShowing && fullScreenView != null) {
+                bindSnapshotToOverlay(appCtx, snapshot, lastBlockedPkgShown)
+            }
+            if (isReturnPillShowing && returnPillText != null) {
+                returnPillText?.text = buildPillLabel(snapshot)
+            }
+        }
+    }
+
+    fun hideFullScreen(context: Context) {
+        val appCtx = context.applicationContext
+        runOnMain { hideFullScreenInternal(appCtx) }
+    }
+
+    fun hideAll(context: Context) {
+        val appCtx = context.applicationContext
+        lastBlockedPkgShown = ""
+        runOnMain {
+            hideFullScreenInternal(appCtx)
+            hideReturnPillInternal(appCtx)
+        }
+    }
+
+    private fun hideFullScreenInternal(appCtx: Context) {
+        val view = fullScreenView
+        fullScreenView = null
+        statusBadgeText = null
+        attemptsBadgeText = null
+        blockedBannerText = null
+        timerDigitsText = null
+        sessionLabelText = null
+        progressFillView = null
+        progressTrackView = null
+        endButtonText = null
+        isFullScreenShowing = false
+        if (view != null) {
+            try {
+                val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                wm?.removeViewImmediate(view)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun hideReturnPillInternal(appCtx: Context) {
+        val view = returnPillView
+        returnPillView = null
+        returnPillText = null
+        isReturnPillShowing = false
+        if (view != null) {
+            try {
+                val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                wm?.removeViewImmediate(view)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun buildPillLabel(snapshot: FocusSessionSnapshot): String {
+        val time = formatCountdownClock(snapshot.remainingSeconds)
+        return if (snapshot.isPaused) "⏸ $time · Focus" else "🔒 $time · Focus"
+    }
+
+    private fun buildFullScreenOverlayView(
+        appCtx: Context,
+        snapshot: FocusSessionSnapshot,
+        blockedPackage: String
+    ): View {
+        val root = object : FrameLayout(appCtx) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                // Swallow Back/Search/Menu so pressing hardware Back never escapes the lock screen.
+                if (event.keyCode == KeyEvent.KEYCODE_BACK ||
+                    event.keyCode == KeyEvent.KEYCODE_MENU ||
+                    event.keyCode == KeyEvent.KEYCODE_SEARCH
+                ) {
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        Toast.makeText(
+                            appCtx,
+                            "Focus screen locked until timer completes.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#06131C"),
+                    Color.parseColor("#070B14"),
+                    Color.parseColor("#0D1025")
+                )
+            )
+            requestFocus()
+        }
+
+        val scroll = ScrollView(appCtx).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val content = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(appCtx, 22), dp(appCtx, 58), dp(appCtx, 22), dp(appCtx, 42))
+        }
+
+        // Top badge row: lock status + blocked attempt counter
+        val badgeRow = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val statusBadge = TextView(appCtx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            letterSpacing = 0.08f
+            setPadding(dp(appCtx, 13), dp(appCtx, 6), dp(appCtx, 13), dp(appCtx, 6))
+        }
+        statusBadgeText = statusBadge
+        badgeRow.addView(statusBadge)
+
+        val attemptsBadge = TextView(appCtx).apply {
+            setTextColor(Color.parseColor("#FDA4AF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setPadding(dp(appCtx, 10), dp(appCtx, 6), dp(appCtx, 10), dp(appCtx, 6))
+            background = roundedBg(
+                fillColor = Color.argb(45, 244, 63, 94),
+                strokeColor = Color.argb(140, 244, 63, 94),
+                strokePx = dp(appCtx, 1),
+                radiusPx = dp(appCtx, 99).toFloat()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(appCtx, 8) }
+            visibility = View.GONE
+        }
+        attemptsBadgeText = attemptsBadge
+        badgeRow.addView(attemptsBadge)
+        content.addView(badgeRow)
+
+        // Optional blocked app pill
+        val blockedBanner = TextView(appCtx).apply {
+            setTextColor(Color.parseColor("#FDE68A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(appCtx, 14), dp(appCtx, 8), dp(appCtx, 14), dp(appCtx, 8))
+            background = roundedBg(
+                fillColor = Color.argb(38, 245, 158, 11),
+                strokeColor = Color.argb(130, 245, 158, 11),
+                strokePx = dp(appCtx, 1),
+                radiusPx = dp(appCtx, 12).toFloat()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(appCtx, 16) }
+            visibility = View.GONE
+        }
+        blockedBannerText = blockedBanner
+        content.addView(blockedBanner)
+
+        // Hero timer glass card
+        val timerCard = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(appCtx, 22), dp(appCtx, 28), dp(appCtx, 22), dp(appCtx, 26))
+            background = roundedBg(
+                fillColor = Color.parseColor("#0F172A"),
+                strokeColor = Color.argb(
+                    135,
+                    if (snapshot.strictMode) 139 else 34,
+                    if (snapshot.strictMode) 92 else 211,
+                    if (snapshot.strictMode) 246 else 238
+                ),
+                strokePx = dp(appCtx, 1).coerceAtLeast(2),
+                radiusPx = dp(appCtx, 26).toFloat()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(appCtx, 20) }
+        }
+
+        val labelView = TextView(appCtx).apply {
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            letterSpacing = 0.04f
+        }
+        sessionLabelText = labelView
+        timerCard.addView(labelView)
+
+        val digitsView = TextView(appCtx).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 60f)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(appCtx, 6)
+                bottomMargin = dp(appCtx, 14)
+            }
+        }
+        timerDigitsText = digitsView
+        timerCard.addView(digitsView)
+
+        // Horizontal progress bar
+        val track = FrameLayout(appCtx).apply {
+            background = roundedBg(
+                fillColor = Color.parseColor("#1E293B"),
+                strokeColor = Color.TRANSPARENT,
+                strokePx = 0,
+                radiusPx = dp(appCtx, 99).toFloat()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(appCtx, 7)
+            )
+        }
+        val fill = View(appCtx).apply {
+            background = roundedBg(
+                fillColor = if (snapshot.strictMode) Color.parseColor("#8B5CF6") else Color.parseColor("#22D3EE"),
+                strokeColor = Color.TRANSPARENT,
+                strokePx = 0,
+                radiusPx = dp(appCtx, 99).toFloat()
+            )
+            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        track.addView(fill)
+        progressTrackView = track
+        progressFillView = fill
+        timerCard.addView(track)
+
+        val subtitle = TextView(appCtx).apply {
+            text = "Focus screen is locked. Back, Home & Recents stay blocked until your session ends."
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(appCtx, 3).toFloat(), 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(appCtx, 14) }
+        }
+        timerCard.addView(subtitle)
+
+        // Primary actions: Return to Focus + AI Tutor
+        val primaryRow = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(appCtx, 18) }
+        }
+
+        val focusBtn = makeActionButton(
+            ctx = appCtx,
+            label = "Open Timer",
+            bgColor = Color.parseColor("#22D3EE"),
+            textColor = Color.parseColor("#041218"),
+            strokeColor = Color.TRANSPARENT
+        ) {
+            FocusSessionStore.clearAllowedExternalSession()
+            FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
+            mainHandler.postDelayed({
+                if (isFullScreenShowing && !MainActivity.isForeground && FocusSessionStore.isFocusScreenLocked(appCtx)) {
+                    FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
+                }
+            }, 900L)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(appCtx, 48), 1f).apply {
+                marginEnd = dp(appCtx, 8)
+            }
+        }
+        primaryRow.addView(focusBtn)
+
+        val tutorBtn = makeActionButton(
+            ctx = appCtx,
+            label = "AI Tutor",
+            bgColor = Color.argb(48, 139, 92, 246),
+            textColor = Color.WHITE,
+            strokeColor = Color.parseColor("#8B5CF6")
+        ) {
+            FocusSessionStore.clearAllowedExternalSession()
+            FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
+            mainHandler.postDelayed({
+                if (isFullScreenShowing && !MainActivity.isForeground && FocusSessionStore.isFocusScreenLocked(appCtx)) {
+                    FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
+                }
+            }, 900L)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(appCtx, 48), 1f).apply {
+                marginStart = dp(appCtx, 8)
+            }
+        }
+        primaryRow.addView(tutorBtn)
+        timerCard.addView(primaryRow)
+        content.addView(timerCard)
+
+        // Always-allowed Essentials card: Phone, SMS, Contacts
+        val essentialsCard = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(appCtx, 16), dp(appCtx, 14), dp(appCtx, 16), dp(appCtx, 14))
+            background = roundedBg(
+                fillColor = Color.parseColor("#0D1526"),
+                strokeColor = Color.argb(95, 16, 185, 129),
+                strokePx = dp(appCtx, 1),
+                radiusPx = dp(appCtx, 20).toFloat()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(appCtx, 16) }
+        }
+        essentialsCard.addView(makeSectionHeader(appCtx, "ESSENTIALS · ALWAYS ALLOWED", Color.parseColor("#34D399")))
+
+        val essentialApps = AccessibilityHelper.resolveEssentialQuickApps(appCtx)
+        val essRow = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(appCtx, 10) }
+        }
+        essentialApps.forEachIndexed { idx, item ->
+            val iconEmoji = when (item.id) {
+                "dialer" -> "📞"
+                "sms" -> "💬"
+                else -> "👤"
+            }
+            val tile = makeAppTile(
+                ctx = appCtx,
+                title = item.label,
+                packageName = item.packageName,
+                fallbackText = iconEmoji,
+                accentColor = Color.parseColor("#10B981")
+            ) {
+                if (!AccessibilityHelper.launchEssentialApp(appCtx, item.id, item.packageName)) {
+                    Toast.makeText(appCtx, "${item.label} app unavailable", Toast.LENGTH_SHORT).show()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dp(appCtx, 8)
+                }
+            }
+            essRow.addView(tile)
+        }
+        essentialsCard.addView(essRow)
+
+        // Allowed Study Slot apps (or Deep Lock notice)
+        val slotHeaderTitle = if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) {
+            "STUDY SLOTS · DEEP LOCK"
+        } else {
+            "ALLOWED STUDY SLOTS"
+        }
+        essentialsCard.addView(
+            makeSectionHeader(
+                appCtx,
+                slotHeaderTitle,
+                if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) Color.parseColor("#A78BFA") else Color.parseColor("#38BDF8")
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(appCtx, 16) }
+            }
+        )
+
+        val slotPackages = AccessibilityHelper.getSlotPackages(appCtx)
+        if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) {
+            essentialsCard.addView(
+                TextView(appCtx).apply {
+                    text = "Deep Lock active — only Phone, SMS, Contacts & AI Tutor are unlocked."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(appCtx, 6) }
+                }
+            )
+        } else if (slotPackages.isEmpty()) {
+            essentialsCard.addView(
+                TextView(appCtx).apply {
+                    text = "No study apps added to slots. All other apps stay locked."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(appCtx, 6) }
+                }
+            )
+        } else {
+            val slotScroll = HorizontalScrollView(appCtx).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(appCtx, 10) }
+            }
+            val slotRow = LinearLayout(appCtx).apply { orientation = LinearLayout.HORIZONTAL }
+            val pm = appCtx.packageManager
+            slotPackages.forEachIndexed { idx, pkg ->
+                val appLabel = try {
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                } catch (_: Exception) {
+                    pkg.substringAfterLast('.')
+                }
+                val tile = makeAppTile(
+                    ctx = appCtx,
+                    title = appLabel,
+                    packageName = pkg,
+                    fallbackText = appLabel.take(1).uppercase(),
+                    accentColor = Color.parseColor("#38BDF8")
+                ) {
+                    if (!AccessibilityHelper.launchAllowedPackage(appCtx, pkg)) {
+                        Toast.makeText(appCtx, "Could not open $appLabel", Toast.LENGTH_SHORT).show()
+                    }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(appCtx, 88), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (idx > 0) marginStart = dp(appCtx, 8)
+                    }
+                }
+                slotRow.addView(tile)
+            }
+            slotScroll.addView(slotRow)
+            essentialsCard.addView(slotScroll)
+        }
+        content.addView(essentialsCard)
+
+        // Spacer + bottom safe exit (2-tap confirm in Normal Mode; auto-unlock notice in Strict Mode)
+        val bottomSpacer = View(appCtx).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 0, 1f).apply {
+                topMargin = dp(appCtx, 20)
+            }
+        }
+        content.addView(bottomSpacer)
+
+        if (!snapshot.strictMode) {
+            val endBtn = makeActionButton(
+                ctx = appCtx,
+                label = "End Focus Session",
+                bgColor = Color.argb(26, 244, 63, 94),
+                textColor = Color.parseColor("#FDA4AF"),
+                strokeColor = Color.argb(120, 244, 63, 94)
+            ) {
+                val nowRt = SystemClock.elapsedRealtime()
+                if (endConfirmArmedAtRt > 0L && (nowRt - endConfirmArmedAtRt) <= 4_000L) {
+                    endConfirmArmedAtRt = 0L
+                    FocusTimerService.exitSession(appCtx)
+                    hideAll(appCtx)
+                    Toast.makeText(appCtx, "Focus session ended", Toast.LENGTH_SHORT).show()
+                } else {
+                    endConfirmArmedAtRt = nowRt
+                    endButtonText?.text = "Tap again to confirm End"
+                    mainHandler.postDelayed({
+                        if (SystemClock.elapsedRealtime() - endConfirmArmedAtRt >= 3_900L) {
+                            endConfirmArmedAtRt = 0L
+                            endButtonText?.text = "End Focus Session"
+                        }
+                    }, 4_000L)
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(appCtx, 44)
+                )
+            }
+            endButtonText = endBtn
+            content.addView(endBtn)
+        } else {
+            content.addView(
+                TextView(appCtx).apply {
+                    text = "Strict Mode · Unlocks automatically when timer reaches 00:00"
+                    setTextColor(Color.parseColor("#A78BFA"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(appCtx, 12), dp(appCtx, 10), dp(appCtx, 12), dp(appCtx, 10))
+                }
+            )
+        }
+
+        scroll.addView(content)
+        root.addView(scroll)
+        return root
+    }
+
+    private fun bindSnapshotToOverlay(
+        appCtx: Context,
+        snapshot: FocusSessionSnapshot,
+        blockedPackage: String
+    ) {
+        val statusColor = when {
+            snapshot.isPaused -> Color.parseColor("#F59E0B")
+            snapshot.strictMode -> Color.parseColor("#A78BFA")
+            else -> Color.parseColor("#22D3EE")
+        }
+        statusBadgeText?.apply {
+            text = when {
+                snapshot.isPaused -> "● PAUSED · SCREEN LOCKED"
+                snapshot.strictMode -> "● STRICT FOCUS LOCK"
+                else -> "● FOCUS SCREEN LOCKED"
+            }
+            setTextColor(statusColor)
+            background = roundedBg(
+                fillColor = Color.argb(38, Color.red(statusColor), Color.green(statusColor), Color.blue(statusColor)),
+                strokeColor = Color.argb(145, Color.red(statusColor), Color.green(statusColor), Color.blue(statusColor)),
+                strokePx = dp(appCtx, 1),
+                radiusPx = dp(appCtx, 99).toFloat()
+            )
+        }
+
+        attemptsBadgeText?.apply {
+            if (snapshot.sessionBlockedAttempts > 0) {
+                visibility = View.VISIBLE
+                text = "${snapshot.sessionBlockedAttempts} blocked"
+            } else {
+                visibility = View.GONE
+            }
+        }
+
+        blockedBannerText?.apply {
+            if (blockedPackage.isNotBlank()) {
+                val appName = try {
+                    val info = appCtx.packageManager.getApplicationInfo(blockedPackage, 0)
+                    appCtx.packageManager.getApplicationLabel(info).toString()
+                } catch (_: PackageManager.NameNotFoundException) {
+                    blockedPackage.substringAfterLast('.')
+                }
+                text = "Blocked: $appName — stay locked in!"
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.GONE
+            }
+        }
+
+        sessionLabelText?.text = snapshot.label.ifBlank { "Deep Focus" }
+        timerDigitsText?.text = formatCountdownClock(snapshot.remainingSeconds)
+
+        val track = progressTrackView
+        val fill = progressFillView
+        if (track != null && fill != null) {
+            val totalSec = snapshot.plannedSeconds.coerceAtLeast(1)
+            val frac = ((totalSec - snapshot.remainingSeconds).toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+            track.post {
+                val w = track.width
+                if (w > 0) {
+                    val lp = fill.layoutParams
+                    lp.width = (w * frac).toInt().coerceAtLeast(dp(appCtx, 6))
+                    fill.layoutParams = lp
+                }
+            }
+        }
+    }
+
+    private fun makeSectionHeader(ctx: Context, title: String, color: Int): TextView =
+        TextView(ctx).apply {
+            text = title
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            letterSpacing = 0.09f
+        }
+
+    private fun makeActionButton(
+        ctx: Context,
+        label: String,
+        bgColor: Int,
+        textColor: Int,
+        strokeColor: Int,
+        onClick: () -> Unit
+    ): TextView = TextView(ctx).apply {
+        text = label
+        setTextColor(textColor)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        setTypeface(Typeface.DEFAULT_BOLD)
+        gravity = Gravity.CENTER
+        isClickable = true
+        isFocusable = true
+        background = roundedBg(
+            fillColor = bgColor,
+            strokeColor = strokeColor,
+            strokePx = if (strokeColor == Color.TRANSPARENT) 0 else dp(ctx, 1).coerceAtLeast(2),
+            radiusPx = dp(ctx, 14).toFloat()
+        )
+        setOnClickListener { onClick() }
+    }
+
+    private fun makeAppTile(
+        ctx: Context,
+        title: String,
+        packageName: String?,
+        fallbackText: String,
+        accentColor: Int,
+        onClick: () -> Unit
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        isClickable = true
+        isFocusable = true
+        setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 10))
+        background = roundedBg(
+            fillColor = Color.parseColor("#141F35"),
+            strokeColor = Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+            strokePx = dp(ctx, 1),
+            radiusPx = dp(ctx, 14).toFloat()
+        )
+
+        val drawable = if (!packageName.isNullOrBlank()) {
+            try {
+                ctx.packageManager.getApplicationIcon(packageName)
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+
+        if (drawable != null) {
+            addView(
+                ImageView(ctx).apply {
+                    setImageDrawable(drawable)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 32), dp(ctx, 32))
+                }
+            )
+        } else {
+            addView(
+                TextView(ctx).apply {
+                    text = fallbackText
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 32), dp(ctx, 32))
+                    background = roundedBg(
+                        fillColor = Color.argb(45, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+                        strokeColor = Color.TRANSPARENT,
+                        strokePx = 0,
+                        radiusPx = dp(ctx, 10).toFloat()
+                    )
+                }
+            )
+        }
+
+        addView(
+            TextView(ctx).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(Typeface.DEFAULT_BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(ctx, 6) }
+            }
+        )
+
+        setOnClickListener { onClick() }
+    }
+
+    private fun roundedBg(
+        fillColor: Int,
+        strokeColor: Int,
+        strokePx: Int,
+        radiusPx: Float
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusPx
+        setColor(fillColor)
+        if (strokePx > 0 && strokeColor != Color.TRANSPARENT) {
+            setStroke(strokePx, strokeColor)
+        }
+    }
+
+    private fun dp(ctx: Context, value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            ctx.resources.displayMetrics
+        ).toInt()
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+}

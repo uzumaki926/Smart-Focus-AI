@@ -211,9 +211,11 @@ internal fun FocusHubPage(
     }
 
     fun requestStartFocus() {
-        val enabledNow = AccessibilityHelper.isEnabled(context)
-        shieldEnabled = enabledNow
-        if (enabledNow) {
+        val a11yNow = AccessibilityHelper.isEnabled(context)
+        val overlayNow = AccessibilityHelper.hasOverlayPermission(context)
+        shieldEnabled = a11yNow
+        if (overlayNow || a11yNow) {
+            // Start locked immediately as soon as either Instant Lock Overlay OR Accessibility is active!
             startFocusSession(withBlocking = true)
         } else {
             pendingStartAfterPermission = true
@@ -265,25 +267,34 @@ internal fun FocusHubPage(
     }
 
     var overlayEnabled by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
+    var usageAccessEnabled by remember { mutableStateOf(DigitalWellbeingUsage.hasUsageAccess(context)) }
+    var isScreenPinned by remember { mutableStateOf(MainActivity.isScreenPinned(context)) }
     val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
 
-    // Re-check Accessibility & overlay permissions immediately when returning from Android Settings
+    // Re-check Overlay, Usage Access, and Accessibility permissions immediately when returning from Settings
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val enabledNow = AccessibilityHelper.isEnabled(context)
+        val overlayNow = AccessibilityHelper.hasOverlayPermission(context)
+        val usageNow = DigitalWellbeingUsage.hasUsageAccess(context)
         shieldEnabled = enabledNow
-        overlayEnabled = AccessibilityHelper.hasOverlayPermission(context)
-        if (enabledNow && snapshot.isActive && !snapshot.blockingEnabled) {
+        overlayEnabled = overlayNow
+        usageAccessEnabled = usageNow
+        isScreenPinned = MainActivity.isScreenPinned(context)
+        if ((overlayNow || enabledNow) && snapshot.isActive && !snapshot.blockingEnabled) {
             FocusSessionStore.enableBlockingForActiveSession(context, blockedEstimatedCount)
         }
         syncFromStore()
-        if (enabledNow && pendingStartAfterPermission && subScreen == FocusSubScreen.A11Y_INTRO) {
-            if (snapshot.isActive && snapshot.isPaused) {
-                FocusTimerService.resume(context)
-                pendingStartAfterPermission = false
-                subScreen = FocusSubScreen.TIMER
-                syncFromStore()
-            } else {
-                startFocusSession(withBlocking = true)
+        if ((overlayNow || enabledNow) && pendingStartAfterPermission && subScreen == FocusSubScreen.A11Y_INTRO) {
+            // If user already allowed Overlay + Usage (or Accessibility), auto-start right away
+            if (enabledNow || (overlayNow && usageNow)) {
+                if (snapshot.isActive && snapshot.isPaused) {
+                    FocusTimerService.resume(context)
+                    pendingStartAfterPermission = false
+                    subScreen = FocusSubScreen.TIMER
+                    syncFromStore()
+                } else {
+                    startFocusSession(withBlocking = true)
+                }
             }
         }
     }
@@ -292,19 +303,11 @@ internal fun FocusHubPage(
     LaunchedEffect(Unit) {
         while (true) {
             syncFromStore()
+            isScreenPinned = MainActivity.isScreenPinned(context)
             if (subScreen == FocusSubScreen.A11Y_INTRO || subScreen == FocusSubScreen.A11Y_DISABLE) {
-                val enabledNow = AccessibilityHelper.isEnabled(context)
-                shieldEnabled = enabledNow
-                if (enabledNow && pendingStartAfterPermission && subScreen == FocusSubScreen.A11Y_INTRO) {
-                    if (snapshot.isActive && snapshot.isPaused) {
-                        FocusTimerService.resume(context)
-                        pendingStartAfterPermission = false
-                        subScreen = FocusSubScreen.TIMER
-                        syncFromStore()
-                    } else {
-                        startFocusSession(withBlocking = true)
-                    }
-                }
+                shieldEnabled = AccessibilityHelper.isEnabled(context)
+                overlayEnabled = AccessibilityHelper.hasOverlayPermission(context)
+                usageAccessEnabled = DigitalWellbeingUsage.hasUsageAccess(context)
             }
             delay(500L)
         }
@@ -342,8 +345,15 @@ internal fun FocusHubPage(
                 onOpenAppInfo = { AccessibilityHelper.openAppInfoSettings(context) },
                 onVerifyNow = {
                     val enabledNow = AccessibilityHelper.isEnabled(context)
+                    val overlayNow = AccessibilityHelper.hasOverlayPermission(context)
+                    val usageNow = DigitalWellbeingUsage.hasUsageAccess(context)
                     shieldEnabled = enabledNow
-                    if (enabledNow) {
+                    overlayEnabled = overlayNow
+                    usageAccessEnabled = usageNow
+                    if (overlayNow || enabledNow) {
+                        if (snapshot.isActive && !snapshot.blockingEnabled) {
+                            FocusSessionStore.enableBlockingForActiveSession(context, blockedEstimatedCount)
+                        }
                         if (pendingStartAfterPermission) {
                             if (snapshot.isActive && snapshot.isPaused) {
                                 FocusTimerService.resume(context)
@@ -358,7 +368,7 @@ internal fun FocusHubPage(
                         }
                     } else {
                         permissionWarning =
-                            "Smart Focus AI App Shield is not active yet. Enable it under Android Accessibility → Installed apps, then tap Verify again."
+                            "Allow “Display over other apps” (Step 1 — 1 tap, no restriction) OR Accessibility Shield so Home & Recents stay locked."
                     }
                 },
                 onStartTimerOnly = {
@@ -569,17 +579,24 @@ internal fun FocusHubPage(
 
             Spacer(Modifier.weight(1f))
 
+            val lockPillLabel = when {
+                overlayEnabled && (shieldEnabled || usageAccessEnabled) -> "Max Lock"
+                overlayEnabled -> "Screen Lock"
+                shieldEnabled -> "Shield On"
+                else -> "Setup Lock"
+            }
+            val lockPillColor = when {
+                overlayEnabled && (shieldEnabled || usageAccessEnabled) -> FocusPalette.Emerald
+                overlayEnabled || shieldEnabled -> FocusPalette.Cyan
+                else -> FocusPalette.Amber
+            }
             StatusBadgePill(
-                label = if (shieldEnabled) "Shield On" else "Shield Off",
-                dotColor = if (shieldEnabled) FocusPalette.Emerald else FocusPalette.Amber,
+                label = lockPillLabel,
+                dotColor = lockPillColor,
                 modifier = Modifier.clickable {
                     pendingStartAfterPermission = false
                     permissionWarning = ""
-                    if (shieldEnabled) {
-                        navigateTo(FocusSubScreen.A11Y_DISABLE)
-                    } else {
-                        navigateTo(FocusSubScreen.A11Y_INTRO)
-                    }
+                    navigateTo(FocusSubScreen.A11Y_INTRO)
                 }
             )
 
@@ -650,17 +667,16 @@ internal fun FocusHubPage(
             }
         }
 
-        // Subtle nudge banner if running in Timer-Only mode (no blocking)
-        if (snapshot.isActive && !snapshot.blockingEnabled) {
+        // Subtle nudge banner if running without Overlay or Accessibility lock enabled
+        if (snapshot.isActive && !overlayEnabled && !shieldEnabled) {
             Surface(
-                color = FocusPalette.Amber.copy(alpha = 0.1f),
+                color = FocusPalette.Amber.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.48f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
-                        pendingStartAfterPermission = false
-                        navigateTo(FocusSubScreen.A11Y_INTRO)
+                        AccessibilityHelper.openOverlaySettings(context)
                     }
             ) {
                 Row(
@@ -670,9 +686,10 @@ internal fun FocusHubPage(
                 ) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = FocusPalette.Amber, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "Timer-only mode — App Shield is off. Tap to set up blocking.",
+                        text = "Back is locked. Tap here (1 tap) to allow Screen Lock Overlay so Home & Recents stay blocked too.",
                         color = FocusPalette.Amber,
                         fontSize = 11.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1183,86 +1200,155 @@ internal fun FocusHubPage(
             }
         }
 
-        // Live lock-reliability alerts when a Focus session is actively running
-        if (isRunning && (!shieldEnabled || !snapshot.blockingEnabled)) {
-            Surface(
-                color = FocusPalette.Amber.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth()
+        // Compact 1-tap Screen Pinning bar during active sessions (native Android OS lock for Home & Recents)
+        if (isRunning || isPaused) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Surface(
+                    color = if (overlayEnabled) FocusPalette.Emerald.copy(alpha = 0.12f) else FocusPalette.Amber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (overlayEnabled) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Amber.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            if (!overlayEnabled) {
+                                AccessibilityHelper.openOverlaySettings(context)
+                            } else if (!usageAccessEnabled && !shieldEnabled) {
+                                AccessibilityHelper.openUsageAccessSettingsSafe(context)
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Instant Focus Screen Lock is active (Back, Home & Recents locked).",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Shield,
-                        contentDescription = null,
-                        tint = FocusPalette.Amber,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "App Lock is OFF (Timer Only)",
-                            color = FocusPalette.Amber,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (overlayEnabled) FocusPalette.Emerald else FocusPalette.Amber,
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Enable Accessibility Shield so other apps & Home stay blocked.",
-                            color = FocusPalette.TextSecondary,
+                            text = when {
+                                overlayEnabled && (usageAccessEnabled || shieldEnabled) -> "Full Lock Active"
+                                overlayEnabled -> "Enable Auto Re-Lock"
+                                else -> "Tap: Lock Home/Recents"
+                            },
+                            color = if (overlayEnabled) FocusPalette.Emerald else FocusPalette.Amber,
                             fontSize = 11.sp,
-                            lineHeight = 15.sp
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Button(
-                        onClick = {
-                            pendingStartAfterPermission = false
-                            permissionWarning = ""
-                            navigateTo(FocusSubScreen.A11Y_INTRO)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FocusPalette.Amber,
-                            contentColor = Color.Black
-                        )
+                }
+
+                Surface(
+                    color = if (isScreenPinned) FocusPalette.Violet.copy(alpha = 0.2f) else FocusPalette.Surface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isScreenPinned) FocusPalette.Violet.copy(alpha = 0.7f) else FocusPalette.BorderStrong
+                    ),
+                    modifier = Modifier.clickable {
+                        if (isScreenPinned) {
+                            if (snapshot.strictMode) {
+                                Toast.makeText(context, "Strict Mode — unpins automatically when timer ends.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
+                                isScreenPinned = false
+                            }
+                        } else {
+                            if (MainActivity.requestScreenPin(context)) {
+                                isScreenPinned = true
+                            }
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text("Turn On", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = if (isScreenPinned) FocusPalette.Violet else FocusPalette.Cyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isScreenPinned) "Pinned ✓" else "Pin Screen",
+                            color = if (isScreenPinned) FocusPalette.Violet else FocusPalette.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
-        } else if (!isRunning && !isPaused && shieldEnabled && !overlayEnabled) {
+        }
+
+        // Idle lock-readiness nudge so user can arm instant Home/Recents lock in 1 tap before starting
+        if (!isRunning && !isPaused && (!overlayEnabled || (!usageAccessEnabled && !shieldEnabled))) {
             Surface(
-                color = FocusPalette.Cyan.copy(alpha = 0.09f),
+                color = if (!overlayEnabled) FocusPalette.Amber.copy(alpha = 0.11f) else FocusPalette.Cyan.copy(alpha = 0.09f),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.35f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (!overlayEnabled) FocusPalette.Amber.copy(alpha = 0.45f) else FocusPalette.Cyan.copy(alpha = 0.35f)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = null,
-                        tint = FocusPalette.Cyan,
-                        modifier = Modifier.size(16.dp)
+                        tint = if (!overlayEnabled) FocusPalette.Amber else FocusPalette.Cyan,
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
-                        text = "Tip: Allow “Display over other apps” for instant screen lock on Xiaomi/Realme/Samsung.",
+                        text = if (!overlayEnabled) {
+                            "Allow “Display over other apps” (1 tap) so Home & Recents never exit Focus Timer."
+                        } else {
+                            "Allow “Usage access” (1 tap) to auto re-lock after exiting Phone or Study Slots."
+                        },
                         color = FocusPalette.TextSecondary,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        onClick = { AccessibilityHelper.openOverlaySettings(context) },
+                        onClick = {
+                            if (!overlayEnabled) {
+                                AccessibilityHelper.openOverlaySettings(context)
+                            } else {
+                                AccessibilityHelper.openUsageAccessSettingsSafe(context)
+                            }
+                        },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text("Allow", color = FocusPalette.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Allow",
+                            color = if (!overlayEnabled) FocusPalette.Amber else FocusPalette.Cyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }

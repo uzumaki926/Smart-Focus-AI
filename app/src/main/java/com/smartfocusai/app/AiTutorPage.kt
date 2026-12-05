@@ -1228,6 +1228,7 @@ fun AiTutorPage(
 
                                 Button(
                                     onClick = {
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
                                         FocusSessionStore.markAllowedExternalLaunch()
                                         documentLauncher.launch(
                                             arrayOf(
@@ -2566,6 +2567,7 @@ fun AiTutorPage(
                                     leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = accent) },
                                     onClick = {
                                         showAttachmentMenu = false
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
                                         FocusSessionStore.markAllowedExternalLaunch()
                                         cameraLauncher.launch(null)
                                     }
@@ -2575,6 +2577,7 @@ fun AiTutorPage(
                                     leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = FocusPalette.Blue) },
                                     onClick = {
                                         showAttachmentMenu = false
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
                                         FocusSessionStore.markAllowedExternalLaunch()
                                         photoLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -2586,6 +2589,7 @@ fun AiTutorPage(
                                     leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink) },
                                     onClick = {
                                         showAttachmentMenu = false
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
                                         FocusSessionStore.markAllowedExternalLaunch()
                                         documentLauncher.launch(
                                             arrayOf(

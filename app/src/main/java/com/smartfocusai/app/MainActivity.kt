@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -11,13 +12,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import java.lang.ref.WeakReference
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -134,15 +138,123 @@ class MainActivity : ComponentActivity() {
     companion object {
         @Volatile
         private var splashShownInProcess = false
+
+        @Volatile
+        var isForeground: Boolean = false
+            private set
+
+        @Volatile
+        var lastKnownTaskId: Int = -1
+            private set
+
+        @Volatile
+        private var activeRef: WeakReference<MainActivity>? = null
+
+        @Volatile
+        private var shouldRepinOnResume: Boolean = false
+
+        fun isScreenPinned(context: Context): Boolean = try {
+            val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am != null && am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+        } catch (_: Exception) {
+            false
+        }
+
+        fun requestScreenPin(context: Context): Boolean {
+            val act = activeRef?.get() ?: return false
+            return try {
+                act.startLockTask()
+                true
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    "Enable “App pinning” in Android Security settings or allow Lock Overlay.",
+                    Toast.LENGTH_LONG
+                ).show()
+                false
+            }
+        }
+
+        fun releaseScreenPinIfActive(forAllowedLaunch: Boolean) {
+            val act = activeRef?.get() ?: return
+            try {
+                val pinned = isScreenPinned(act)
+                if (pinned) {
+                    shouldRepinOnResume = forAllowedLaunch
+                    act.stopLockTask()
+                } else if (!forAllowedLaunch) {
+                    shouldRepinOnResume = false
+                }
+            } catch (_: Exception) {
+                if (!forAllowedLaunch) shouldRepinOnResume = false
+            }
+        }
     }
 
     private var requestedTabState by mutableStateOf("Focus")
     private var requestedTabNonce by mutableIntStateOf(0)
     private var externalPresetState by mutableStateOf<FocusPresetRequest?>(null)
     private val lockHandler = Handler(Looper.getMainLooper())
-    private val snapBackRunnable = Runnable {
-        if (FocusSessionStore.shouldBlockAppsNow(applicationContext)) {
-            FocusTimerService.bringFocusTimerToFront(applicationContext)
+    private val snapBackDelaysMs = longArrayOf(0L, 140L, 550L, 1250L)
+    private val activeSnapRunnables = mutableListOf<Runnable>()
+
+    private val hardBackBlockCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            Toast.makeText(
+                this@MainActivity,
+                "Focus screen locked — tap End on screen to stop the timer.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private val sessionPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        lockHandler.post {
+            hardBackBlockCallback.isEnabled = FocusSessionStore.isFocusScreenLocked(applicationContext)
+        }
+    }
+
+    private fun isDeviceInteractive(): Boolean = try {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isInteractive != false
+    } catch (_: Exception) {
+        true
+    }
+
+    private fun cancelSnapBacks() {
+        activeSnapRunnables.forEach { lockHandler.removeCallbacks(it) }
+        activeSnapRunnables.clear()
+    }
+
+    private fun engageInstantFocusLock() {
+        val appCtx = applicationContext
+        val snap = FocusSessionStore.getSnapshot(appCtx)
+        if (!snap.isActive || snap.remainingMs <= 0L) return
+
+        // Layer 1 (0 ms, immune to Android 5s Home cooldown & BAL blocks): full-screen WindowManager overlay
+        FocusOverlayLockManager.showFullScreenLock(appCtx, snap)
+
+        // Layer 2: pull MainActivity task straight back to the foreground with retries
+        cancelSnapBacks()
+        snapBackDelaysMs.forEach { delayMs ->
+            val r = Runnable {
+                if (!isForeground &&
+                    isDeviceInteractive() &&
+                    FocusSessionStore.isFocusScreenLocked(appCtx) &&
+                    !FocusSessionStore.hasActiveAllowedExternalSession() &&
+                    !FocusSessionStore.isPermissionSetupInProgress()
+                ) {
+                    val latest = FocusSessionStore.getSnapshot(appCtx)
+                    FocusOverlayLockManager.showFullScreenLock(appCtx, latest)
+                    FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
+                }
+            }
+            activeSnapRunnables.add(r)
+            if (delayMs == 0L) {
+                r.run()
+            } else {
+                lockHandler.postDelayed(r, delayMs)
+            }
         }
     }
 
@@ -156,6 +268,15 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+
+        activeRef = WeakReference(this)
+        lastKnownTaskId = taskId
+
+        // Registered BEFORE setContent so inner Compose BackHandlers (AI Tutor, sub-screens) run first,
+        // and any Back press reaching the root Focus screen is synchronously blocked (including Android 14/15 predictive back).
+        hardBackBlockCallback.isEnabled = FocusSessionStore.isFocusScreenLocked(applicationContext)
+        onBackPressedDispatcher.addCallback(this, hardBackBlockCallback)
+        FocusSessionStore.registerListener(applicationContext, sessionPrefListener)
 
         requestNotificationPermissionOnce()
         handleNavigationIntent(intent)
@@ -174,24 +295,60 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        lockHandler.removeCallbacks(snapBackRunnable)
+        activeRef = WeakReference(this)
+        isForeground = true
+        lastKnownTaskId = taskId
+        cancelSnapBacks()
+        FocusSessionStore.clearAllowedExternalSession()
+        FocusOverlayLockManager.hideAll(applicationContext)
+
+        val lockedNow = FocusSessionStore.isFocusScreenLocked(applicationContext)
+        hardBackBlockCallback.isEnabled = lockedNow
+        if (lockedNow && shouldRepinOnResume) {
+            shouldRepinOnResume = false
+            runCatching { startLockTask() }
+        } else if (!lockedNow) {
+            shouldRepinOnResume = false
+        }
+    }
+
+    override fun onPause() {
+        isForeground = false
+        super.onPause()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // If user presses Home / Recents while a Focus Lock session is actively running
-        // (and did NOT intentionally open Phone, SMS, Contacts, a Study Slot, or a picker),
-        // pull the Focus Timer screen right back to the foreground.
-        if (FocusSessionStore.shouldBlockAppsNow(applicationContext) &&
-            !FocusSessionStore.consumeAllowedExternalLaunch()
+        // Fires immediately when user taps Home or Recents (or switches via gesture).
+        if (!isDeviceInteractive() || isChangingConfigurations) return
+        if (FocusSessionStore.isFocusScreenLocked(applicationContext) &&
+            !FocusSessionStore.consumeAllowedExternalLaunch() &&
+            !FocusSessionStore.hasActiveAllowedExternalSession() &&
+            !FocusSessionStore.isPermissionSetupInProgress()
         ) {
-            lockHandler.removeCallbacks(snapBackRunnable)
-            lockHandler.postDelayed(snapBackRunnable, 120L)
+            engageInstantFocusLock()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Backup safety net for gesture Recents swipe-up, notification-shade app launch, or split-screen
+        // where some Android ROMs skip onUserLeaveHint().
+        if (!isDeviceInteractive() || isChangingConfigurations || FocusBlockActivity.isForeground) return
+        if (FocusSessionStore.isFocusScreenLocked(applicationContext) &&
+            !FocusSessionStore.hasActiveAllowedExternalSession() &&
+            !FocusSessionStore.isPermissionSetupInProgress()
+        ) {
+            engageInstantFocusLock()
         }
     }
 
     override fun onDestroy() {
-        lockHandler.removeCallbacks(snapBackRunnable)
+        cancelSnapBacks()
+        FocusSessionStore.unregisterListener(applicationContext, sessionPrefListener)
+        if (activeRef?.get() === this) {
+            activeRef = null
+        }
         super.onDestroy()
     }
 
@@ -390,16 +547,16 @@ fun SmartFocusApp(
     }
 
     var isFocusLocked by remember {
-        mutableStateOf(FocusSessionStore.shouldBlockAppsNow(context))
+        mutableStateOf(FocusSessionStore.isFocusScreenLocked(context))
     }
     LaunchedEffect(Unit) {
         while (true) {
-            val activeLocked = FocusSessionStore.shouldBlockAppsNow(context)
+            val activeLocked = FocusSessionStore.isFocusScreenLocked(context)
             isFocusLocked = activeLocked
             if (activeLocked && selectedPage != "Focus" && selectedPage != "AI Tutor") {
                 selectedPage = "Focus"
             }
-            delay(500L)
+            delay(250L)
         }
     }
 
@@ -407,11 +564,11 @@ fun SmartFocusApp(
         selectedPage = "Focus"
     }
 
-    // Prevent hardware Back button from closing or minimizing the timer while Focus session runs
+    // Prevent hardware Back / gesture Back from closing or minimizing the timer while ANY Focus session is active
     BackHandler(enabled = selectedPage == "Focus" && isFocusLocked) {
         Toast.makeText(
             context,
-            "Focus Lock active — use End on screen to stop the timer.",
+            "Focus screen locked — tap End on screen to stop the timer.",
             Toast.LENGTH_SHORT
         ).show()
     }

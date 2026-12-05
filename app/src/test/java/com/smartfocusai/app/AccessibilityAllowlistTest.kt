@@ -82,6 +82,10 @@ class AccessibilityAllowlistTest {
             "com.miui.home",
             "com.realme.launcher",
             "com.bbk.launcher2",
+            "com.vivo.launcher",
+            "com.vivo.upslide",
+            "com.iqoo.launcher",
+            "com.transsion.hilauncher",
             "com.custom.oem.launcher"
         )
         launchers.forEach { pkg ->

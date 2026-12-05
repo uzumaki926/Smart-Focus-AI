@@ -281,5 +281,56 @@ class FocusSessionStoreTest {
         // Expired launch returns false
         FocusSessionStore.markAllowedExternalLaunch(nowRealtimeMs = 20_000L)
         assertFalse(FocusSessionStore.consumeAllowedExternalLaunch(windowMs = 3_500L, nowRealtimeMs = 25_000L))
+        FocusSessionStore.clearAllowedExternalSession()
+    }
+
+    @Test
+    fun focusScreenStaysLockedAcrossTimerOnlyAndPausedUntilEndedOrExpired() {
+        val prefs = InMemorySharedPreferences()
+        val wall = 1_700_000_000_000L
+        val rt = 50_000L
+
+        assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall, nowRealtimeMs = rt))
+
+        // Even started with blockingEnabled = false (Timer-Only), Back/Screen Lock remains active
+        FocusSessionStore.startSession(
+            prefs = prefs,
+            durationMinutes = 10,
+            label = "Study",
+            blockMode = FocusBlockMode.ALLOWLIST_SLOTS,
+            strictMode = false,
+            blockingEnabled = false,
+            blockedAppsCount = 0,
+            nowWallMs = wall,
+            nowRealtimeMs = rt
+        )
+        assertTrue(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 1_000L, nowRealtimeMs = rt + 1_000L))
+
+        // Pausing must NOT unlock Back/Home bypass
+        FocusSessionStore.pauseSession(prefs, nowWallMs = wall + 5_000L, nowRealtimeMs = rt + 5_000L)
+        assertTrue(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 6_000L, nowRealtimeMs = rt + 6_000L))
+
+        // Cancelling explicitly unlocks immediately
+        FocusSessionStore.cancelSession(prefs, nowWallMs = wall + 7_000L, nowRealtimeMs = rt + 7_000L)
+        assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 8_000L, nowRealtimeMs = rt + 8_000L))
+    }
+
+    @Test
+    fun tracksAllowedExternalSessionAndPermissionSetupGraceCleanly() {
+        FocusSessionStore.clearAllowedExternalSession()
+        assertFalse(FocusSessionStore.hasActiveAllowedExternalSession())
+        assertFalse(FocusSessionStore.isPermissionSetupInProgress(nowRealtimeMs = 1_000L))
+
+        FocusSessionStore.markAllowedExternalLaunch(
+            nowRealtimeMs = 10_000L,
+            packageName = "com.android.settings",
+            isPermissionSetup = true
+        )
+        assertTrue(FocusSessionStore.hasActiveAllowedExternalSession())
+        assertTrue(FocusSessionStore.isPermissionSetupInProgress(windowMs = 60_000L, nowRealtimeMs = 20_000L))
+        assertFalse(FocusSessionStore.isPermissionSetupInProgress(windowMs = 60_000L, nowRealtimeMs = 90_000L))
+
+        FocusSessionStore.clearAllowedExternalSession()
+        assertFalse(FocusSessionStore.hasActiveAllowedExternalSession())
     }
 }

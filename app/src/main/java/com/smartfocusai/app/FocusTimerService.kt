@@ -1,6 +1,8 @@
 package com.smartfocusai.app
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -14,9 +16,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -112,6 +116,9 @@ class FocusTimerService : Service() {
         fun exitSession(context: Context): Int {
             val appCtx = context.applicationContext
             val creditedMinutes = FocusSessionStore.cancelSession(appCtx)
+            FocusSessionStore.clearAllowedExternalSession()
+            FocusOverlayLockManager.hideAll(appCtx)
+            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
             cancelCompletionAlarm(appCtx)
             clearOngoingNotification(appCtx)
             appCtx.stopService(Intent(appCtx, FocusTimerService::class.java))
@@ -248,31 +255,67 @@ class FocusTimerService : Service() {
             )
         }
 
+        private fun buildBalAllowedOptionsBundle(): Bundle? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+            return try {
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         /**
          * Snaps the Focus Timer screen (MainActivity) back to the foreground when the user tries
          * to leave to Home or Recents during an active locked Focus session.
+         * Uses moveTaskToFront (REORDER_TASKS) + Android 14/15 BAL-allowed ActivityOptions +
+         * PendingIntent fallback for maximum OEM reliability.
          */
-        fun bringFocusTimerToFront(context: Context) {
+        fun bringFocusTimerToFront(context: Context, openTab: String = "Focus") {
             val appCtx = context.applicationContext
+            val taskId = MainActivity.lastKnownTaskId
+            if (openTab == "Focus" && taskId > 0) {
+                try {
+                    val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    am?.moveTaskToFront(taskId, ActivityManager.MOVE_TASK_WITH_HOME)
+                } catch (_: Exception) {
+                }
+            }
             val intent = Intent(appCtx, MainActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
                 )
-                putExtra("open_tab", "Focus")
+                putExtra("open_tab", openTab)
             }
+            val balOptions = buildBalAllowedOptionsBundle()
             try {
-                appCtx.startActivity(intent)
+                if (context !== appCtx && balOptions != null) {
+                    context.startActivity(intent, balOptions)
+                } else if (balOptions != null) {
+                    appCtx.startActivity(intent, balOptions)
+                } else {
+                    context.startActivity(intent)
+                }
             } catch (_: Exception) {
                 try {
-                    PendingIntent.getActivity(
+                    val pi = PendingIntent.getActivity(
                         appCtx,
-                        9101,
+                        if (openTab == "AI Tutor") 9102 else 9101,
                         intent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    ).send()
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && balOptions != null) {
+                        pi.send(appCtx, 0, null, null, null, null, balOptions)
+                    } else {
+                        pi.send()
+                    }
                 } catch (_: Exception) {
                 }
             }
@@ -288,15 +331,21 @@ class FocusTimerService : Service() {
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
                 )
                 putExtra(FocusBlockActivity.EXTRA_BLOCKED_PACKAGE, packageName)
                 putExtra(FocusBlockActivity.EXTRA_ATTEMPT_COUNT, attemptCount)
             }
+            val balOptions = buildBalAllowedOptionsBundle()
             try {
-                appCtx.startActivity(blockIntent)
+                if (balOptions != null) {
+                    context.startActivity(blockIntent, balOptions)
+                } else {
+                    context.startActivity(blockIntent)
+                }
             } catch (_: Exception) {
-                bringFocusTimerToFront(appCtx)
+                bringFocusTimerToFront(appCtx, "Focus")
             }
         }
     }
@@ -305,61 +354,156 @@ class FocusTimerService : Service() {
     private var inForeground = false
     private var lastWatchdogPkg: String? = null
     private var lastWatchdogActionRt: Long = 0L
+    private var lastKnownForegroundPkg: String = ""
+    private var lastKnownForegroundCls: String = ""
+    private var lastUsageScanWallMs: Long = 0L
+
+    private fun isDeviceScreenOn(): Boolean = try {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isInteractive != false
+    } catch (_: Exception) {
+        true
+    }
 
     private fun enforceForegroundWatchdog(snapshot: FocusSessionSnapshot) {
-        if (!snapshot.blockingEnabled) return
-        if (!DigitalWellbeingUsage.hasUsageAccess(this)) return
-        try {
-            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
-            val now = System.currentTimeMillis()
-            val events = usm.queryEvents(now - 15_000L, now) ?: return
-            val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                UsageEvents.Event.ACTIVITY_RESUMED
-            } else {
-                @Suppress("DEPRECATION")
-                UsageEvents.Event.MOVE_TO_FOREGROUND
+        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+            FocusOverlayLockManager.hideAll(this)
+            return
+        }
+        if (!isDeviceScreenOn()) return
+
+        // While MainActivity or FocusBlockActivity is genuinely in front, never cover it.
+        if (MainActivity.isForeground || FocusBlockActivity.isForeground) {
+            lastWatchdogPkg = null
+            lastKnownForegroundPkg = packageName
+            lastKnownForegroundCls = ""
+            if (FocusOverlayLockManager.isFullScreenShowing || FocusOverlayLockManager.isReturnPillShowing) {
+                FocusOverlayLockManager.hideAll(this)
             }
-            val event = UsageEvents.Event()
-            var latestPkg: String? = null
-            var latestCls = ""
-            var latestTs = 0L
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                if (event.eventType == resumedType && event.timeStamp >= latestTs) {
-                    latestTs = event.timeStamp
-                    latestPkg = event.packageName
-                    latestCls = event.className.orEmpty()
-                }
-            }
-            val pkg = latestPkg?.trim().orEmpty()
-            if (pkg.isEmpty()) return
-            val action = AccessibilityHelper.evaluatePackageDuringFocus(
-                context = this,
-                packageName = pkg,
-                className = latestCls,
-                blockMode = snapshot.blockMode
-            )
-            val nowRt = SystemClock.elapsedRealtime()
-            when (action) {
-                PackageLockAction.ALLOW -> {
-                    lastWatchdogPkg = null
-                }
-                PackageLockAction.RETURN_TO_TIMER -> {
-                    if (nowRt - lastWatchdogActionRt >= 900L) {
-                        lastWatchdogActionRt = nowRt
-                        lastWatchdogPkg = pkg
-                        bringFocusTimerToFront(this)
+            return
+        }
+
+        val hasOverlay = AccessibilityHelper.hasOverlayPermission(this)
+        val hasUsage = DigitalWellbeingUsage.hasUsageAccess(this)
+
+        // Case 1: Usage Access is granted — incrementally track exact foreground package forever.
+        if (hasUsage) {
+            try {
+                val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                if (usm != null) {
+                    val now = System.currentTimeMillis()
+                    val startMs = if (lastUsageScanWallMs > 0L) {
+                        (lastUsageScanWallMs - 1_500L).coerceAtLeast(now - 120_000L)
+                    } else {
+                        now - 30_000L
+                    }
+                    val events = usm.queryEvents(startMs, now)
+                    val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        UsageEvents.Event.ACTIVITY_RESUMED
+                    } else {
+                        @Suppress("DEPRECATION")
+                        UsageEvents.Event.MOVE_TO_FOREGROUND
+                    }
+                    val event = UsageEvents.Event()
+                    var latestTs = 0L
+                    var foundPkg: String? = null
+                    var foundCls = ""
+                    while (events != null && events.hasNextEvent()) {
+                        events.getNextEvent(event)
+                        if (event.eventType == resumedType && event.timeStamp >= latestTs) {
+                            latestTs = event.timeStamp
+                            foundPkg = event.packageName
+                            foundCls = event.className.orEmpty()
+                        }
+                    }
+                    lastUsageScanWallMs = now
+                    if (!foundPkg.isNullOrBlank()) {
+                        lastKnownForegroundPkg = foundPkg.trim()
+                        lastKnownForegroundCls = foundCls
                     }
                 }
-                PackageLockAction.BLOCK_WITH_SHIELD -> {
-                    if (lastWatchdogPkg != pkg || (nowRt - lastWatchdogActionRt) >= 1_800L) {
-                        lastWatchdogActionRt = nowRt
-                        lastWatchdogPkg = pkg
-                        launchBlockShield(this, pkg, snapshot.sessionBlockedAttempts.coerceAtLeast(1))
+            } catch (_: Exception) {
+            }
+
+            val pkg = lastKnownForegroundPkg
+            if (pkg.isNotEmpty()) {
+                if (FocusSessionStore.isPermissionSetupInProgress() &&
+                    (pkg == "com.android.settings" || pkg.contains("settings", ignoreCase = true))
+                ) {
+                    return
+                }
+                val action = AccessibilityHelper.evaluatePackageDuringFocus(
+                    context = this,
+                    packageName = pkg,
+                    className = lastKnownForegroundCls,
+                    blockMode = snapshot.blockMode
+                )
+                val nowRt = SystemClock.elapsedRealtime()
+                when (action) {
+                    PackageLockAction.ALLOW -> {
+                        lastWatchdogPkg = null
+                        if (pkg != packageName && !AccessibilityHelper.isSystemChromeOrIme(this, pkg) && hasOverlay) {
+                            FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
+                        }
+                    }
+                    PackageLockAction.RETURN_TO_TIMER -> {
+                        FocusSessionStore.clearAllowedExternalSession()
+                        if (hasOverlay) {
+                            FocusOverlayLockManager.showFullScreenLock(this, snapshot)
+                        }
+                        if (nowRt - lastWatchdogActionRt >= 1_200L) {
+                            lastWatchdogActionRt = nowRt
+                            lastWatchdogPkg = pkg
+                            bringFocusTimerToFront(this, "Focus")
+                        }
+                    }
+                    PackageLockAction.BLOCK_WITH_SHIELD -> {
+                        FocusSessionStore.clearAllowedExternalSession()
+                        if (lastWatchdogPkg != pkg || (nowRt - lastWatchdogActionRt) >= 1_800L) {
+                            val isNewAttempt = lastWatchdogPkg != pkg
+                            lastWatchdogActionRt = nowRt
+                            lastWatchdogPkg = pkg
+                            val attempts = if (isNewAttempt) {
+                                FocusSessionStore.recordBlockedAttempt(this, pkg)
+                            } else {
+                                snapshot.sessionBlockedAttempts.coerceAtLeast(1)
+                            }
+                            val fresh = FocusSessionStore.getSnapshot(this)
+                            if (hasOverlay) {
+                                FocusOverlayLockManager.showFullScreenLock(this, fresh, blockedPackage = pkg)
+                            } else {
+                                launchBlockShield(this, pkg, attempts)
+                            }
+                        } else if (hasOverlay && !FocusOverlayLockManager.isFullScreenShowing) {
+                            FocusOverlayLockManager.showFullScreenLock(this, snapshot, blockedPackage = pkg)
+                        }
                     }
                 }
+                return
             }
-        } catch (_: Exception) {
+        }
+
+        // Case 2: Overlay granted even WITHOUT Usage Access or Accessibility — keep full-screen lock up
+        // whenever user is outside Smart Focus AI and did NOT intentionally launch an allowed app.
+        if (hasOverlay) {
+            if (FocusSessionStore.isPermissionSetupInProgress()) return
+            if (FocusSessionStore.hasActiveAllowedExternalSession()) {
+                FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
+            } else if (!FocusOverlayLockManager.isFullScreenShowing) {
+                FocusOverlayLockManager.showFullScreenLock(this, snapshot)
+            }
+        }
+    }
+
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
+            if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+                FocusOverlayLockManager.hideAll(this@FocusTimerService)
+                return
+            }
+            enforceForegroundWatchdog(snapshot)
+            handler.postDelayed(this, 400L)
         }
     }
 
@@ -367,13 +511,23 @@ class FocusTimerService : Service() {
         override fun run() {
             val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
 
-            if (!snapshot.isActive || snapshot.isPaused) {
+            if (!snapshot.isActive) {
+                FocusOverlayLockManager.hideAll(this@FocusTimerService)
                 stopForegroundAndSelf()
+                return
+            }
+
+            if (snapshot.isPaused) {
+                FocusOverlayLockManager.updateIfVisible(this@FocusTimerService, snapshot)
+                stopForegroundAndSelf(keepOverlayIfLocked = true)
                 return
             }
 
             if (snapshot.remainingMs <= 0L) {
                 cancelCompletionAlarm(this@FocusTimerService)
+                FocusSessionStore.clearAllowedExternalSession()
+                FocusOverlayLockManager.hideAll(this@FocusTimerService)
+                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
                 val summary = FocusSessionStore.completeSession(this@FocusTimerService)
                 if (summary != null) {
                     showCompletionNotification(this@FocusTimerService, summary)
@@ -382,7 +536,7 @@ class FocusTimerService : Service() {
                 return
             }
 
-            enforceForegroundWatchdog(snapshot)
+            FocusOverlayLockManager.updateIfVisible(this@FocusTimerService, snapshot)
 
             if (canPostNotifications(this@FocusTimerService)) {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -417,14 +571,18 @@ class FocusTimerService : Service() {
                 }
                 enterForeground(buildOngoingNotification(snapshot))
                 scheduleCompletionAlarm(this, snapshot.remainingMs)
+                lastUsageScanWallMs = 0L
+                lastWatchdogPkg = null
                 handler.removeCallbacks(timerRunnable)
+                handler.removeCallbacks(watchdogRunnable)
                 handler.postDelayed(timerRunnable, 1000L)
+                handler.postDelayed(watchdogRunnable, 350L)
             }
 
             ACTION_PAUSE -> {
                 FocusSessionStore.pauseSession(this)
                 cancelCompletionAlarm(this)
-                stopForegroundAndSelf()
+                stopForegroundAndSelf(keepOverlayIfLocked = true)
                 return START_NOT_STICKY
             }
 
@@ -461,6 +619,9 @@ class FocusTimerService : Service() {
                     return START_NOT_STICKY
                 }
                 FocusSessionStore.cancelSession(this)
+                FocusSessionStore.clearAllowedExternalSession()
+                FocusOverlayLockManager.hideAll(this)
+                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
                 cancelCompletionAlarm(this)
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
@@ -485,8 +646,12 @@ class FocusTimerService : Service() {
         inForeground = true
     }
 
-    private fun stopForegroundAndSelf() {
+    private fun stopForegroundAndSelf(keepOverlayIfLocked: Boolean = false) {
         handler.removeCallbacks(timerRunnable)
+        handler.removeCallbacks(watchdogRunnable)
+        if (!keepOverlayIfLocked) {
+            FocusOverlayLockManager.hideAll(this)
+        }
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             inForeground = false

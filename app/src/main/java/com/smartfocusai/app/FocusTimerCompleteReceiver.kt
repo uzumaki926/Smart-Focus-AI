@@ -12,6 +12,9 @@ class FocusTimerCompleteReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val summary = FocusSessionStore.reconcileIfExpired(context)
         if (summary != null) {
+            FocusSessionStore.clearAllowedExternalSession()
+            FocusOverlayLockManager.hideAll(context)
+            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
             FocusTimerService.showCompletionNotification(context, summary)
             context.applicationContext.stopService(
                 Intent(context.applicationContext, FocusTimerService::class.java)

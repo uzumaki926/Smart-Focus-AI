@@ -80,6 +80,34 @@ class FocusBlockActivity : ComponentActivity() {
         const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
         const val EXTRA_ATTEMPT_COUNT = "extra_attempt_count"
         const val EXTRA_PREVIEW_MODE = "extra_preview_mode"
+
+        @Volatile
+        var isForeground: Boolean = false
+            private set
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isForeground = true
+        FocusOverlayLockManager.hideAll(applicationContext)
+    }
+
+    override fun onPause() {
+        isForeground = false
+        super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!previewModeState &&
+            FocusSessionStore.isFocusScreenLocked(applicationContext) &&
+            !FocusSessionStore.hasActiveAllowedExternalSession() &&
+            !FocusSessionStore.isPermissionSetupInProgress()
+        ) {
+            val snap = FocusSessionStore.getSnapshot(applicationContext)
+            FocusOverlayLockManager.showFullScreenLock(applicationContext, snap, blockedPackageState)
+            FocusTimerService.bringFocusTimerToFront(applicationContext, "Focus")
+        }
     }
 
     private var blockedPackageState by mutableStateOf("")

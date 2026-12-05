@@ -1,7 +1,7 @@
 package com.smartfocusai.app
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 
@@ -28,10 +28,16 @@ class AppBlockerService : AccessibilityService() {
             return
         }
 
-        val packageName = event.packageName?.toString()?.trim().orEmpty()
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return
+
+        val rawPkg = event.packageName?.toString()?.trim().orEmpty()
+        val packageName = rawPkg.ifEmpty {
+            runCatching { rootInActiveWindow?.packageName?.toString()?.trim().orEmpty() }.getOrDefault("")
+        }
         if (packageName.isEmpty()) return
 
-        // Skip transient overlays such as toasts, tooltips, and input-method windows.
+        // Skip transient overlays such as toasts, tooltips, volume HUD, and input-method windows.
         val className = event.className?.toString().orEmpty()
         if (className.endsWith("Toast\$TN") ||
             className.contains("InputMethod", ignoreCase = true) ||
@@ -44,44 +50,66 @@ class AppBlockerService : AccessibilityService() {
         // Auto-complete cleanly if the session expired before the service timer ticked.
         val expiredSummary = FocusSessionStore.reconcileIfExpired(this)
         if (expiredSummary != null) {
+            FocusOverlayLockManager.hideAll(this)
             FocusTimerService.showCompletionNotification(this, expiredSummary)
             lastBlockedPackage = null
             return
         }
 
-        if (!FocusSessionStore.shouldBlockAppsNow(this)) {
+        if (!FocusSessionStore.isFocusScreenLocked(this)) {
             lastBlockedPackage = null
             return
         }
 
-        val blockMode = FocusSessionStore.getCurrentBlockMode(this)
+        // Allow Android Settings temporarily ONLY while user explicitly tapped our setup button
+        // to grant a missing lock permission (Overlay / Usage Access).
+        if (FocusSessionStore.isPermissionSetupInProgress() &&
+            (packageName == "com.android.settings" || packageName.contains("settings", ignoreCase = true))
+        ) {
+            return
+        }
+
+        val snapshot = FocusSessionStore.getSnapshot(this)
         val action = AccessibilityHelper.evaluatePackageDuringFocus(
             context = this,
             packageName = packageName,
             className = className,
-            blockMode = blockMode
+            blockMode = snapshot.blockMode
         )
 
         val nowRt = SystemClock.elapsedRealtime()
         when (action) {
             PackageLockAction.ALLOW -> {
-                // Reset debounce when user enters our app or an allowed app (Phone/SMS/Contacts/Slot)
-                // so bouncing right back to a blocked app triggers immediately without a loophole.
-                if (packageName != "com.android.systemui" && packageName != "android") {
+                if (packageName == this.packageName) {
                     lastBlockedPackage = null
+                    // Keep overlay visible only if MainActivity/FocusBlockActivity are NOT actually showing
+                    if (MainActivity.isForeground || FocusBlockActivity.isForeground) {
+                        FocusOverlayLockManager.hideAll(this)
+                    }
+                } else if (!AccessibilityHelper.isSystemChromeOrIme(this, packageName)) {
+                    // User entered an allowed external app (Phone, SMS, Contacts, or Study Slot)
+                    lastBlockedPackage = null
+                    FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
                 }
             }
 
             PackageLockAction.RETURN_TO_TIMER -> {
-                // User pressed Home or opened Recents/Overview — snap directly back to Focus Timer!
+                // User pressed Home or opened Recents/Overview — lock screen immediately!
                 lastBlockedPackage = null
-                if ((nowRt - lastTimerSnapRealtimeMs) < 350L) return
+                FocusSessionStore.clearAllowedExternalSession()
+                FocusOverlayLockManager.showFullScreenLock(this, snapshot)
+                if ((nowRt - lastTimerSnapRealtimeMs) < 300L) return
                 lastTimerSnapRealtimeMs = nowRt
-                FocusTimerService.bringFocusTimerToFront(this)
+                if (PackageAllowlistPolicy.isRecentsWindow(packageName, className)) {
+                    runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                }
+                FocusTimerService.bringFocusTimerToFront(this, "Focus")
             }
 
             PackageLockAction.BLOCK_WITH_SHIELD -> {
-                if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 900L) {
+                FocusSessionStore.clearAllowedExternalSession()
+                FocusOverlayLockManager.showFullScreenLock(this, snapshot, blockedPackage = packageName)
+                if (lastBlockedPackage == packageName && (nowRt - lastBlockedRealtimeMs) < 850L) {
                     return
                 }
                 lastBlockedPackage = packageName
@@ -89,6 +117,11 @@ class AppBlockerService : AccessibilityService() {
 
                 val attemptCount = FocusSessionStore.recordBlockedAttempt(this, packageName)
                 FocusTimerService.refreshNotificationIfRunning(this)
+                FocusOverlayLockManager.showFullScreenLock(
+                    this,
+                    FocusSessionStore.getSnapshot(this),
+                    blockedPackage = packageName
+                )
                 FocusTimerService.launchBlockShield(this, packageName, attemptCount)
             }
         }

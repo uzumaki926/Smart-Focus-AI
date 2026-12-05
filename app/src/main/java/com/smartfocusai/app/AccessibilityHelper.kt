@@ -107,25 +107,37 @@ internal object PackageAllowlistPolicy {
         "com.google.android.apps.nexuslauncher",
         "com.android.launcher",
         "com.sec.android.app.launcher",
+        "com.sec.android.app.easylauncher",
         "com.miui.home",
         "com.mi.android.globallauncher",
+        "com.poco.launcher",
         "com.oneplus.launcher",
         "com.oppo.launcher",
         "com.oplus.launcher",
         "com.realme.launcher",
         "com.bbk.launcher",
+        "com.vivo.launcher",
+        "com.vivo.upslide",
+        "com.iqoo.launcher",
         "com.nothing.launcher",
         "com.motorola.launcher",
+        "com.transsion.launcher",
         "com.transsion.hilauncher",
         "com.transsion.XOSLauncher",
+        "com.transsion.itel.launcher",
         "com.huawei.android.launcher",
         "com.hihonor.android.launcher",
+        "com.asus.launcher",
+        "com.lenovo.launcher",
+        "com.zui.launcher",
+        "com.sonyericsson.home",
+        "com.lge.launcher",
+        "com.hmdglobal.launcher",
         "com.teslacoilsw.launcher",
         "ch.deletescape.lawnchair",
         "app.lawnchair",
         "com.microsoft.launcher",
-        "bitpit.launcher",
-        "com.poco.launcher"
+        "bitpit.launcher"
     )
 
     fun isRecentsWindow(packageName: String, className: String): Boolean {
@@ -134,6 +146,10 @@ internal object PackageAllowlistPolicy {
         return lower.contains("recentsactivity") ||
             lower.contains("fallbackrecents") ||
             lower.contains("overviewactivity") ||
+            lower.contains("recentsview") ||
+            lower.contains("recentspanel") ||
+            lower.contains("taskswitcher") ||
+            lower.contains("appswitcher") ||
             (packageName == "com.android.systemui" && lower.contains("recents"))
     }
 
@@ -264,8 +280,37 @@ object AccessibilityHelper {
         false
     }
 
+    /** True when at least one hard screen-lock mechanism (Overlay or Accessibility) is granted. */
+    fun hasAnyHardLockPermission(context: Context): Boolean =
+        hasOverlayPermission(context) || isEnabled(context)
+
+    /** True when a transient system/IME package should NOT hide or show the return pill by itself. */
+    fun isSystemChromeOrIme(context: Context, packageName: String): Boolean {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || pkg == "android" || pkg == "com.android.systemui") return true
+        if (pkg.contains("permissioncontroller")) return true
+        if (pkg.contains("inputmethod") || pkg.contains("honeyboard") || pkg.contains("swiftkey") || pkg.contains("keyboard")) {
+            return true
+        }
+        return false
+    }
+
+    private fun markPermissionSetupIfIncomplete(context: Context) {
+        val allGranted = hasOverlayPermission(context) &&
+            isEnabled(context) &&
+            DigitalWellbeingUsage.hasUsageAccess(context)
+        if (!allGranted) {
+            FocusSessionStore.markAllowedExternalLaunch(
+                packageName = "com.android.settings",
+                isPermissionSetup = true
+            )
+            FocusOverlayLockManager.hideAll(context)
+        }
+    }
+
     fun openOverlaySettings(context: Context) {
-        FocusSessionStore.markAllowedExternalLaunch()
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        markPermissionSetupIfIncomplete(context)
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:${context.packageName}")
@@ -279,12 +324,19 @@ object AccessibilityHelper {
         }
     }
 
+    fun openUsageAccessSettingsSafe(context: Context) {
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        markPermissionSetupIfIncomplete(context)
+        DigitalWellbeingUsage.openUsageAccessSettings(context)
+    }
+
     /**
      * Opens Android Accessibility Settings, highlighting Smart Focus AI directly on OEMs
      * that support fragment args, with graceful fallback to the root Accessibility screen.
      */
     fun openSettings(context: Context) {
-        FocusSessionStore.markAllowedExternalLaunch()
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        markPermissionSetupIfIncomplete(context)
         val componentKey = ComponentName(context, AppBlockerService::class.java).flattenToString()
         val targetedIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -312,7 +364,8 @@ object AccessibilityHelper {
      * can tap ⋮ -> "Allow restricted settings" if Accessibility is grayed out.
      */
     fun openAppInfoSettings(context: Context) {
-        FocusSessionStore.markAllowedExternalLaunch()
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        markPermissionSetupIfIncomplete(context)
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -416,7 +469,12 @@ object AccessibilityHelper {
     }
 
     fun launchEssentialApp(context: Context, appId: String, resolvedPackage: String? = null): Boolean {
-        FocusSessionStore.markAllowedExternalLaunch()
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        FocusSessionStore.markAllowedExternalLaunch(packageName = resolvedPackage)
+        val snap = FocusSessionStore.getSnapshot(context)
+        if (snap.isActive && snap.remainingMs > 0L) {
+            FocusOverlayLockManager.showAllowedAppReturnPill(context, snap)
+        }
         val pm = context.packageManager
         val candidates = mutableListOf<Intent>()
 
@@ -457,7 +515,12 @@ object AccessibilityHelper {
     fun launchAllowedPackage(context: Context, packageName: String): Boolean {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         return try {
-            FocusSessionStore.markAllowedExternalLaunch()
+            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+            FocusSessionStore.markAllowedExternalLaunch(packageName = packageName)
+            val snap = FocusSessionStore.getSnapshot(context)
+            if (snap.isActive && snap.remainingMs > 0L) {
+                FocusOverlayLockManager.showAllowedAppReturnPill(context, snap)
+            }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             true

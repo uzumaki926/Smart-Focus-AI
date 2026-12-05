@@ -674,12 +674,31 @@ object FocusSessionStore {
     @Volatile
     private var lastAllowedLaunchRealtimeMs: Long = 0L
 
+    @Volatile
+    private var allowedExternalSessionActive: Boolean = false
+
+    @Volatile
+    private var allowedExternalPackageName: String? = null
+
+    @Volatile
+    private var permissionSetupStartedRealtimeMs: Long = 0L
+
     /**
-     * Marks an intentional launch of an allowed external app (Dialer, SMS, Contacts, or a Study Slot)
-     * so MainActivity does not immediately pull the user back when onUserLeaveHint fires.
+     * Marks an intentional launch of an allowed external app (Dialer, SMS, Contacts, Study Slot,
+     * Camera/Document picker, or missing-permission setup) so MainActivity does not immediately
+     * snap the user back when onUserLeaveHint / onStop fires.
      */
-    fun markAllowedExternalLaunch(nowRealtimeMs: Long = SystemClock.elapsedRealtime()) {
+    fun markAllowedExternalLaunch(
+        nowRealtimeMs: Long = SystemClock.elapsedRealtime(),
+        packageName: String? = null,
+        isPermissionSetup: Boolean = false
+    ) {
         lastAllowedLaunchRealtimeMs = nowRealtimeMs
+        allowedExternalSessionActive = true
+        allowedExternalPackageName = packageName?.takeIf { it.isNotBlank() }
+        if (isPermissionSetup) {
+            permissionSetupStartedRealtimeMs = nowRealtimeMs
+        }
     }
 
     fun consumeAllowedExternalLaunch(
@@ -691,6 +710,60 @@ object FocusSessionStore {
         val valid = (nowRealtimeMs - ts) in 0L..windowMs
         lastAllowedLaunchRealtimeMs = 0L
         return valid
+    }
+
+    fun hasActiveAllowedExternalSession(): Boolean = allowedExternalSessionActive
+
+    fun isPermissionSetupInProgress(
+        windowMs: Long = 90_000L,
+        nowRealtimeMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        val ts = permissionSetupStartedRealtimeMs
+        if (ts <= 0L) return false
+        val valid = (nowRealtimeMs - ts) in 0L..windowMs
+        if (!valid) permissionSetupStartedRealtimeMs = 0L
+        return valid
+    }
+
+    fun clearAllowedExternalSession() {
+        lastAllowedLaunchRealtimeMs = 0L
+        allowedExternalSessionActive = false
+        allowedExternalPackageName = null
+        permissionSetupStartedRealtimeMs = 0L
+    }
+
+    fun registerListener(
+        context: Context,
+        listener: SharedPreferences.OnSharedPreferenceChangeListener
+    ) {
+        prefs(context).registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterListener(
+        context: Context,
+        listener: SharedPreferences.OnSharedPreferenceChangeListener
+    ) {
+        prefs(context).unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    /**
+     * Returns true whenever ANY focus session is currently active (running OR paused, even if
+     * started without Accessibility yet) so Back / Home / Recents screen-lock stays engaged
+     * until the user completes or explicitly ends the session.
+     */
+    fun isFocusScreenLocked(context: Context): Boolean = isFocusScreenLocked(
+        prefs = prefs(context),
+        nowWallMs = System.currentTimeMillis(),
+        nowRealtimeMs = SystemClock.elapsedRealtime()
+    )
+
+    internal fun isFocusScreenLocked(
+        prefs: SharedPreferences,
+        nowWallMs: Long,
+        nowRealtimeMs: Long
+    ): Boolean {
+        if (!prefs.getBoolean(KEY_SESSION_ACTIVE, false)) return false
+        return computeRemainingMs(prefs, nowWallMs, nowRealtimeMs) > 0L
     }
 
     fun enableBlockingForActiveSession(context: Context, blockedAppsCount: Int = 0) {
