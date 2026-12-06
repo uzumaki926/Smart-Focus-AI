@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -160,34 +161,36 @@ private enum class FocusSubScreen {
 }
 
 /**
- * Dedicated warm editorial palette scoped strictly to the Focus Timer tab so
- * Routine, Usage, and AI Tutor retain their dark OLED design untouched.
+ * Dedicated "Botanical Studio" palette for the Focus Timer tab — harmonized with FocusPalette:
+ * Mist Linen canvas, Pure Studio White cards, Deep Botanical Teal hero, Warm Marigold highlight,
+ * and Forest-Obsidian core ink.
  */
 private object FocusPaper {
-    val Bg = Color(0xFFF4F0EC)
-    val Surface = Color(0xFFECE5DE)
-    val Sand = Color(0xFFE7DDD3)
-    val SandDeep = Color(0xFFDBD0C4)
-    val WhiteCard = Color(0xFFFAF7F4)
-    val TooltipBg = Color(0xFFF3ECE5)
+    val Bg = Color(0xFFF2F5F1)
+    val Surface = Color(0xFFE7EFE8)
+    val Sand = Color(0xFFDFEAE0)
+    val SandDeep = Color(0xFFD1DFD3)
+    val WhiteCard = Color(0xFFFFFFFF)
+    val TooltipBg = Color(0xFFFEF6DF)
 
-    val Coral = Color(0xFFEA643B)
-    val CoralMid = Color(0xFFF09172)
-    val CoralSoft = Color(0xFFF5C4B2)
-    val CoralWash = Color(0xFFF5E5DF)
-    val CoralMutedText = Color(0xFF5A2312)
+    val Coral = Color(0xFF1B6B5C)         // Primary Deep Botanical Teal
+    val CoralMid = Color(0xFF39A28A)      // Luminous Mint-Jade
+    val CoralSoft = Color(0xFF9AD9C7)     // Soft Eucalyptus Glow
+    val CoralWash = Color(0xFFE1F2EC)     // Whisper Mint Track Wash
+    val CoralMutedText = Color(0xFFD4EEE7)// Crisp high-contrast mint-ivory caption on Botanical Teal
+    val Marigold = Color(0xFFF2B73F)      // Signature Warm Marigold pop
 
-    val Ink = Color(0xFF141414)
-    val InkPill = Color(0xFF2E2C2A)
-    val TextPrimary = Color(0xFF161412)
-    val TextSecondary = Color(0xFF4F4842)
-    val TextMuted = Color(0xFF7B726A)
+    val Ink = Color(0xFF0F211E)           // Deep Forest-Obsidian
+    val InkPill = Color(0xFF1C3732)       // Deep Canopy inner pill
+    val TextPrimary = Color(0xFF0E1D1A)
+    val TextSecondary = Color(0xFF3C504B)
+    val TextMuted = Color(0xFF647872)
 
-    val Violet = Color(0xFF7B3FF2)
-    val VioletLight = Color(0xFFA983FA)
-    val Emerald = Color(0xFF15803D)
-    val Amber = Color(0xFFB45309)
-    val Rose = Color(0xFFDC2626)
+    val Violet = Color(0xFF6B4CE6)
+    val VioletLight = Color(0xFFA792F7)
+    val Emerald = Color(0xFF1B6B5C)
+    val Amber = Color(0xFFB9770E)
+    val Rose = Color(0xFFC93B4B)
 }
 
 private fun formatEditorialDuration(totalMinutes: Int): String {
@@ -859,24 +862,35 @@ internal fun FocusHubPage(
             }
 
             // Signature Scalloped Wave Progress Bar + Terracotta Bottom Action Panel
+            // Active Botanical Canopy Controls Deck (strict zero-stop lock until 00:00)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
-                    .background(FocusPaper.Coral)
+                    .background(FocusPalette.BotanicalHeroBrush)
             ) {
-                // Scalloped progress edge (black elapsed scallops | beige remaining scallops)
-                ScallopedProgressEdge(
-                    progress = elapsedFraction,
+                // Sleek architectural pill progress strip across top of deck
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(15.dp)
-                )
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(elapsedFraction.coerceIn(0.03f, 1f))
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(FocusPalette.MarigoldPillBrush)
+                    )
+                }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -921,13 +935,13 @@ internal fun FocusHubPage(
                                 Icon(
                                     imageVector = Icons.Default.Shield,
                                     contentDescription = "Pin Screen",
-                                    tint = if (isScreenPinned) FocusPaper.Coral else Color.White,
+                                    tint = if (isScreenPinned) FocusPaper.Marigold else Color.White,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
                             Text(
                                 text = if (isScreenPinned) "Pinned ✓" else "Pin Lock",
-                                color = FocusPaper.Ink,
+                                color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -982,7 +996,7 @@ internal fun FocusHubPage(
                                         isRunning -> "Pause"
                                         else -> "Resume"
                                     },
-                                    tint = Color.White,
+                                    tint = FocusPaper.Marigold,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
@@ -992,7 +1006,7 @@ internal fun FocusHubPage(
                                     isRunning -> "Pause"
                                     else -> "Resume"
                                 },
-                                color = FocusPaper.Ink,
+                                color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1025,7 +1039,7 @@ internal fun FocusHubPage(
                             }
                             Text(
                                 text = "+5 min",
-                                color = FocusPaper.Ink,
+                                color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1397,27 +1411,46 @@ internal fun FocusHubPage(
             }
         }
 
-        // 3. Signature Full-Width Terracotta Pill CTA Button ("Start Focus Session")
+        // 3. Original Botanical Studio Full-Width Pill CTA Button ("Start Focus Session")
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(58.dp)
                 .clip(RoundedCornerShape(99.dp))
-                .background(FocusPaper.Coral)
+                .background(FocusPalette.BotanicalHeroBrush)
                 .clickable { requestStartFocus() },
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = if (shieldEnabled || overlayEnabled) {
-                    "Start Focus Session"
-                } else {
-                    "Set Up Shield & Start"
-                },
-                color = FocusPaper.Ink,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.1).sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(FocusPaper.Marigold),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = FocusPaper.Ink,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = if (shieldEnabled || overlayEnabled) {
+                        "Start Focus Session"
+                    } else {
+                        "Set Up Shield & Start"
+                    },
+                    color = Color.White,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.1).sp
+                )
+            }
         }
 
         // Idle lock-readiness nudge banner (subtle warm tint, 1-tap Allow)
@@ -1883,6 +1916,30 @@ private fun EditorialFocusTimerDial(
                 )
             }
 
+            // Original 60-tick architectural precision dial rim around outer ring
+            val tickOuterR = outerRadius + outerStroke * 0.56f
+            for (t in 0 until 60) {
+                val deg = -90.0 + t * 6.0
+                val rad = deg * PI / 180.0
+                val isMajor = t % 5 == 0
+                val tickLen = if (isMajor) 5.dp.toPx() else 2.5.dp.toPx()
+                val startPt = Offset(
+                    center.x + ((tickOuterR - tickLen) * cos(rad)).toFloat(),
+                    center.y + ((tickOuterR - tickLen) * sin(rad)).toFloat()
+                )
+                val endPt = Offset(
+                    center.x + (tickOuterR * cos(rad)).toFloat(),
+                    center.y + (tickOuterR * sin(rad)).toFloat()
+                )
+                drawLine(
+                    color = if (isMajor) FocusPaper.Coral.copy(alpha = 0.42f) else FocusPaper.SandDeep.copy(alpha = 0.72f),
+                    start = startPt,
+                    end = endPt,
+                    strokeWidth = if (isMajor) 1.5.dp.toPx() else 0.9.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
             // Soft full circular wash tracks
             drawCircle(
                 color = FocusPaper.CoralWash,
@@ -1921,12 +1978,17 @@ private fun EditorialFocusTimerDial(
                 style = Stroke(width = innerStroke, cap = StrokeCap.Round)
             )
 
-            // Helper to draw the signature white coral-bordered circular medallion with 2x2 coral dots
-            fun drawMedallion(angleDeg: Float, radius: Float, badgeRadius: Float) {
+            // Original Botanical Studio luminous gem thumb bead (white halo + teal ring + marigold core)
+            fun drawMedallion(angleDeg: Float, radius: Float, badgeRadius: Float, isMarigoldCore: Boolean) {
                 val rad = angleDeg * PI / 180.0
                 val pt = Offset(
                     center.x + (radius * cos(rad)).toFloat(),
                     center.y + (radius * sin(rad)).toFloat()
+                )
+                drawCircle(
+                    color = (if (isMarigoldCore) FocusPaper.Marigold else FocusPaper.Coral).copy(alpha = 0.22f),
+                    radius = badgeRadius * 1.28f,
+                    center = pt
                 )
                 drawCircle(color = Color.White, radius = badgeRadius, center = pt)
                 drawCircle(
@@ -1935,28 +1997,21 @@ private fun EditorialFocusTimerDial(
                     center = pt,
                     style = Stroke(width = 1.6.dp.toPx())
                 )
-                val gridSide = badgeRadius * 0.82f
-                val gap = gridSide * 0.2f
-                val cell = (gridSide - gap) / 2f
-                val gx = pt.x - gridSide / 2f
-                val gy = pt.y - gridSide / 2f
-                val cr = CornerRadius(cell * 0.3f, cell * 0.3f)
-                for (r in 0..1) {
-                    for (c in 0..1) {
-                        drawRoundRect(
-                            color = if (isPaused) FocusPaper.Amber else FocusPaper.Coral,
-                            topLeft = Offset(gx + c * (cell + gap), gy + r * (cell + gap)),
-                            size = Size(cell, cell),
-                            cornerRadius = cr
-                        )
-                    }
-                }
+                drawCircle(
+                    color = when {
+                        isPaused -> FocusPaper.Amber
+                        isMarigoldCore -> FocusPaper.Marigold
+                        else -> FocusPaper.Coral
+                    },
+                    radius = badgeRadius * 0.44f,
+                    center = pt
+                )
             }
 
-            // Outer anchor medallion at 12:00; inner medallion glides with active countdown
+            // Outer anchor bead at 12:00; inner warm marigold bead glides with active countdown
             val innerTipAngle = if (safeFrac >= 0.995f) -84f else (-86f - innerSweep)
-            drawMedallion(angleDeg = -84f, radius = outerRadius, badgeRadius = outerStroke * 0.62f)
-            drawMedallion(angleDeg = innerTipAngle, radius = innerRadius, badgeRadius = innerStroke * 0.68f)
+            drawMedallion(angleDeg = -84f, radius = outerRadius, badgeRadius = outerStroke * 0.54f, isMarigoldCore = false)
+            drawMedallion(angleDeg = innerTipAngle, radius = innerRadius, badgeRadius = innerStroke * 0.64f, isMarigoldCore = true)
         }
 
         // Solid Matte Jet-Black Core Circle
@@ -2053,7 +2108,7 @@ private fun TodayGoalCoralCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
-            .background(FocusPaper.Coral)
+            .background(FocusPalette.BotanicalHeroBrush)
             .clickable(onClick = onEditGoal)
             .padding(horizontal = 18.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2067,8 +2122,8 @@ private fun TodayGoalCoralCard(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Today’s Goal",
-                    color = FocusPaper.Ink,
-                    fontSize = 14.sp,
+                    color = FocusPaper.CoralMutedText,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
@@ -2076,7 +2131,8 @@ private fun TodayGoalCoralCard(
                         totalMinutes = goalMinutes,
                         numSizeSp = 27f,
                         unitSizeSp = 17f,
-                        numColor = FocusPaper.Ink
+                        numColor = Color.White,
+                        unitColor = FocusPaper.CoralSoft
                     ),
                     letterSpacing = (-0.5).sp,
                     style = TextStyle(fontFeatureSettings = "tnum")
@@ -2087,11 +2143,12 @@ private fun TodayGoalCoralCard(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .border(1.dp, FocusPaper.Ink.copy(alpha = 0.32f), CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                     .clickable(onClick = onOpenHistory),
                 contentAlignment = Alignment.Center
             ) {
-                DiagonalArrowUpRight(size = 18.dp, color = FocusPaper.Ink)
+                DiagonalArrowUpRight(size = 18.dp, color = Color.White)
             }
         }
 
@@ -2175,56 +2232,60 @@ private fun TodayGoalCoralCard(
                         val barH = (size.height * ratio).coerceAtLeast(18.dp.toPx())
                         val left = i * (barW + gap)
                         val top = size.height - barH
-                        val rect = RoundRect(left, top, left + barW, size.height, radius)
+
+                        // Original full-height diagonal-hatched translucent slot track behind every day
+                        val slotRect = RoundRect(left, 0f, left + barW, size.height, radius)
+                        val slotClip = Path().apply { addRoundRect(slotRect) }
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.08f),
+                            topLeft = Offset(left, 0f),
+                            size = Size(barW, size.height),
+                            cornerRadius = radius
+                        )
+                        clipPath(slotClip) {
+                            val step = 8.dp.toPx()
+                            var sx = left - size.height
+                            while (sx < left + barW + size.height) {
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    start = Offset(sx, size.height),
+                                    end = Offset(sx + size.height * 0.85f, 0f),
+                                    strokeWidth = 1.2.dp.toPx()
+                                )
+                                sx += step
+                            }
+                        }
 
                         if (isToday) {
-                            // Crisp diagonal-striped white & jet-black active bar
-                            val clipP = Path().apply { addRoundRect(rect) }
+                            // Glowing Warm Marigold active Today bar
                             drawRoundRect(
-                                color = FocusPaper.WhiteCard,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xFFF7CE66), FocusPaper.Marigold, Color(0xFFDFA020)),
+                                    startY = top,
+                                    endY = size.height
+                                ),
                                 topLeft = Offset(left, top),
                                 size = Size(barW, barH),
                                 cornerRadius = radius
                             )
-                            clipPath(clipP) {
-                                val step = 7.dp.toPx()
-                                val sw = 2.6.dp.toPx()
-                                var sx = left - barH
-                                while (sx < left + barW + barH) {
-                                    drawLine(
-                                        color = FocusPaper.Ink,
-                                        start = Offset(sx, size.height),
-                                        end = Offset(sx + barH * 0.9f, top),
-                                        strokeWidth = sw
-                                    )
-                                    sx += step
-                                }
-                            }
                             drawRoundRect(
-                                color = FocusPaper.TooltipBg,
+                                color = Color.White.copy(alpha = 0.55f),
                                 topLeft = Offset(left, top),
                                 size = Size(barW, barH),
                                 cornerRadius = radius,
-                                style = Stroke(width = 1.8.dp.toPx())
+                                style = Stroke(width = 1.4.dp.toPx())
                             )
                         } else {
-                            // Solid matte jet-black rounded bar with subtle pale rim
+                            // Calm luminous mint-sage translucent bar for other days
                             drawRoundRect(
                                 color = if (i > todayIdx && !hasAnyHistory) {
-                                    FocusPaper.Ink.copy(alpha = 0.85f)
+                                    Color(0xFF7FD1BA).copy(alpha = 0.42f)
                                 } else {
-                                    FocusPaper.Ink
+                                    Color(0xFF9DE3CE).copy(alpha = 0.84f)
                                 },
                                 topLeft = Offset(left, top),
                                 size = Size(barW, barH),
                                 cornerRadius = radius
-                            )
-                            drawRoundRect(
-                                color = Color.White.copy(alpha = 0.28f),
-                                topLeft = Offset(left, top),
-                                size = Size(barW, barH),
-                                cornerRadius = radius,
-                                style = Stroke(width = 1.dp.toPx())
                             )
                         }
                     }
@@ -2240,7 +2301,7 @@ private fun TodayGoalCoralCard(
             listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { idx, d ->
                 Text(
                     text = d,
-                    color = if (idx == todayIdx) FocusPaper.Ink else FocusPaper.CoralMutedText.copy(alpha = 0.78f),
+                    color = if (idx == todayIdx) FocusPaper.Marigold else FocusPaper.CoralMutedText.copy(alpha = 0.82f),
                     fontSize = 10.sp,
                     fontWeight = if (idx == todayIdx) FontWeight.ExtraBold else FontWeight.Medium,
                     textAlign = TextAlign.Center,
@@ -2266,7 +2327,7 @@ private fun TodayGoalCoralCard(
             )
             Text(
                 text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = FocusPaper.Ink, fontWeight = FontWeight.ExtraBold)) {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
                         append(formatEditorialDuration(todayMinutes))
                     }
                     withStyle(SpanStyle(color = FocusPaper.CoralMutedText, fontWeight = FontWeight.Medium)) {
@@ -2837,7 +2898,7 @@ private fun DailyGoalPickerDialog(
                         ) {
                             Text(
                                 text = formatEditorialDuration(goal),
-                                color = FocusPaper.Ink,
+                                color = if (selected) Color.White else FocusPaper.Ink,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.sp
                             )
@@ -3108,13 +3169,13 @@ private fun FocusCompletionView(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(FocusPaper.Coral),
+                    .background(FocusPalette.BotanicalHeroBrush),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = FocusPaper.Ink,
+                    tint = FocusPaper.Marigold,
                     modifier = Modifier.size(38.dp)
                 )
             }

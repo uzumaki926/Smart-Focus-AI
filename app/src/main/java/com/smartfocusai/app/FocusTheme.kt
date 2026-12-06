@@ -19,9 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -41,53 +39,62 @@ import java.util.Date
 import java.util.Locale
 
 internal object FocusPalette {
-    // Unified Warm Editorial Paper hierarchy (matching Focus Timer aesthetic app-wide)
-    val Bg = Color(0xFFF4F0EC)            // Warm alabaster cream canvas
-    val BgElevated = Color(0xFFFAF7F4)    // Crisp elevated paper white
-    val Surface = Color(0xFFECE5DE)       // Soft warm beige surface / info card
-    val Card = Color(0xFFFAF7F4)          // Primary crisp paper card
-    val CardSoft = Color(0xFFE7DDD3)      // Warm sand/beige chips, icon wells, circular buttons
-    val Border = Color(0xFFDBD0C4)        // Subtle warm editorial hairline border
-    val BorderStrong = Color(0xFFC5B8AA)  // Stronger divider / focused outline
+    // Original "Botanical Studio" daylight hierarchy — airy mist-linen canvas, pure studio-white cards,
+    // deep forest-obsidian ink, botanical emerald-teal primary hero, and warm marigold highlights.
+    val Bg = Color(0xFFF2F5F1)            // Mist linen canvas
+    val BgElevated = Color(0xFFFFFFFF)    // Pure studio white elevated card
+    val Surface = Color(0xFFE7EFE8)       // Soft sage-linen nested surface / info tray
+    val Card = Color(0xFFFFFFFF)          // Crisp pure studio-white card
+    val CardSoft = Color(0xFFDFEAE0)      // Muted eucalyptus tint for icon wells & chips
+    val Border = Color(0xFFD1DFD3)        // Subtle sage hairline border
+    val BorderStrong = Color(0xFFB1C4B4)  // Stronger botanical outline / divider
 
-    // Editorial ink & tooltip helpers
-    val Ink = Color(0xFF141414)           // Solid matte jet-black (cores, bars, pills, dock)
-    val InkPill = Color(0xFF2E2C2A)       // Inner dark pill on matte jet-black
-    val TooltipBg = Color(0xFFF3ECE5)     // Floating chart tooltip cream pill
+    // Forest-obsidian ink & warm marigold highlight helpers
+    val Ink = Color(0xFF0F211E)           // Deep forest-obsidian (dock, active pills, timer core, code)
+    val InkPill = Color(0xFF1C3732)       // Deep canopy inner pill
+    val TooltipBg = Color(0xFFFEF6DF)     // Warm ivory-marigold chart tooltip pill
 
-    // Signature Terracotta-Coral primary family
-    val Coral = Color(0xFFEA643B)         // Primary terracotta-coral hero & CTA
-    val CoralDeep = Color(0xFFD14F28)     // Pressed / strong terracotta
-    val CoralMid = Color(0xFFF09172)      // Mid-coral sweep stop
-    val CoralSoft = Color(0xFFF5C4B2)     // Soft peach sweep stop
-    val CoralWash = Color(0xFFF5E5DF)     // Soft coral ring/chip wash
-    val CoralMutedText = Color(0xFF5A2312)// High-contrast warm dark caption on coral
+    // Signature Warm Marigold secondary pop (active dock capsule, Today bar, glow accents)
+    val Marigold = Color(0xFFF2B73F)      // Warm golden marigold
+    val MarigoldDeep = Color(0xFFC98712)  // Rich amber-gold
+    val MarigoldWash = Color(0xFFFEF3D6)  // Soft butter-marigold wash
 
-    // High-contrast secondary accents tuned for WCAG AA/AAA readability on warm paper
-    val CyanGlow = Color(0xFFEA643B)      // Harmonized primary accent -> terracotta coral
-    val Cyan = Color(0xFF0E7490)          // Rich editorial teal-blue
-    val CyanDeep = Color(0xFF155E75)      // Deep slate-teal
-    val Periwinkle = Color(0xFF5B5CE6)    // Clean editorial periwinkle-indigo
-    val Emerald = Color(0xFF15803D)       // Crisp forest green
-    val Lime = Color(0xFFEA643B)          // Routine primary accent -> terracotta coral
-    val LimeDeep = Color(0xFFD14F28)      // Routine secondary coral
-    val Lavender = Color(0xFF6D28D9)      // Deep readable violet on cream/white
-    val Violet = Color(0xFF7B3FF2)        // Signature mini-chart & AI violet
-    val VioletLight = Color(0xFFA983FA)   // Diagonal-stripe lavender highlight
-    val PurpleGlow = Color(0xFF7B3FF2)    // AI Tutor violet highlight
-    val Indigo = Color(0xFF4F46E5)        // Editorial indigo
-    val Blue = Color(0xFF1D4ED8)          // Rich readable cobalt blue
-    val Pink = Color(0xFFBE185D)          // Rich berry pink
-    val Amber = Color(0xFFB45309)         // Warm burnt amber
-    val Rose = Color(0xFFDC2626)          // Crisp crimson rose
+    // Signature Deep Botanical Teal primary brand family (replaces prior coral across app)
+    val Coral = Color(0xFF1B6B5C)         // Primary deep botanical teal hero & CTA
+    val CoralDeep = Color(0xFF124E43)     // Pressed / deep canopy teal
+    val CoralMid = Color(0xFF39A28A)      // Mid eucalyptus-jade sweep stop
+    val CoralSoft = Color(0xFF9AD9C7)     // Soft mint-sage sweep stop
+    val CoralWash = Color(0xFFE1F2EC)     // Whisper mint ring/chip wash
+    val CoralMutedText = Color(0xFFD4EEE7)// Crisp high-contrast mint-ivory caption on botanical hero
+
+    // Distinct, accessible secondary accents tuned for WCAG AA/AAA readability
+    val CyanGlow = Color(0xFF1B6B5C)      // Harmonized primary accent -> botanical teal
+    val Cyan = Color(0xFF0F766E)          // Rich studio teal
+    val CyanDeep = Color(0xFF115E59)      // Deep slate-teal
+    val Periwinkle = Color(0xFF4F5FD8)    // Clean studio cobalt-indigo
+    val Emerald = Color(0xFF1B6B5C)       // Brand botanical emerald-teal
+    val MintGlow = Color(0xFF47B89B)      // Luminous mint-sage highlight on dark cards
+    val Terracotta = Color(0xFFD96F43)    // Warm terracotta accent for Routine energy
+    val Olive = Color(0xFF4E8538)         // Calm olive-sage for completed habits & streaks
+    val Lime = Color(0xFF1B6B5C)          // Routine primary accent -> botanical teal
+    val LimeDeep = Color(0xFF124E43)      // Routine secondary canopy teal
+    val Lavender = Color(0xFF5E3DC9)      // Deep readable plum-indigo
+    val Violet = Color(0xFF6B4CE6)        // Crisp studio indigo-violet (AI PDF / Image / Deep lock)
+    val VioletLight = Color(0xFFA792F7)   // Soft pastel lavender highlight
+    val PurpleGlow = Color(0xFF6B4CE6)    // AI Tutor violet highlight
+    val Indigo = Color(0xFF3F51C9)        // Editorial indigo
+    val Blue = Color(0xFF2563C8)          // Rich readable cobalt blue (Web search / Study links)
+    val Pink = Color(0xFFBE2B68)          // Rich berry rose
+    val Amber = Color(0xFFB9770E)         // Warm golden-amber text on light surfaces
+    val Rose = Color(0xFFC93B4B)          // Crisp crimson rose for alerts / blocks
 
     // Typography inks
-    val TextPrimary = Color(0xFF161412)   // Rich charcoal-black ink
-    val TextSecondary = Color(0xFF4F4842) // Warm dark espresso body text
-    val TextMuted = Color(0xFF7B726A)     // Warm editorial taupe caption
-    val OnAccent = Color(0xFF141414)      // Bold ink on terracotta-coral buttons
+    val TextPrimary = Color(0xFF0E1D1A)   // Deep forest-charcoal ink
+    val TextSecondary = Color(0xFF3C504B) // Calm slate-pine body text
+    val TextMuted = Color(0xFF647872)     // Soft sage-slate caption
+    val OnAccent = Color(0xFFFFFFFF)      // Crisp white text on deep botanical teal buttons
 
-    /** Subtle warm editorial border gradient for cards & hero panels. */
+    /** Subtle sage hairline border gradient for cards & hero panels. */
     fun glassBorder(
         accent: Color = Border,
         topAlpha: Float = 0.42f,
@@ -100,76 +107,93 @@ internal object FocusPalette {
         )
     )
 
-    /** Matte jet-black floating capsule bottom navigation dock. */
+    /** Deep forest-obsidian floating capsule bottom navigation dock. */
     val DockSurfaceBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF1A1817),
-            Color(0xFF141414)
+            Color(0xFF142A26),
+            Color(0xFF0E1E1B)
         )
     )
 
-    /** Primary Terracotta-Coral pill CTA gradient. */
+    /** Signature Deep Botanical Teal diagonal hero gradient. */
+    val BotanicalHeroBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF114239),
+            Color(0xFF1B6B5C),
+            Color(0xFF288471)
+        )
+    )
+
+    /** Signature Warm Marigold floating dock / highlight pill gradient. */
+    val MarigoldPillBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFFF5C351),
+            Color(0xFFECAC2A)
+        )
+    )
+
+    /** Primary Deep Botanical Teal pill CTA gradient. */
     val StartButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFFEA643B),
-            Color(0xFFF0734B)
+            Color(0xFF15584B),
+            Color(0xFF25806E)
         )
     )
 
-    /** Solid Matte Jet-Black secondary/pause CTA gradient. */
+    /** Solid Forest-Obsidian secondary/pause CTA gradient. */
     val PauseButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF141414),
-            Color(0xFF2B2826)
+            Color(0xFF0F211E),
+            Color(0xFF203B36)
         )
     )
 
-    /** Editorial Violet accent pill CTA gradient. */
+    /** Studio Plum-Indigo accent pill CTA gradient. */
     val ExtendButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF7B3FF2),
-            Color(0xFF9353FF)
+            Color(0xFF5D3FD3),
+            Color(0xFF7B5EF0)
         )
     )
 
-    /** Routine primary Terracotta-Coral CTA pill gradient. */
+    /** Routine primary Botanical Teal CTA pill gradient. */
     val LimeCtaBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFFEA643B),
-            Color(0xFFF0734B)
+            Color(0xFF15584B),
+            Color(0xFF25806E)
         )
     )
 
     val HeroGradientIdle = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFFAF7F4),
-            Color(0xFFF2EBE4),
+            Color(0xFFFFFFFF),
+            Color(0xFFF0F5F1),
             Surface
         )
     )
 
     val HeroGradientRunning = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFFCEEE9),
-            Color(0xFFF6E7DF),
+            Color(0xFFE6F4EE),
+            Color(0xFFDCF0E8),
             Surface
         )
     )
 
     val HeroGradientStrict = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFF3EEFD),
-            Color(0xFFECE5DE),
+            Color(0xFFEEEBFC),
+            Color(0xFFE5E9F2),
             Surface
         )
     )
 
     val ColorScheme = lightColorScheme(
         primary = Coral,
-        onPrimary = Ink,
-        secondary = Violet,
-        onSecondary = Color.White,
-        tertiary = Emerald,
+        onPrimary = Color.White,
+        secondary = Marigold,
+        onSecondary = Ink,
+        tertiary = Violet,
         onTertiary = Color.White,
         background = Bg,
         onBackground = TextPrimary,
@@ -188,20 +212,26 @@ internal fun EditorialCoralGridEmblem(
     size: Dp,
     tint: Color = FocusPalette.Coral
 ) {
+    // Original Botanical Studio compass-spark emblem (distinct rounded diamond + marigold center dot)
     Canvas(modifier = Modifier.size(size)) {
-        val gap = this.size.width * 0.16f
-        val cell = (this.size.width - gap) / 2f
-        val corner = CornerRadius(cell * 0.32f, cell * 0.32f)
-        for (r in 0..1) {
-            for (c in 0..1) {
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(c * (cell + gap), r * (cell + gap)),
-                    size = Size(cell, cell),
-                    cornerRadius = corner
-                )
-            }
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val petal = Path().apply {
+            moveTo(cx, 0f)
+            quadraticTo(cx + w * 0.14f, cy - h * 0.14f, w, cy)
+            quadraticTo(cx + w * 0.14f, cy + h * 0.14f, cx, h)
+            quadraticTo(cx - w * 0.14f, cy + h * 0.14f, 0f, cy)
+            quadraticTo(cx - w * 0.14f, cy - h * 0.14f, cx, 0f)
+            close()
         }
+        drawPath(path = petal, color = tint)
+        drawCircle(
+            color = FocusPalette.Marigold,
+            radius = (w * 0.16f).coerceAtLeast(1.2f),
+            center = Offset(cx, cy)
+        )
     }
 }
 

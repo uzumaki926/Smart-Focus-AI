@@ -353,176 +353,31 @@ class GuruNewFeaturesTest {
     }
 
     @Test
-    fun installedAiAppBridgeRotationLimitDetectionRefinementAndLoadClassification() {
-        // 1. Rate-limit banner detection (English / Hinglish / Hindi)
-        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("You've reached your daily image generation limit. Try again tomorrow."))
-        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("Free limit reached — upgrade to Plus to generate more images"))
-        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("Too many requests. Quota exceeded."))
-        assertTrue(InstalledAiAppBridge.isRateLimitScreenText("आपकी आज की सीमा समाप्त हो गई है"))
-        assertFalse(InstalledAiAppBridge.isRateLimitScreenText("Here is your cute cat image!"))
+    fun inAppImageRefinementAndRouteModeDefaultsWorkWithoutPhoneDelegation() {
+        // 1. In-app image refinement detection (English / Hinglish / Hindi)
+        assertTrue(isImageRefinementRequest("nahi aur badhiya banao"))
+        assertTrue(isImageRefinementRequest("achha nahi hai aur acche se banao"))
+        assertTrue(isImageRefinementRequest("make it better and more realistic"))
+        assertTrue(isImageRefinementRequest("नहीं और बढ़िया बनाओ"))
+        assertFalse(isImageRefinementRequest("explain Newton's second law"))
+        assertFalse(isImageRefinementRequest("iska pdf bana do"))
 
-        // 2. Refinement follow-up detection ("nahi aur badhiya banao")
-        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("nahi aur badhiya banao"))
-        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("achha nahi hai aur acche se banao"))
-        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("make it better and more realistic"))
-        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("नहीं और बढ़िया बनाओ"))
-        assertTrue(InstalledAiAppBridge.isImageRefinementRequest("dusre ai se banao"))
-        assertTrue(InstalledAiAppBridge.wantsSwitchToDifferentAiApp("dusre app se try karo"))
-        assertTrue(InstalledAiAppBridge.wantsSwitchToDifferentAiApp("limit aa gayi next ai se banao"))
-        assertFalse(InstalledAiAppBridge.isImageRefinementRequest("explain Newton's second law"))
-        assertFalse(InstalledAiAppBridge.isImageRefinementRequest("iska pdf bana do"))
-
-        // 3. Multi-app rotation & limit cooldown persistence
-        val prefs = InMemorySharedPreferences()
-        val now = 1_700_000_000_000L
-        InstalledAiAppBridge.markAppLimitReached(prefs, "com.google.android.apps.bard", cooldownMs = 3_600_000L, nowMs = now)
-        val activeLimits = InstalledAiAppBridge.readLimitExpiries(prefs, now + 10_000L)
-        assertTrue(activeLimits.containsKey("com.google.android.apps.bard"))
-        val expiredLimits = InstalledAiAppBridge.readLimitExpiries(prefs, now + 4_000_000L)
-        assertTrue(expiredLimits.isEmpty())
-
-        val apps = listOf(
-            InstalledAiAppInfo("com.google.android.apps.bard", "Gemini", isLimited = true, isPreinstalled = true),
-            InstalledAiAppInfo("com.openai.chatgpt", "ChatGPT", isLimited = false),
-            InstalledAiAppInfo("com.microsoft.copilot", "Copilot", isLimited = false)
-        )
-        assertEquals("com.openai.chatgpt", InstalledAiAppBridge.selectNextAvailableApp(apps)?.packageName)
-        assertEquals(
-            "com.microsoft.copilot",
-            InstalledAiAppBridge.selectNextAvailableApp(apps, excludePackages = setOf("com.openai.chatgpt"))?.packageName
-        )
-        assertEquals(
-            null,
-            InstalledAiAppBridge.selectNextAvailableApp(
-                apps,
-                excludePackages = setOf("com.openai.chatgpt", "com.microsoft.copilot")
-            )
-        )
-
-        // 4. Refined prompt enrichment
-        val refined = InstalledAiAppBridge.buildRefinedImagePrompt("golden lion on mountain", "aur realistic banao", 2)
+        // 2. Refined prompt enrichment
+        val refined = buildRefinedImagePrompt("golden lion on mountain", "aur realistic banao", 2)
         assertTrue(refined.contains("golden lion on mountain"))
         assertTrue(refined.contains("aur realistic banao"))
 
-        // 5. Device RAM load classification for Flash Screen
-        val gb = 1024L * 1024L * 1024L
-        assertEquals(DeviceLoadLevel.LOW, InstalledAiAppBridge.classifyDeviceLoad(4 * gb, 8 * gb, false).level)
-        assertEquals(DeviceLoadLevel.MODERATE, InstalledAiAppBridge.classifyDeviceLoad(2 * gb, 8 * gb, false).level)
-        assertEquals(DeviceLoadLevel.HIGH, InstalledAiAppBridge.classifyDeviceLoad(1 * gb, 8 * gb, false).level)
-        assertEquals(DeviceLoadLevel.HIGH, InstalledAiAppBridge.classifyDeviceLoad(4 * gb, 8 * gb, true).level)
-    }
-
-    @Test
-    fun phoneAiChatRankingPrefersChatGptFiltersImageOnlyAppsAndExtractsCleanReply() {
-        val installed = setOf(
-            "com.google.android.apps.bard",
-            "com.openai.chatgpt",
-            "com.canva.editor",
-            "ai.leonardo.leonardo",
-            "com.anthropic.claude",
-            "com.microsoft.copilot"
-        )
-
-        // Chat & PDF prefer ChatGPT #1 and NEVER include image-only studios (Canva / Leonardo)
-        val chatRank = InstalledAiAppBridge.rankInstalledSpecsForTask(installed, DelegationTaskType.CHAT)
-        assertEquals("com.openai.chatgpt", chatRank.first())
-        assertEquals("com.google.android.apps.bard", chatRank[1])
-        assertFalse(chatRank.contains("com.canva.editor"))
-        assertFalse(chatRank.contains("ai.leonardo.leonardo"))
-
-        val pdfRank = InstalledAiAppBridge.rankInstalledSpecsForTask(installed, DelegationTaskType.PDF)
-        assertEquals("com.openai.chatgpt", pdfRank.first())
-        assertFalse(pdfRank.contains("com.canva.editor"))
-
-        // When ChatGPT hits its limit, Gemini automatically moves to #1 for Chat
-        val chatAfterLimit = InstalledAiAppBridge.rankInstalledSpecsForTask(
-            installedPackages = installed,
-            taskType = DelegationTaskType.CHAT,
-            limitedPackages = setOf("com.openai.chatgpt")
-        )
-        assertEquals("com.google.android.apps.bard", chatAfterLimit.first())
-
-        // Image mode keeps Canva/Leonardo and excludes chat-only Claude
-        val imgRank = InstalledAiAppBridge.rankInstalledSpecsForTask(installed, DelegationTaskType.IMAGE)
-        assertTrue(imgRank.contains("com.canva.editor"))
-        assertFalse(imgRank.contains("com.anthropic.claude"))
-
-        // Route mode parsing defaults safely to GOOGLE_DIRECT (no app open, no API key burn)
+        // 3. In-app route mode parsing & legacy "phone_ai" migration to GOOGLE_DIRECT
         assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId(null))
         assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("google_direct"))
-        assertEquals(AiChatRouteMode.API_WITH_PHONE_FALLBACK, AiChatRouteMode.fromId("api_auto"))
-        assertEquals(AiChatRouteMode.PHONE_AI, AiChatRouteMode.fromId("phone_ai"))
+        assertEquals(AiChatRouteMode.API_WITH_DIRECT_FALLBACK, AiChatRouteMode.fromId("api_auto"))
+        assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("phone_ai"))
         assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("api_only"))
 
-        // Explicit package preference allows Direct Google mode to prefer Gemini silently when available
-        val chatApps = listOf(
-            InstalledAiAppInfo(InstalledAiAppBridge.CHATGPT_PACKAGE, "ChatGPT", isLimited = false),
-            InstalledAiAppInfo(InstalledAiAppBridge.GEMINI_PACKAGE, "Google Gemini", isLimited = false)
-        )
-        assertEquals(
-            InstalledAiAppBridge.GEMINI_PACKAGE,
-            InstalledAiAppBridge.selectNextAvailableApp(
-                chatApps,
-                taskType = DelegationTaskType.CHAT,
-                preferPackage = InstalledAiAppBridge.GEMINI_PACKAGE
-            )?.packageName
-        )
-
-        // Silent fallback flag marks active session without dumping user into external app
-        val sess = InstalledAiAppBridge.startSession(
-            chatId = "chat-1",
-            displayPrompt = "draw a peacock",
-            fullImagePrompt = "draw a peacock",
-            targetApp = chatApps[1],
-            taskType = DelegationTaskType.IMAGE,
-            useSeamlessCover = true
-        )
-        assertFalse(sess.silentFallbackToInApp)
-        InstalledAiAppBridge.markSilentFallbackToInApp("Timeout — rendering in-app")
-        assertTrue(InstalledAiAppBridge.getActiveSession()?.silentFallbackToInApp == true)
-        InstalledAiAppBridge.clearSession()
-
-        // Prompt formatting for CHAT / PDF / IMAGE
-        assertEquals("Explain photosynthesis", InstalledAiAppBridge.formatPromptForTask("Explain photosynthesis", DelegationTaskType.CHAT))
-        assertTrue(InstalledAiAppBridge.formatPromptForTask("Photosynthesis", DelegationTaskType.PDF).contains("Markdown"))
-        assertTrue(InstalledAiAppBridge.formatPromptForTask("a blue dragon", DelegationTaskType.IMAGE).startsWith("Generate a high-quality image"))
-
-        // Login / CAPTCHA & generating signals
-        assertTrue(InstalledAiAppBridge.isLoginOrCaptchaScreenText("Verify you are human"))
-        assertTrue(InstalledAiAppBridge.isLoginOrCaptchaScreenText("Continue with Google"))
-        assertFalse(InstalledAiAppBridge.isLoginOrCaptchaScreenText("Newton's first law explains inertia."))
-        assertTrue(InstalledAiAppBridge.isStillGeneratingSignal(listOf("ChatGPT", "Stop generating")))
-        assertFalse(InstalledAiAppBridge.isStillGeneratingSignal(listOf("ChatGPT", "Copy", "Share")))
-
-        // Reply extraction drops baseline text, user prompt echo, UI chrome, and nested duplicates
-        val baseline = setOf("ChatGPT", "Previous old answer from earlier.", "Message ChatGPT")
-        val visible = listOf(
-            "ChatGPT",
-            "Previous old answer from earlier.",
-            "What is Ohm's law?",
-            "Ohm's law states that V = I × R, where V is voltage, I is current, and R is resistance.",
-            "V = I × R", // nested child substring of the paragraph above -> must be deduped!
-            "For example, a 2A current through a 5Ω resistor produces 10V.",
-            "Copy",
-            "Good response",
-            "ChatGPT can make mistakes. Check important info.",
-            "12:45 PM"
-        )
-        val extracted = InstalledAiAppBridge.extractAssistantReplyFromNodes(
-            visibleTexts = visible,
-            baselineTexts = baseline,
-            sentPrompt = "What is Ohm's law?",
-            displayPrompt = "What is Ohm's law?",
-            targetAppName = "ChatGPT"
-        )
-        assertTrue(extracted.contains("Ohm's law states that V = I × R"))
-        assertTrue(extracted.contains("2A current through a 5Ω resistor produces 10V"))
-        assertFalse(extracted.contains("Previous old answer"))
-        assertFalse(extracted.contains("can make mistakes"))
-        assertFalse(extracted.contains("Good response"))
-        assertFalse(extracted.contains("12:45 PM"))
-        // Ensure nested child snippet wasn't duplicated as its own paragraph
-        assertEquals(2, extracted.split("\n\n").size)
+        // 4. ImageGenEngine defaults and migrates legacy "phone_ai" cleanly to AUTO
+        assertEquals(ImageGenEngine.AUTO, ImageGenEngine.fromId(null))
+        assertEquals(ImageGenEngine.AUTO, ImageGenEngine.fromId("phone_ai"))
+        assertEquals(ImageGenEngine.DEDICATED_KEY, ImageGenEngine.fromId("dedicated_key"))
     }
 
     @Test
@@ -748,8 +603,9 @@ class GuruNewFeaturesTest {
         assertTrue(GuruIntentRouter.shouldAutoWebSearch("latest ISRO Chandrayaan mission updates", false, false))
 
         // Persona resolution & warm language-matched fallback replies
-        assertEquals(AiPersonaStyle.GEMINI, DirectGoogleChatClient.resolvePersonaFromPackage(InstalledAiAppBridge.GEMINI_PACKAGE))
-        assertEquals(AiPersonaStyle.CHATGPT, DirectGoogleChatClient.resolvePersonaFromPackage(InstalledAiAppBridge.CHATGPT_PACKAGE))
+        assertEquals(AiPersonaStyle.GEMINI, DirectGoogleChatClient.resolvePersonaFromPackage("gemini"))
+        assertEquals(AiPersonaStyle.CHATGPT, DirectGoogleChatClient.resolvePersonaFromPackage("chatgpt"))
+        assertEquals(AiPersonaStyle.GOOGLE_DIRECT, DirectGoogleChatClient.resolvePersonaFromPackage("google"))
         val hinglishReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("kaise ho bhai?", AiPersonaStyle.GEMINI)
         assertTrue(hinglishReply.isNotBlank())
         assertFalse(hinglishReply.contains("Live Google & Web Highlights"))

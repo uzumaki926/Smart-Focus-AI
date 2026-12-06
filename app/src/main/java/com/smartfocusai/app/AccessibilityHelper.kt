@@ -432,15 +432,6 @@ object AccessibilityHelper {
             return PackageLockAction.ALLOW
         }
 
-        // Temporarily allow the active delegated AI app ONLY while launched from AI Tutor
-        val delegatedPkg = InstalledAiAppBridge.getActiveAllowedPackage()
-        if (!delegatedPkg.isNullOrBlank() &&
-            packageName == delegatedPkg &&
-            FocusSessionStore.hasActiveAllowedExternalSession()
-        ) {
-            return PackageLockAction.ALLOW
-        }
-
         val slots = if (blockMode == FocusBlockMode.ALLOWLIST_SLOTS) {
             getSlotPackages(context).toSet()
         } else {

@@ -1507,7 +1507,7 @@ private fun CodeSnippetCard(
             }
             Text(
                 text = code,
-                color = Color(0xFFF4F0EC),
+                color = Color(0xFFF2F5F1),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,

@@ -8,6 +8,7 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
@@ -119,19 +120,20 @@ private const val MAX_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
 private const val MAX_SAVED_REPORTS = 270
 
 private val usageBarPalette = listOf(
-    FocusPalette.Coral,
-    FocusPalette.Ink,
-    FocusPalette.Violet,
     FocusPalette.Emerald,
-    FocusPalette.Amber,
-    FocusPalette.Cyan
+    FocusPalette.MarigoldDeep,
+    FocusPalette.Violet,
+    FocusPalette.Terracotta,
+    FocusPalette.Blue,
+    FocusPalette.Olive
 )
 
 internal data class RawUsageEvent(
     val packageName: String,
     val className: String,
     val eventType: Int,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val instanceId: Int = 0
 )
 
 internal data class ComputedUsageResult(
@@ -154,8 +156,11 @@ internal object DigitalWellbeingUsage {
     internal const val EVT_DEVICE_STARTUP = 27        // DEVICE_STARTUP (API 28+)
     internal const val EVT_USER_STOPPED = 29          // USER_STOPPED (API 29+)
 
-    private const val EVENT_LOOKBACK_MS = 12L * 60L * 60L * 1000L
+    private const val EVENT_LOOKBACK_MS = 24L * 60L * 60L * 1000L
+    private const val QUERY_CHUNK_MS = 24L * 60L * 60L * 1000L
     private const val MAX_ORPHAN_OPEN_CARRY_MS = 2L * 60L * 60L * 1000L
+    private const val WAKE_UNLOCK_RACE_WINDOW_MS = 3_000L
+    private const val LEGACY_STOP_AFTER_RESUME_GRACE_MS = 2_500L
     private const val MIN_MEANINGFUL_INTERVAL_MS = 1_000L
 
     private val excludedSystemPackages = setOf(
@@ -178,14 +183,59 @@ internal object DigitalWellbeingUsage {
         "com.oneplus.aod",
         "com.oplus.aod",
         "com.android.intentresolver",
-        "com.android.internal.systemui.navbar"
+        "com.android.internal.systemui.navbar",
+        "com.google.android.apps.wellbeing",
+        "com.samsung.android.forest",
+        "com.miui.face",
+        "com.miui.freeform",
+        "com.xiaomi.aon"
     )
 
+    // Transient system overlays that briefly appear on top of an app (shade, autofill, permission
+    // dialogs, share sheet, screenshot preview) without ending the underlying app session.
     private val transientOverlayPackages = setOf(
+        "android",
+        "com.android.systemui",
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
         "com.samsung.android.permissioncontroller",
-        "com.android.intentresolver"
+        "com.android.intentresolver",
+        "com.google.android.gms",
+        "com.miui.freeform",
+        "com.miui.notification",
+        "com.miui.securityinputmethod",
+        "com.miui.screenshot",
+        "com.samsung.android.app.smartcapture",
+        "com.oplus.screenshot",
+        "com.oneplus.screenshot"
+    )
+
+    // User-visible system apps counted by Google Digital Wellbeing even when they lack a
+    // direct CATEGORY_LAUNCHER entry on certain OEM ROMs (e.g., active call screen, Settings).
+    private val visibleUtilityPackages = setOf(
+        "com.android.settings",
+        "com.miui.settings",
+        "com.samsung.android.settings",
+        "com.android.incallui",
+        "com.samsung.android.incallui",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.android.contacts",
+        "com.android.camera",
+        "com.android.camera2",
+        "com.sec.android.app.camera",
+        "com.google.android.GoogleCamera",
+        "com.oplus.camera",
+        "com.oneplus.camera",
+        "com.miui.gallery",
+        "com.sec.android.gallery3d",
+        "com.coloros.gallery3d",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.mi.android.globalFileexplorer",
+        "com.sec.android.app.myfiles",
+        "com.android.vending",
+        "com.google.android.googlequicksearchbox"
     )
 
     private val excludedLauncherPrefixes = listOf(
@@ -299,12 +349,12 @@ internal object DigitalWellbeingUsage {
         context: Context,
         homePackages: Set<String>,
         imePackages: Set<String>
-    ): Set<String> {
+    ): MutableSet<String> {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val result = HashSet<String>()
         try {
-            pm.queryIntentActivities(intent, 0)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
                 .mapNotNull { it.activityInfo?.packageName }
                 .forEach { pkg ->
                     if (!isExcludedFromWellbeing(pkg, homePackages, imePackages)) {
@@ -313,9 +363,52 @@ internal object DigitalWellbeingUsage {
                 }
         } catch (_: Exception) {
         }
+        // Include known user-visible system utilities (Settings, InCallUI/Dialer, Camera, Gallery, Files)
+        for (pkg in visibleUtilityPackages) {
+            if (!isExcludedFromWellbeing(pkg, homePackages, imePackages)) {
+                result.add(pkg)
+            }
+        }
         // Always include Smart Focus AI itself just like Android Digital Wellbeing does.
         result.add(context.packageName)
         return result
+    }
+
+    /**
+     * Supplements launcher discovery with any non-excluded package seen actually resuming a visible
+     * activity in UsageEvents that has a launch intent (handles dual-apps / OEM packages missed by
+     * single intent query without counting headless system services).
+     */
+    private fun expandTrackedWithVisibleEventPackages(
+        context: Context,
+        tracked: MutableSet<String>,
+        events: List<RawUsageEvent>,
+        homePackages: Set<String>,
+        imePackages: Set<String>
+    ) {
+        val pm = context.packageManager
+        val checked = HashSet<String>()
+        for (evt in events) {
+            if (evt.eventType != EVT_ACTIVITY_RESUMED) continue
+            val pkg = evt.packageName
+            if (pkg.isEmpty() || pkg in tracked || !checked.add(pkg)) continue
+            if (pkg in transientOverlayPackages) continue
+            if (isExcludedFromWellbeing(pkg, homePackages, imePackages)) continue
+            val launchable = try {
+                pm.getLaunchIntentForPackage(pkg) != null
+            } catch (_: Exception) {
+                false
+            }
+            if (launchable) {
+                tracked.add(pkg)
+            }
+        }
+    }
+
+    private fun isLauncherPackage(packageName: String, homePackages: Set<String>): Boolean {
+        if (packageName in homePackages) return true
+        val lower = packageName.lowercase(Locale.ROOT)
+        return excludedLauncherPrefixes.any { lower == it || lower.startsWith("$it.") }
     }
 
     private fun isExcludedFromWellbeing(
@@ -324,10 +417,8 @@ internal object DigitalWellbeingUsage {
         imePackages: Set<String>
     ): Boolean {
         if (packageName in excludedSystemPackages) return true
-        if (packageName in homePackages) return true
         if (packageName in imePackages) return true
-        val lower = packageName.lowercase(Locale.ROOT)
-        return excludedLauncherPrefixes.any { lower == it || lower.startsWith("$it.") }
+        return isLauncherPackage(packageName, homePackages)
     }
 
     private fun isDeviceInteractiveAndUnlocked(context: Context): Boolean {
@@ -342,9 +433,25 @@ internal object DigitalWellbeingUsage {
         }
     }
 
+    private fun eventTypeTieBreakPriority(eventType: Int): Int = when (eventType) {
+        EVT_DEVICE_SHUTDOWN -> 0
+        EVT_DEVICE_STARTUP -> 1
+        EVT_USER_STOPPED -> 2
+        EVT_SCREEN_NON_INTERACTIVE -> 3
+        EVT_KEYGUARD_SHOWN -> 4
+        EVT_ACTIVITY_PAUSED -> 5
+        EVT_ACTIVITY_STOPPED -> 6
+        EVT_SCREEN_INTERACTIVE -> 7
+        EVT_KEYGUARD_HIDDEN -> 8
+        EVT_ACTIVITY_RESUMED -> 9
+        else -> 10
+    }
+
     /**
-     * Loads raw UsageEvents from [queryStart, queryEnd] once so daily, weekly, and 7-day trend
-     * views all derive from the exact same timeline (zero rounding/bucket mismatch).
+     * Loads raw UsageEvents from [queryStart, queryEnd] in 24-hour chunks so Android's 1 MB
+     * Binder IPC parcel limit never truncates events on heavy-usage devices, captures API 29+
+     * `instanceId` tokens for exact Activity instance pairing, deduplicates chunk boundaries,
+     * and applies deterministic same-millisecond tie-breaking matching Digital Wellbeing.
      */
     private fun loadRawUsageEvents(
         manager: UsageStatsManager,
@@ -352,67 +459,93 @@ internal object DigitalWellbeingUsage {
         queryEnd: Long
     ): List<RawUsageEvent> {
         if (queryEnd <= queryStart) return emptyList()
-        val events = try {
-            manager.queryEvents(queryStart, queryEnd)
-        } catch (_: Exception) {
-            return emptyList()
-        } ?: return emptyList()
 
-        val out = ArrayList<RawUsageEvent>(512)
+        val out = ArrayList<RawUsageEvent>(1024)
         val evt = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(evt)
-            val t = evt.eventType
-            if (t == EVT_ACTIVITY_RESUMED ||
-                t == EVT_ACTIVITY_PAUSED ||
-                t == EVT_ACTIVITY_STOPPED ||
-                t == EVT_ACTIVITY_DESTROYED ||
-                t == EVT_SCREEN_INTERACTIVE ||
-                t == EVT_SCREEN_NON_INTERACTIVE ||
-                t == EVT_KEYGUARD_SHOWN ||
-                t == EVT_KEYGUARD_HIDDEN ||
-                t == EVT_DEVICE_SHUTDOWN ||
-                t == EVT_DEVICE_STARTUP ||
-                t == EVT_USER_STOPPED
+        val isApi29Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        var chunkStart = queryStart
+        while (chunkStart < queryEnd) {
+            val chunkEnd = minOf(chunkStart + QUERY_CHUNK_MS, queryEnd)
+            val events = try {
+                manager.queryEvents(chunkStart, chunkEnd)
+            } catch (_: Exception) {
+                null
+            }
+            if (events != null) {
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(evt)
+                    val t = evt.eventType
+                    if (t == EVT_ACTIVITY_RESUMED ||
+                        t == EVT_ACTIVITY_PAUSED ||
+                        t == EVT_ACTIVITY_STOPPED ||
+                        t == EVT_SCREEN_INTERACTIVE ||
+                        t == EVT_SCREEN_NON_INTERACTIVE ||
+                        t == EVT_KEYGUARD_SHOWN ||
+                        t == EVT_KEYGUARD_HIDDEN ||
+                        t == EVT_DEVICE_SHUTDOWN ||
+                        t == EVT_DEVICE_STARTUP ||
+                        t == EVT_USER_STOPPED
+                    ) {
+                        val ts = evt.timeStamp
+                        if (ts in queryStart..queryEnd) {
+                            val instanceId = if (isApi29Plus) evt.instanceId else 0
+                            out.add(
+                                RawUsageEvent(
+                                    packageName = evt.packageName ?: "",
+                                    className = evt.className.orEmpty(),
+                                    eventType = t,
+                                    timestampMs = ts,
+                                    instanceId = instanceId
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            chunkStart = chunkEnd
+        }
+
+        if (out.size <= 1) return out
+
+        // Deterministic chronological ordering with lifecycle tie-break priority for equal timestamps.
+        out.sortWith(
+            compareBy<RawUsageEvent> { it.timestampMs }
+                .thenBy { eventTypeTieBreakPriority(it.eventType) }
+        )
+
+        // Deduplicate exact overlapping events on 24h chunk boundaries.
+        val deduped = ArrayList<RawUsageEvent>(out.size)
+        var prev: RawUsageEvent? = null
+        for (item in out) {
+            if (prev == null ||
+                item.timestampMs != prev.timestampMs ||
+                item.eventType != prev.eventType ||
+                item.instanceId != prev.instanceId ||
+                item.packageName != prev.packageName ||
+                item.className != prev.className
             ) {
-                val pkg = evt.packageName ?: ""
-                if (evt.timeStamp in queryStart..queryEnd) {
-                    out.add(
-                        RawUsageEvent(
-                            packageName = pkg,
-                            className = evt.className.orEmpty(),
-                            eventType = t,
-                            timestampMs = evt.timeStamp
-                        )
-                    )
-                }
+                deduped.add(item)
+                prev = item
             }
         }
-        // Guarantee monotonic chronological ordering on OEMs whose event ring can emit equal/slightly skewed timestamps.
-        if (out.size > 1) {
-            var sorted = true
-            for (i in 1 until out.size) {
-                if (out[i].timestampMs < out[i - 1].timestampMs) {
-                    sorted = false
-                    break
-                }
-            }
-            if (!sorted) {
-                out.sortBy { it.timestampMs }
-            }
-        }
-        return out
+        return deduped
     }
 
     /**
-     * Pure, JVM-testable event-replay engine modeled after Android Digital Wellbeing:
-     * 1. Replays pre-midnight lookback events so midnight-crossing sessions are clamped accurately.
-     * 2. Tracks active `(packageName -> setOf(className))` with ONE start timestamp per package so
-     *    Activity1 -> Activity2 overlaps within an app neither drop time nor double-count.
-     * 3. Closes other open packages immediately when a different app OR Home launcher resumes
-     *    (eliminating orphaned multi-hour phantom sessions when an OEM misses ACTIVITY_PAUSED).
-     * 4. Closes all sessions on SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN, DEVICE_SHUTDOWN, DEVICE_STARTUP, USER_STOPPED.
-     * 5. Merges overlapping wall-clock intervals per app AND globally for `totalScreenTimeMs`.
+     * Pure, JVM-testable event-replay engine closely matching Android Digital Wellbeing:
+     * 1. Replays 24h pre-midnight lookback events so midnight-crossing sessions & lock state clamp accurately.
+     * 2. Pairs ACTIVITY_RESUMED with ACTIVITY_PAUSED / ACTIVITY_STOPPED by `(className, instanceId)`
+     *    (API 29+) with per-key ref-counting and ignores stale ACTIVITY_DESTROYED, preventing lost
+     *    30–40 min sessions during screen rotation / fullscreen YouTube / Chrome tab recreation.
+     * 3. Handles fingerprint/face fast-unlock ordering races where ACTIVITY_RESUMED arrives shortly
+     *    before SCREEN_INTERACTIVE or KEYGUARD_HIDDEN (re-anchoring start at screen-on/unlock).
+     * 4. Prevents lockscreen notification wakeups from counting time when the stream reports
+     *    KEYGUARD_HIDDEN reliably, without dropping days on OEM ROMs that omit KEYGUARD_HIDDEN.
+     * 5. Discards unclosed sessions on DEVICE_STARTUP / DEVICE_SHUTDOWN (dead-battery / reboot reset)
+     *    so overnight power-off hours are never counted as phantom screen time.
+     * 6. Ignores transient system overlays (SystemUI shade, autofill, screenshot, permission prompts)
+     *    while closing on Home launcher or another full-screen app resume.
+     * 7. Merges overlapping wall-clock intervals per app AND globally for `totalScreenTimeMs`.
      */
     internal fun computeAccurateUsageFromEvents(
         events: List<RawUsageEvent>,
@@ -422,14 +555,47 @@ internal object DigitalWellbeingUsage {
         imePackages: Set<String> = emptySet(),
         carryOpenAtRangeEnd: Boolean = true,
         streamEndMs: Long = rangeEnd,
-        selfPackage: String = ""
+        selfPackage: String = "",
+        homePackages: Set<String> = emptySet()
     ): ComputedUsageResult {
         if (rangeEnd <= rangeStart) return ComputedUsageResult(emptyMap(), 0L)
 
-        val openActivities = HashMap<String, MutableSet<String>>()
+        // Ensure deterministic order even if callers/tests pass equal timestamps slightly out of lifecycle order.
+        val orderedEvents = if (events.size > 1) {
+            events.sortedWith(
+                compareBy<RawUsageEvent> { it.timestampMs }
+                    .thenBy { eventTypeTieBreakPriority(it.eventType) }
+            )
+        } else {
+            events
+        }
+
+        // Only hold resumes behind KEYGUARD_SHOWN if this device's stream actually emits KEYGUARD_HIDDEN.
+        val streamSupportsKeyguardHidden = orderedEvents.any { it.eventType == EVT_KEYGUARD_HIDDEN }
+
+        // pkg -> (activityInstanceKey -> refCount)
+        val openActivities = HashMap<String, MutableMap<String, Int>>()
+        // pkg -> (activityClassName -> latest resume timestampMs) for legacy instanceId==0 stop grace
+        val lastResumeByClass = HashMap<String, MutableMap<String, Long>>()
         val pkgSessionStart = HashMap<String, Long>()
         val perAppIntervals = HashMap<String, MutableList<Pair<Long, Long>>>()
+
         var isScreenOff = false
+        var isKeyguardLocked = false
+
+        // Pending tracked app resumed while screen was briefly off (fingerprint/face unlock race)
+        // or while keyguard was still locked awaiting KEYGUARD_HIDDEN.
+        var pendingWakePkg: String? = null
+        var pendingWakeKey: String = ""
+        var pendingWakeCls: String = ""
+        var pendingWakeTs: Long = 0L
+
+        fun clearPendingWake() {
+            pendingWakePkg = null
+            pendingWakeKey = ""
+            pendingWakeCls = ""
+            pendingWakeTs = 0L
+        }
 
         fun emitInterval(pkg: String, startMs: Long, endMs: Long) {
             if (pkg !in trackedPackages) return
@@ -442,6 +608,7 @@ internal object DigitalWellbeingUsage {
 
         fun closePackage(pkg: String, atMs: Long) {
             openActivities.remove(pkg)
+            lastResumeByClass.remove(pkg)
             val start = pkgSessionStart.remove(pkg) ?: return
             if (atMs > start) {
                 emitInterval(pkg, start, atMs)
@@ -449,12 +616,15 @@ internal object DigitalWellbeingUsage {
         }
 
         fun closeAll(atMs: Long) {
+            clearPendingWake()
             if (pkgSessionStart.isEmpty()) {
                 openActivities.clear()
+                lastResumeByClass.clear()
                 return
             }
             val snapshotEntries = pkgSessionStart.entries.toList()
             openActivities.clear()
+            lastResumeByClass.clear()
             pkgSessionStart.clear()
             for ((pkg, start) in snapshotEntries) {
                 if (atMs > start) {
@@ -463,10 +633,48 @@ internal object DigitalWellbeingUsage {
             }
         }
 
-        for (evt in events) {
+        fun discardAll() {
+            clearPendingWake()
+            openActivities.clear()
+            lastResumeByClass.clear()
+            pkgSessionStart.clear()
+        }
+
+        fun openActivity(pkg: String, actKey: String, clsName: String, atMs: Long) {
+            // Close any previously active OTHER package (handles missed PAUSED & app switches).
+            if (pkgSessionStart.isNotEmpty()) {
+                val others = pkgSessionStart.keys.filter { it != pkg }
+                for (other in others) {
+                    closePackage(other, atMs)
+                }
+            }
+            if (pkg in trackedPackages) {
+                val map = openActivities.getOrPut(pkg) { HashMap() }
+                map[actKey] = (map[actKey] ?: 0) + 1
+                lastResumeByClass.getOrPut(pkg) { HashMap() }[clsName] = atMs
+                // Preserve earliest open timestamp when a second activity opens inside the same app.
+                if (!pkgSessionStart.containsKey(pkg)) {
+                    pkgSessionStart[pkg] = atMs
+                }
+            }
+        }
+
+        fun promotePendingWakeIfFresh(atMs: Long, requireUnlockRaceWindow: Boolean) {
+            val pPkg = pendingWakePkg ?: return
+            val pKey = pendingWakeKey
+            val pCls = pendingWakeCls
+            val elapsed = atMs - pendingWakeTs
+            clearPendingWake()
+            if (elapsed < 0L) return
+            if (requireUnlockRaceWindow && elapsed > WAKE_UNLOCK_RACE_WINDOW_MS) return
+            openActivity(pPkg, pKey, pCls, atMs)
+        }
+
+        for (evt in orderedEvents) {
             val ts = evt.timestampMs
             if (ts > streamEndMs) break
             val pkg = evt.packageName
+            val actKey = if (evt.instanceId != 0) "${evt.className}#${evt.instanceId}" else evt.className
 
             when (evt.eventType) {
                 EVT_SCREEN_NON_INTERACTIVE -> {
@@ -475,71 +683,128 @@ internal object DigitalWellbeingUsage {
                 }
                 EVT_SCREEN_INTERACTIVE -> {
                     isScreenOff = false
+                    if (!isKeyguardLocked) {
+                        promotePendingWakeIfFresh(ts, requireUnlockRaceWindow = true)
+                    }
                 }
-                EVT_KEYGUARD_SHOWN,
-                EVT_DEVICE_SHUTDOWN,
-                EVT_DEVICE_STARTUP,
-                EVT_USER_STOPPED -> {
+                EVT_KEYGUARD_SHOWN -> {
                     closeAll(ts)
-                    if (evt.eventType == EVT_DEVICE_SHUTDOWN) {
-                        isScreenOff = true
-                    } else if (evt.eventType == EVT_DEVICE_STARTUP) {
-                        isScreenOff = false
+                    if (streamSupportsKeyguardHidden) {
+                        isKeyguardLocked = true
                     }
                 }
                 EVT_KEYGUARD_HIDDEN -> {
                     isScreenOff = false
+                    isKeyguardLocked = false
+                    // Promote any activity resumed just before unlock, anchoring start at unlock instant.
+                    promotePendingWakeIfFresh(ts, requireUnlockRaceWindow = true)
+                }
+                EVT_DEVICE_SHUTDOWN -> {
+                    // AOSP UsageStatsService writes DEVICE_SHUTDOWN at last persist before power-off;
+                    // unclosed sessions lack a reliable pause timestamp and must be discarded.
+                    discardAll()
+                    isScreenOff = true
+                    isKeyguardLocked = false
+                }
+                EVT_DEVICE_STARTUP -> {
+                    // Never bridge an unclosed pre-reboot / dead-battery session across boot time!
+                    discardAll()
+                    isScreenOff = false
+                    isKeyguardLocked = false
+                }
+                EVT_USER_STOPPED -> {
+                    closeAll(ts)
+                    isScreenOff = true
+                    isKeyguardLocked = false
                 }
                 EVT_ACTIVITY_RESUMED -> {
                     if (pkg.isEmpty()) continue
-                    // Ignore keyboards & transient system permission popups so the underlying app stays continuous.
+                    // Ignore keyboards & transient overlays (SystemUI shade, autofill, permission dialogs)
+                    // so the underlying app session stays continuous.
                     if (pkg in imePackages || pkg in transientOverlayPackages) continue
-                    // Skip spurious background wake-up resumes while the display is explicitly off.
-                    if (isScreenOff) continue
 
-                    // Close any previously active OTHER package (handles missed PAUSED & switches to Home/SystemUI).
-                    if (pkgSessionStart.isNotEmpty()) {
-                        val others = pkgSessionStart.keys.filter { it != pkg }
-                        for (other in others) {
-                            closePackage(other, ts)
+                    // Handle screen-off / lockscreen resumes:
+                    // Save briefly ONLY for tracked apps so fingerprint/face fast-unlock races
+                    // (RESUMED 10–1500ms before SCREEN_INTERACTIVE/KEYGUARD_HIDDEN) aren't dropped,
+                    // while spurious background wakes (>3s before wake) stay strictly ignored.
+                    if (isScreenOff || isKeyguardLocked) {
+                        if (pkg in trackedPackages) {
+                            pendingWakePkg = pkg
+                            pendingWakeKey = actKey
+                            pendingWakeCls = evt.className
+                            pendingWakeTs = ts
+                        } else if (isLauncherPackage(pkg, homePackages)) {
+                            clearPendingWake()
                         }
+                        continue
                     }
 
+                    clearPendingWake()
                     if (pkg in trackedPackages) {
-                        val clsKey = evt.className
-                        val set = openActivities.getOrPut(pkg) { HashSet() }
-                        set.add(clsKey)
-                        // Preserve the earliest open timestamp when a second activity opens inside the same app!
-                        if (!pkgSessionStart.containsKey(pkg)) {
-                            pkgSessionStart[pkg] = ts
-                        }
+                        openActivity(pkg, actKey, evt.className, ts)
+                    } else if (pkgSessionStart.isNotEmpty()) {
+                        // User switched to Home launcher or another non-overlay full-screen package.
+                        closeAll(ts)
                     }
                 }
                 EVT_ACTIVITY_PAUSED,
-                EVT_ACTIVITY_STOPPED,
-                EVT_ACTIVITY_DESTROYED -> {
+                EVT_ACTIVITY_STOPPED -> {
                     if (pkg.isEmpty()) continue
-                    val set = openActivities[pkg] ?: continue
-                    val clsKey = evt.className
-                    if (!set.remove(clsKey)) {
-                        if (clsKey.isEmpty() || set.contains("")) {
-                            set.remove("")
-                        } else if (evt.eventType == EVT_ACTIVITY_PAUSED && set.size == 1 &&
-                            pkgSessionStart[pkg]?.let { ts - it >= 0L } == true
-                        ) {
-                            // Some OEMs omit/alter alias activity class names between RESUMED and PAUSED.
-                            set.clear()
+                    if (pendingWakePkg == pkg &&
+                        (pendingWakeKey == actKey || evt.className.isEmpty() || pendingWakeCls == evt.className)
+                    ) {
+                        clearPendingWake()
+                    }
+                    val map = openActivities[pkg] ?: continue
+
+                    // On pre-API 29 or zero-instanceId streams, ignore a delayed ACTIVITY_STOPPED from
+                    // a recreated/rotated previous instance arriving right after a fresh RESUMED of the same class.
+                    if (evt.eventType == EVT_ACTIVITY_STOPPED && evt.instanceId == 0) {
+                        val lastRes = lastResumeByClass[pkg]?.get(evt.className)
+                        if (lastRes != null && (ts - lastRes) in 0L..LEGACY_STOP_AFTER_RESUME_GRACE_MS) {
+                            val currentCount = map[actKey] ?: 0
+                            if (currentCount == 1) {
+                                continue
+                            }
                         }
                     }
-                    if (set.isEmpty()) {
+
+                    val existingCount = map[actKey]
+                    when {
+                        existingCount != null && existingCount > 1 -> {
+                            map[actKey] = existingCount - 1
+                        }
+                        existingCount != null -> {
+                            map.remove(actKey)
+                        }
+                        evt.className.isEmpty() || map.containsKey("") -> {
+                            val blankCount = map[""] ?: 0
+                            if (blankCount > 1) map[""] = blankCount - 1 else map.remove("")
+                        }
+                        evt.instanceId != 0 -> {
+                            // Unmatched instanceId belongs to an older destroyed/recreated instance —
+                            // DO NOT close the newly resumed activity instance!
+                            continue
+                        }
+                        evt.eventType == EVT_ACTIVITY_PAUSED && map.size == 1 &&
+                            pkgSessionStart[pkg]?.let { ts - it >= 0L } == true -> {
+                            // Some legacy OEMs alter alias activity class names between RESUMED and PAUSED.
+                            map.clear()
+                        }
+                    }
+                    if (map.isEmpty()) {
                         closePackage(pkg, ts)
                     }
+                }
+                EVT_ACTIVITY_DESTROYED -> {
+                    // Activities always emit PAUSED/STOPPED before leaving foreground; delayed GC
+                    // DESTROYED callbacks for old background instances must never close an active session.
                 }
             }
         }
 
         // Handle any session still active at streamEndMs (e.g. currently open app at `now` or crossing midnight).
-        if (carryOpenAtRangeEnd && !isScreenOff && pkgSessionStart.isNotEmpty()) {
+        if (carryOpenAtRangeEnd && !isScreenOff && !isKeyguardLocked && pkgSessionStart.isNotEmpty()) {
             for ((pkg, start) in pkgSessionStart.entries) {
                 val capEnd = if (pkg == selfPackage || streamEndMs > rangeEnd) {
                     streamEndMs
@@ -643,6 +908,7 @@ internal object DigitalWellbeingUsage {
         earliestEventTs: Long?,
         trackedPackages: Set<String>,
         imePackages: Set<String>,
+        homePackages: Set<String> = emptySet(),
         rangeStart: Long,
         rangeEnd: Long,
         streamEndMs: Long,
@@ -670,7 +936,8 @@ internal object DigitalWellbeingUsage {
                 imePackages = imePackages,
                 carryOpenAtRangeEnd = carryOpenAtStreamEnd,
                 streamEndMs = streamEndMs,
-                selfPackage = selfPackage
+                selfPackage = selfPackage,
+                homePackages = homePackages
             )
         }
         // Long range (e.g. Monthly 30d): use deduplicated daily buckets for days strictly before retained events,
@@ -691,7 +958,8 @@ internal object DigitalWellbeingUsage {
                     imePackages = imePackages,
                     carryOpenAtRangeEnd = carryOpenAtStreamEnd,
                     streamEndMs = streamEndMs,
-                    selfPackage = selfPackage
+                    selfPackage = selfPackage,
+                    homePackages = homePackages
                 )
             } else {
                 ComputedUsageResult(emptyMap(), 0L)
@@ -808,6 +1076,7 @@ internal object DigitalWellbeingUsage {
         val eventWindowStart = minOf(rangeStart, trendStart) - EVENT_LOOKBACK_MS
         val clampedEventStart = maxOf(eventWindowStart, startOfDayMs(now, -14))
         val rawEvents = loadRawUsageEvents(manager, clampedEventStart, now)
+        expandTrackedWithVisibleEventPackages(context, trackedPackages, rawEvents, homePackages, imePackages)
         val earliestEventTs = rawEvents.firstOrNull()?.timestampMs
 
         val currentResult = queryHybridRange(
@@ -816,6 +1085,7 @@ internal object DigitalWellbeingUsage {
             earliestEventTs = earliestEventTs,
             trackedPackages = trackedPackages,
             imePackages = imePackages,
+            homePackages = homePackages,
             rangeStart = rangeStart,
             rangeEnd = now,
             streamEndMs = now,
@@ -853,6 +1123,7 @@ internal object DigitalWellbeingUsage {
             earliestEventTs = earliestEventTs,
             trackedPackages = trackedPackages,
             imePackages = imePackages,
+            homePackages = homePackages,
             rangeStart = prevStart,
             rangeEnd = prevEnd,
             streamEndMs = now,
@@ -874,6 +1145,7 @@ internal object DigitalWellbeingUsage {
                 earliestEventTs = earliestEventTs,
                 trackedPackages = trackedPackages,
                 imePackages = imePackages,
+                homePackages = homePackages,
                 rangeStart = dStart,
                 rangeEnd = dEnd,
                 streamEndMs = now,
@@ -1223,7 +1495,7 @@ fun AppUsagePage(accent: Color) {
                 }
             }
         } else {
-            // 3. Signature Terracotta-Coral Hero Screen Time Card with Black + Striped Today Bar Chart
+            // 3. Signature Botanical Studio Hero Screen Time Card with Hatched Slots & Warm Marigold Today Bar
             item {
                 val trend = currentSnapshot?.dailyTrendMs.orEmpty()
                 val maxDayMs = trend.maxOfOrNull { it.second }?.coerceAtLeast(1L) ?: 1L
@@ -1236,7 +1508,7 @@ fun AppUsagePage(accent: Color) {
                         .fillMaxWidth()
                         .padding(bottom = 14.dp)
                         .clip(RoundedCornerShape(28.dp))
-                        .background(FocusPalette.Coral)
+                        .background(FocusPalette.BotanicalHeroBrush)
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1247,26 +1519,46 @@ fun AppUsagePage(accent: Color) {
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text(
-                                text = heroCaption,
-                                color = FocusPalette.Ink,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = heroCaption,
+                                    color = FocusPalette.CoralMutedText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                ) {
+                                    Text(
+                                        text = "EXACT SYNC",
+                                        color = FocusPalette.Marigold,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.4.sp
+                                    )
+                                }
+                            }
                             Text(
                                 text = if (heroTotalMin > 0) {
                                     buildEditorialMixedDuration(
                                         totalMinutes = heroTotalMin,
-                                        numSizeSp = 31f,
+                                        numSizeSp = 32f,
                                         unitSizeSp = 18f,
-                                        numColor = FocusPalette.Ink
+                                        numColor = Color.White,
+                                        unitColor = FocusPalette.CoralSoft
                                     )
                                 } else {
-                                    buildEditorialMixedDuration(0, 31f, 18f, FocusPalette.Ink)
+                                    buildEditorialMixedDuration(0, 32f, 18f, Color.White, FocusPalette.CoralSoft)
                                 },
                                 letterSpacing = (-0.6).sp,
                                 style = TextStyle(fontFeatureSettings = "tnum")
@@ -1278,7 +1570,7 @@ fun AppUsagePage(accent: Color) {
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(99.dp))
-                                    .background(FocusPalette.Ink.copy(alpha = 0.14f))
+                                    .background(Color.White.copy(alpha = 0.14f))
                                     .padding(3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
@@ -1287,13 +1579,13 @@ fun AppUsagePage(accent: Color) {
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(99.dp))
-                                            .background(if (active) FocusPalette.Ink else Color.Transparent)
+                                            .background(if (active) FocusPalette.Marigold else Color.Transparent)
                                             .clickable { stackedChartMode = isBars }
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
                                         Text(
                                             text = lbl,
-                                            color = if (active) Color.White else FocusPalette.Ink,
+                                            color = if (active) FocusPalette.Ink else Color.White.copy(alpha = 0.88f),
                                             fontSize = 10.sp,
                                             fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold
                                         )
@@ -1378,7 +1670,7 @@ fun AppUsagePage(accent: Color) {
                                 val isToday = idx == trend.lastIndex
                                 Text(
                                     text = if (isToday) "Today" else dayLabel.take(1).uppercase(Locale.getDefault()),
-                                    color = if (isToday) FocusPalette.Ink else FocusPalette.CoralMutedText.copy(alpha = 0.85f),
+                                    color = if (isToday) FocusPalette.Marigold else FocusPalette.CoralMutedText.copy(alpha = 0.85f),
                                     fontSize = if (isToday) 9.5.sp else 10.sp,
                                     fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
                                     textAlign = TextAlign.Center,
@@ -1407,7 +1699,7 @@ fun AppUsagePage(accent: Color) {
                         )
                         Text(
                             text = "Peak: ${DigitalWellbeingUsage.formatDurationShort(maxDayMs)}",
-                            color = FocusPalette.Ink,
+                            color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             style = TextStyle(fontFeatureSettings = "tnum")
@@ -1522,16 +1814,13 @@ fun AppUsagePage(accent: Color) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        // Mini violet 7-bar sparkline matching Focus Timer's Your Subject cards
+                        // Smooth quadratic Bezier area sparkline for calm studio analytics
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp)
+                                .height(46.dp)
                         ) {
                             val barsCount = 7
-                            val gap = 3.5.dp.toPx()
-                            val bw = ((size.width - gap * (barsCount - 1)) / barsCount).coerceAtLeast(4.dp.toPx())
-                            val cr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                             val padded = if (trendValues.isEmpty()) {
                                 List(7) { 0L }
                             } else {
@@ -1540,48 +1829,55 @@ fun AppUsagePage(accent: Color) {
                                 }
                             }
                             val hasAny = padded.any { it > 0L }
-                            val fallback = listOf(0.45f, 0.30f, 0.58f, 0.90f, 0.62f, 0.42f, 0.35f)
-                            val peakIdx = if (hasAny) padded.indices.maxByOrNull { padded[it] } ?: 6 else 3
-                            for (i in 0 until barsCount) {
+                            val fallback = listOf(0.42f, 0.30f, 0.56f, 0.88f, 0.60f, 0.48f, 0.72f)
+                            val topPad = 6.dp.toPx()
+                            val bottomPad = 4.dp.toPx()
+                            val usableH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                            val pts = (0 until barsCount).map { i ->
                                 val r = if (hasAny) {
-                                    if (padded[i] > 0L) (padded[i].toFloat() / trendPeak.toFloat()).coerceIn(0.24f, 1f) else 0.18f
+                                    if (padded[i] > 0L) (padded[i].toFloat() / trendPeak.toFloat()).coerceIn(0.14f, 1f) else 0.12f
                                 } else {
                                     fallback[i]
                                 }
-                                val bh = (size.height * r).coerceAtLeast(6.dp.toPx())
-                                val left = i * (bw + gap)
-                                val top = size.height - bh
-                                if (i == peakIdx) {
-                                    val rr = RoundRect(left, top, left + bw, size.height, cr)
-                                    val cp = Path().apply { addRoundRect(rr) }
-                                    drawRoundRect(
-                                        color = FocusPalette.VioletLight.copy(alpha = 0.45f),
-                                        topLeft = Offset(left, top),
-                                        size = Size(bw, bh),
-                                        cornerRadius = cr
-                                    )
-                                    clipPath(cp) {
-                                        val step = 4.5.dp.toPx()
-                                        var sx = left - bh
-                                        while (sx < left + bw + bh) {
-                                            drawLine(
-                                                color = FocusPalette.Violet,
-                                                start = Offset(sx, size.height),
-                                                end = Offset(sx + bh * 0.85f, top),
-                                                strokeWidth = 1.5.dp.toPx()
-                                            )
-                                            sx += step
-                                        }
-                                    }
-                                } else {
-                                    drawRoundRect(
-                                        color = FocusPalette.Violet,
-                                        topLeft = Offset(left, top),
-                                        size = Size(bw, bh),
-                                        cornerRadius = cr
-                                    )
-                                }
+                                val x = size.width * (i.toFloat() / (barsCount - 1).toFloat())
+                                val y = topPad + usableH * (1f - r)
+                                Offset(x, y)
                             }
+                            val curvePath = Path().apply {
+                                moveTo(pts.first().x, pts.first().y)
+                                for (i in 0 until pts.lastIndex) {
+                                    val midX = (pts[i].x + pts[i + 1].x) / 2f
+                                    val midY = (pts[i].y + pts[i + 1].y) / 2f
+                                    quadraticTo(pts[i].x, pts[i].y, midX, midY)
+                                }
+                                lineTo(pts.last().x, pts.last().y)
+                            }
+                            val fillPath = Path().apply {
+                                addPath(curvePath)
+                                lineTo(pts.last().x, size.height)
+                                lineTo(pts.first().x, size.height)
+                                close()
+                            }
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        FocusPalette.Emerald.copy(alpha = 0.28f),
+                                        FocusPalette.Emerald.copy(alpha = 0.02f)
+                                    ),
+                                    startY = topPad,
+                                    endY = size.height
+                                )
+                            )
+                            drawPath(
+                                path = curvePath,
+                                color = FocusPalette.Emerald,
+                                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                            val peakIdx = if (hasAny) padded.indices.maxByOrNull { padded[it] } ?: 6 else 3
+                            val peakPt = pts[peakIdx]
+                            drawCircle(color = Color.White, radius = 4.5.dp.toPx(), center = peakPt)
+                            drawCircle(color = FocusPalette.MarigoldDeep, radius = 2.8.dp.toPx(), center = peakPt)
                         }
                     }
                 }
@@ -1900,38 +2196,54 @@ private fun ScreenTimeBarChartCanvas(
             val topY = size.height - barH
             tops.add(Offset(left + barW / 2f, topY))
 
-            if (isToday) {
-                val rect = RoundRect(left, topY, left + barW, size.height, radius)
-                val clipP = Path().apply { addRoundRect(rect) }
-                drawRoundRect(
-                    color = FocusPalette.Card,
-                    topLeft = Offset(left, topY),
-                    size = Size(barW, barH),
-                    cornerRadius = radius
-                )
-                clipPath(clipP) {
-                    val step = 6.5.dp.toPx()
-                    var sx = left - barH
-                    while (sx < left + barW + barH) {
+            // Full-height diagonal-hatched translucent slot track behind every day
+            val slotRect = RoundRect(left, topPad, left + barW, size.height, radius)
+            val slotClip = Path().apply { addRoundRect(slotRect) }
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.08f),
+                topLeft = Offset(left, topPad),
+                size = Size(barW, usableH),
+                cornerRadius = radius
+            )
+            if (count <= 10) {
+                clipPath(slotClip) {
+                    val step = 7.5.dp.toPx()
+                    var sx = left - usableH
+                    while (sx < left + barW + usableH) {
                         drawLine(
-                            color = FocusPalette.Ink,
+                            color = Color.White.copy(alpha = 0.11f),
                             start = Offset(sx, size.height),
-                            end = Offset(sx + barH * 0.9f, topY),
-                            strokeWidth = 2.4.dp.toPx()
+                            end = Offset(sx + usableH * 0.85f, topPad),
+                            strokeWidth = 1.1.dp.toPx()
                         )
                         sx += step
                     }
                 }
+            }
+
+            if (isToday) {
+                // Warm Marigold highlighted active Today bar
                 drawRoundRect(
-                    color = FocusPalette.TooltipBg,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFFF7CF68), FocusPalette.Marigold, Color(0xFFDF9F1F)),
+                        startY = topY,
+                        endY = size.height
+                    ),
+                    topLeft = Offset(left, topY),
+                    size = Size(barW, barH),
+                    cornerRadius = radius
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.55f),
                     topLeft = Offset(left, topY),
                     size = Size(barW, barH),
                     cornerRadius = radius,
-                    style = Stroke(width = 1.6.dp.toPx())
+                    style = Stroke(width = 1.4.dp.toPx())
                 )
             } else {
+                // Luminous calm mint-sage rounded bar for past days
                 drawRoundRect(
-                    color = if (stacked) FocusPalette.Ink else FocusPalette.Ink.copy(alpha = 0.78f),
+                    color = if (stacked) Color(0xFF9BE2CD).copy(alpha = 0.86f) else Color(0xFF9BE2CD).copy(alpha = 0.55f),
                     topLeft = Offset(left, topY),
                     size = Size(barW, barH),
                     cornerRadius = radius
@@ -1939,19 +2251,12 @@ private fun ScreenTimeBarChartCanvas(
                 if (stacked && dayMs > 0L && topShare > 0.05f && count <= 10) {
                     val capH = (barH * topShare.coerceIn(0.15f, 0.55f)).coerceAtMost(barH)
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.09f),
+                        color = Color.White.copy(alpha = 0.18f),
                         topLeft = Offset(left, topY),
                         size = Size(barW, capH),
                         cornerRadius = radius
                     )
                 }
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.26f),
-                    topLeft = Offset(left, topY),
-                    size = Size(barW, barH),
-                    cornerRadius = radius,
-                    style = Stroke(width = 0.9.dp.toPx())
-                )
             }
         }
 

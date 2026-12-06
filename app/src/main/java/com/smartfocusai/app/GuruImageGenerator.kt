@@ -23,8 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ImageGenEngine(val id: String, val label: String, val subtitle: String) {
-    PHONE_AI_APPS("phone_ai", "Silent AI Auto (No App Open)", "Uses saved dedicated Image API key first (auto best model), else generates free inside chat"),
-    AUTO("auto", "Built-in Free Auto (In-App)", "Uses saved dedicated Image API key first, else keyless free cloud + Gemini/OpenAI backup"),
+    AUTO("auto", "Smart Auto (In-App)", "Uses saved dedicated Image API key first (auto best model), else free built-in cloud + Gemini/OpenAI backup"),
     DEDICATED_KEY("dedicated_key", "Dedicated Image API Key (Auto Best)", "Uses your saved Cloudflare / Pollinations / Hugging Face key with automatic best model"),
     FREE_POLLINATIONS("pollinations", "Built-in Free Only (No Key)", "100% keyless in-app generation (Pollinations + AI Horde backup)"),
     GEMINI("gemini", "Google Gemini API Image", "Uses your saved Google Gemini API key"),
@@ -32,7 +31,7 @@ enum class ImageGenEngine(val id: String, val label: String, val subtitle: Strin
 
     companion object {
         fun fromId(raw: String?): ImageGenEngine =
-            entries.firstOrNull { it.id == raw } ?: PHONE_AI_APPS
+            entries.firstOrNull { it.id == raw } ?: AUTO
     }
 }
 
@@ -209,7 +208,6 @@ object GuruImageGenerator {
             ImageGenEngine.FREE_POLLINATIONS -> {
                 generateFreeKeyless(context, finalPrompt, width, height)
             }
-            ImageGenEngine.PHONE_AI_APPS,
             ImageGenEngine.AUTO -> {
                 val errors = mutableListOf<String>()
                 // If user saved a dedicated free Image Generation API key, prioritize it FIRST
@@ -1045,4 +1043,48 @@ internal fun sanitizeExportFileName(raw: String, fallback: String): String {
         .replace(Regex("""\s+"""), "_")
         .take(40)
     return cleaned.ifBlank { fallback }
+}
+
+private val imageRefinementPatterns = listOf(
+    Regex("""\b(not\s+(good|great|nice|accurate|clear|realistic|right)|looks?\s+(bad|weird|blurry|off|wrong|ugly)|didn'?t\s+like|don'?t\s+like|dislike)\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(make\s+it|make\s+this|draw\s+it|create\s+it|generate\s+it)\s+(much\s+|even\s+|way\s+)?(better|nicer|sharper|clearer|cleaner|prettier|cooler|brighter|darker|more\s+[\p{L}]+|less\s+[\p{L}]+|realistic|detailed|hd|4k|cinematic|colorful|colourful|artistic|anime|cartoon)\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(improve|enhance|upgrade|refine|polish|fix|redo|recreate|regenerate|remake)\s*(it|this|that|the\s+image|the\s+photo|again|please)?\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(try\s+again|generate\s+again|create\s+again|one\s+more|another\s+(one|version|try|attempt)|better\s+(version|quality|image|photo|one))\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(higher\s+(quality|resolution|detail)|more\s+(detailed|realistic|vibrant|beautiful|accurate|natural))\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(achh?a|acch?a|acha|badhiya|badiya|sahi|theek|thik|pasand)\s+(nahi|nhi|na|nai)\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(bekar|bekaar|kharab|kharaab|ganda|blur|ajeeb)\s*(hai|h|bana|bna|lag|laga)?\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(aur|or|thoda|zyada|jyada|bahut|bohot|bilkul)\s+(badhiya|badiya|achh?a|acch?a|achh?e\s*se|acch?e\s*se|better|best|sundar|khubsurat|realistic|real|hd|4k|clear|saaf|sharp|detailed|mast|cool|pyara|dark|bright|colorful|rangeen)\s*(bana\w*|bna\w*|kar\w*|kr\w*)?\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(dobara|dubara|phir\s*se|fir\s*se|wapas|ek\s+aur|naya|nayi|dusra|doosra)\s+(bana\w*|bna\w*|try|generate|create|kar\w*)\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(isko|isse|ise|ye|yeh)\s+(thoda\s+|aur\s+)?(change|edit|improve|update|modify|badal|sudhar|theek|thik|better|realistic|hd|4k|dark|bright|night|day)\w*\b""", RegexOption.IGNORE_CASE),
+    Regex("""(अच्छा|अच्छी|बढ़िया|सही|ठीक|पसंद)\s*(नहीं|नही)"""),
+    Regex("""(बेकार|खराब|गंदा|धुंधला|अजीब)"""),
+    Regex("""(और\s*(बढ़िया|अच्छा|अच्छे\s*से|सुंदर|साफ|रियलिस्टिक|बेहतर|एचडी)|फिर\s*से\s*बना|दोबारा\s*बना|दुबारा\s*बना|एक\s*और\s*बना|दूसरा\s*बना|नया\s*बना|बेहतर\s*बना|सुधार)""")
+)
+
+internal fun isImageRefinementRequest(prompt: String): Boolean {
+    val cleaned = prompt.trim()
+    if (cleaned.isBlank() || cleaned.length > 220) return false
+    if (GuruIntentRouter.isPdfExportRequest(cleaned) || GuruIntentRouter.isSlidesExportRequest(cleaned)) {
+        return false
+    }
+    return imageRefinementPatterns.any { it.containsMatchIn(cleaned) }
+}
+
+internal fun buildRefinedImagePrompt(
+    originalPrompt: String,
+    userFeedback: String,
+    attemptNumber: Int
+): String {
+    val base = originalPrompt.trim()
+    val fb = userFeedback.trim()
+    if (base.isBlank()) return fb
+    val boost = when {
+        attemptNumber >= 3 -> "masterpiece quality, ultra-sharp 4K detail, balanced studio lighting, rich realistic textures, clean composition, no distortion"
+        else -> "significantly improved quality, sharper focus, richer natural lighting, vivid accurate details, clean composition"
+    }
+    return if (fb.isBlank()) {
+        "$base — $boost"
+    } else {
+        "$base. User improvement request: $fb. ($boost)"
+    }.take(650)
 }

@@ -876,14 +876,14 @@ internal fun DailyRoutinePage(
                 }
             }
 
-            // Signature Terracotta-Coral Up-Next Hero Spotlight Banner with Matte Jet-Black Play Circle
+            // Signature Botanical Studio Up-Next Hero Spotlight Banner with Warm Marigold Play Circle
             if (nextPendingTask != null) {
                 val nextMeta = sectionMetaOf(nextPendingTask.section)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(24.dp))
-                        .background(FocusPalette.Coral)
+                        .background(FocusPalette.BotanicalHeroBrush)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -892,13 +892,13 @@ internal fun DailyRoutinePage(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(FocusPalette.Ink.copy(alpha = 0.14f)),
+                            .background(Color.White.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = nextMeta.icon,
                             contentDescription = null,
-                            tint = FocusPalette.Ink,
+                            tint = FocusPalette.Marigold,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -912,7 +912,7 @@ internal fun DailyRoutinePage(
                         )
                         Text(
                             text = nextPendingTask.title,
-                            color = FocusPalette.Ink,
+                            color = Color.White,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
@@ -936,14 +936,14 @@ internal fun DailyRoutinePage(
                         modifier = Modifier
                             .size(46.dp)
                             .clip(CircleShape)
-                            .background(FocusPalette.Ink)
+                            .background(FocusPalette.Marigold)
                             .clickable { onStartTaskFocus(nextPendingTask) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Start focus timer",
-                            tint = Color.White,
+                            tint = FocusPalette.Ink,
                             modifier = Modifier.size(24.dp)
                         )
                     }

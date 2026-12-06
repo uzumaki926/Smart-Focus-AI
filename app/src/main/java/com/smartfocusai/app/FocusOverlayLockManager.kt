@@ -152,7 +152,6 @@ object FocusOverlayLockManager {
         snapshot: FocusSessionSnapshot = FocusSessionStore.getSnapshot(context)
     ) {
         val appCtx = context.applicationContext
-        if (AiDelegationOverlayManager.isShowing) return
         if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
             hideAll(appCtx)
             return
@@ -191,7 +190,7 @@ object FocusOverlayLockManager {
                     setPadding(dp(appCtx, 12), dp(appCtx, 7), dp(appCtx, 12), dp(appCtx, 7))
                     background = roundedBg(
                         fillColor = Color.argb(242, 20, 20, 20),
-                        strokeColor = Color.parseColor("#EA643B"),
+                        strokeColor = Color.parseColor("#F2B73F"),
                         strokePx = dp(appCtx, 1).coerceAtLeast(2),
                         radiusPx = dp(appCtx, 99).toFloat()
                     )
@@ -233,16 +232,11 @@ object FocusOverlayLockManager {
                         MotionEvent.ACTION_UP -> {
                             if (!moved) {
                                 v.performClick()
-                                val delegating = InstalledAiAppBridge.getActiveSession() != null
                                 FocusSessionStore.clearAllowedExternalSession()
-                                if (delegating) {
-                                    FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
-                                } else {
-                                    FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
-                                    val latest = FocusSessionStore.getSnapshot(appCtx)
-                                    if (latest.isActive && latest.remainingMs > 0L) {
-                                        showFullScreenLock(appCtx, latest)
-                                    }
+                                FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
+                                val latest = FocusSessionStore.getSnapshot(appCtx)
+                                if (latest.isActive && latest.remainingMs > 0L) {
+                                    showFullScreenLock(appCtx, latest)
                                 }
                             }
                             true
@@ -359,10 +353,6 @@ object FocusOverlayLockManager {
 
     private fun buildPillLabel(snapshot: FocusSessionSnapshot): String {
         val time = formatCountdownClock(snapshot.remainingSeconds)
-        val delegation = InstalledAiAppBridge.getActiveSession()
-        if (delegation != null) {
-            return "↩ AI Tutor · $time"
-        }
         return if (snapshot.isPaused) "⏸ $time · Focus" else "🔒 $time · Focus"
     }
 
@@ -396,9 +386,9 @@ object FocusOverlayLockManager {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#F4F0EC"),
-                    Color.parseColor("#F4F0EC"),
-                    Color.parseColor("#ECE5DE")
+                    Color.parseColor("#F2F5F1"),
+                    Color.parseColor("#F2F5F1"),
+                    Color.parseColor("#E7EFE8")
                 )
             )
             requestFocus()
@@ -478,7 +468,7 @@ object FocusOverlayLockManager {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(appCtx, 22), dp(appCtx, 28), dp(appCtx, 22), dp(appCtx, 26))
             background = roundedBg(
-                fillColor = Color.parseColor("#141414"),
+                fillColor = Color.parseColor("#0F211E"),
                 strokeColor = Color.argb(
                     210,
                     if (snapshot.strictMode) 123 else 234,
@@ -522,7 +512,7 @@ object FocusOverlayLockManager {
         // Horizontal progress bar
         val track = FrameLayout(appCtx).apply {
             background = roundedBg(
-                fillColor = Color.parseColor("#2E2C2A"),
+                fillColor = Color.parseColor("#1C3732"),
                 strokeColor = Color.TRANSPARENT,
                 strokePx = 0,
                 radiusPx = dp(appCtx, 99).toFloat()
@@ -534,7 +524,7 @@ object FocusOverlayLockManager {
         }
         val fill = View(appCtx).apply {
             background = roundedBg(
-                fillColor = if (snapshot.strictMode) Color.parseColor("#7B3FF2") else Color.parseColor("#EA643B"),
+                fillColor = if (snapshot.strictMode) Color.parseColor("#6B4CE6") else Color.parseColor("#1B6B5C"),
                 strokeColor = Color.TRANSPARENT,
                 strokePx = 0,
                 radiusPx = dp(appCtx, 99).toFloat()
@@ -571,8 +561,8 @@ object FocusOverlayLockManager {
         val focusBtn = makeActionButton(
             ctx = appCtx,
             label = "Open Timer",
-            bgColor = Color.parseColor("#EA643B"),
-            textColor = Color.parseColor("#141414"),
+            bgColor = Color.parseColor("#1B6B5C"),
+            textColor = Color.WHITE,
             strokeColor = Color.TRANSPARENT
         ) {
             FocusSessionStore.clearAllowedExternalSession()
@@ -592,9 +582,9 @@ object FocusOverlayLockManager {
         val tutorBtn = makeActionButton(
             ctx = appCtx,
             label = "AI Tutor",
-            bgColor = Color.parseColor("#141414"),
+            bgColor = Color.parseColor("#0F211E"),
             textColor = Color.WHITE,
-            strokeColor = Color.parseColor("#141414")
+            strokeColor = Color.parseColor("#0F211E")
         ) {
             FocusSessionStore.clearAllowedExternalSession()
             FocusTimerService.bringFocusTimerToFront(appCtx, "AI Tutor")
@@ -617,7 +607,7 @@ object FocusOverlayLockManager {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(appCtx, 16), dp(appCtx, 14), dp(appCtx, 16), dp(appCtx, 14))
             background = roundedBg(
-                fillColor = Color.parseColor("#E7DDD3"),
+                fillColor = Color.parseColor("#DFEAE0"),
                 strokeColor = Color.argb(95, 16, 185, 129),
                 strokePx = dp(appCtx, 1),
                 radiusPx = dp(appCtx, 20).toFloat()
@@ -627,7 +617,7 @@ object FocusOverlayLockManager {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(appCtx, 16) }
         }
-        essentialsCard.addView(makeSectionHeader(appCtx, "ESSENTIALS · ALWAYS ALLOWED", Color.parseColor("#4F4842")))
+        essentialsCard.addView(makeSectionHeader(appCtx, "ESSENTIALS · ALWAYS ALLOWED", Color.parseColor("#3C504B")))
 
         val essentialApps = AccessibilityHelper.resolveEssentialQuickApps(appCtx)
         val essRow = LinearLayout(appCtx).apply {
@@ -648,7 +638,7 @@ object FocusOverlayLockManager {
                 title = item.label,
                 packageName = item.packageName,
                 fallbackText = iconEmoji,
-                accentColor = Color.parseColor("#10B981")
+                accentColor = Color.parseColor("#1B6B5C")
             ) {
                 if (!AccessibilityHelper.launchEssentialApp(appCtx, item.id, item.packageName)) {
                     Toast.makeText(appCtx, "${item.label} app unavailable", Toast.LENGTH_SHORT).show()
@@ -672,7 +662,7 @@ object FocusOverlayLockManager {
             makeSectionHeader(
                 appCtx,
                 slotHeaderTitle,
-                if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) Color.parseColor("#7B3FF2") else Color.parseColor("#EA643B")
+                if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) Color.parseColor("#6B4CE6") else Color.parseColor("#1B6B5C")
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -759,7 +749,7 @@ object FocusOverlayLockManager {
                 } else {
                     "Focus Locked · Unlocks automatically when timer reaches 00:00"
                 }
-                setTextColor(if (snapshot.strictMode) Color.parseColor("#7B3FF2") else Color.parseColor("#7B726A"))
+                setTextColor(if (snapshot.strictMode) Color.parseColor("#6B4CE6") else Color.parseColor("#647872"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTypeface(Typeface.DEFAULT_BOLD)
                 gravity = Gravity.CENTER
@@ -779,8 +769,8 @@ object FocusOverlayLockManager {
     ) {
         val statusColor = when {
             snapshot.isPaused -> Color.parseColor("#B45309")
-            snapshot.strictMode -> Color.parseColor("#7B3FF2")
-            else -> Color.parseColor("#EA643B")
+            snapshot.strictMode -> Color.parseColor("#6B4CE6")
+            else -> Color.parseColor("#1B6B5C")
         }
         statusBadgeText?.apply {
             text = when {
@@ -887,8 +877,8 @@ object FocusOverlayLockManager {
         isFocusable = true
         setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 10))
         background = roundedBg(
-            fillColor = Color.parseColor("#FAF7F4"),
-            strokeColor = Color.parseColor("#DBD0C4"),
+            fillColor = Color.parseColor("#FFFFFF"),
+            strokeColor = Color.parseColor("#D1DFD3"),
             strokePx = dp(ctx, 1),
             radiusPx = dp(ctx, 16).toFloat()
         )
@@ -913,7 +903,7 @@ object FocusOverlayLockManager {
             addView(
                 TextView(ctx).apply {
                     text = fallbackText
-                    setTextColor(Color.parseColor("#161412"))
+                    setTextColor(Color.parseColor("#0E1D1A"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                     gravity = Gravity.CENTER
                     layoutParams = LinearLayout.LayoutParams(dp(ctx, 32), dp(ctx, 32))
@@ -930,7 +920,7 @@ object FocusOverlayLockManager {
         addView(
             TextView(ctx).apply {
                 text = title
-                setTextColor(Color.parseColor("#161412"))
+                setTextColor(Color.parseColor("#0E1D1A"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setTypeface(Typeface.DEFAULT_BOLD)
                 maxLines = 1

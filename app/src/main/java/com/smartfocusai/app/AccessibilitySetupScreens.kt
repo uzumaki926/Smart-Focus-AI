@@ -675,7 +675,7 @@ internal fun AccessibilityPrivacyView(
             bullets = listOf(
                 "No passwords, keystrokes, or typed text (zero keylogging).",
                 "No personal messages, notifications, contacts, banking, or browsing screens are ever read.",
-                "Window text/controls are checked strictly in memory ONLY inside your selected installed AI app during an active user-initiated AI Tutor request (to send your prompt, return the AI reply/PDF/image into AI Tutor chat, and switch apps on rate limits).",
+                "Window text and screen controls are NEVER read (`canRetrieveWindowContent = false`). Only the active foreground app's package name is checked strictly during your Focus timer session.",
                 "No screenshots or audio/video capture.",
                 "No telemetry: foreground app events, usage stats, and session logs are never sent to any Smart Focus AI server."
             )

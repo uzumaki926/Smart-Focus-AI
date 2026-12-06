@@ -117,4 +117,114 @@ class DigitalWellbeingUsageTest {
         )
         assertEquals(listOf(100L to 700L, 900L to 1500L), merged)
     }
+
+    @Test
+    fun sameClassActivityRecreateDoesNotDropFortyMinuteSession() {
+        val m = 60_000L
+        val midnight = 1_700_100_000_000L
+        val now = midnight + 60 * m
+        val tracked = setOf("com.youtube")
+
+        // Simulates screen rotation / fullscreen recreation where instance 102 resumes
+        // BEFORE old instance 101 emits delayed PAUSED/STOPPED/DESTROYED.
+        val events = listOf(
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 5 * m, instanceId = 101),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 10 * m, instanceId = 102),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 10 * m + 200L, instanceId = 101),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_STOPPED, midnight + 10 * m + 400L, instanceId = 101),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_DESTROYED, midnight + 10 * m + 600L, instanceId = 101),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 45 * m, instanceId = 102)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(40 * m, result.perAppMs["com.youtube"])
+        assertEquals(40 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun fingerprintFastUnlockRaceBeforeScreenInteractiveIsPreserved() {
+        val m = 60_000L
+        val midnight = 1_700_200_000_000L
+        val now = midnight + 60 * m
+        val tracked = setOf("com.android.chrome")
+
+        // Chrome RESUMED arrives 150ms before SCREEN_INTERACTIVE during fingerprint unlock.
+        val events = listOf(
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_NON_INTERACTIVE, midnight + 5 * m),
+            RawUsageEvent("com.android.chrome", "ChromeTabbedActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 10 * m - 150L),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_INTERACTIVE, midnight + 10 * m),
+            RawUsageEvent("com.android.chrome", "ChromeTabbedActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 45 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        // Session starts cleanly at SCREEN_INTERACTIVE (+10m) and runs to +45m = 35m (NOT 0m!)
+        assertEquals(35 * m, result.perAppMs["com.android.chrome"])
+        assertEquals(35 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun deadBatteryRebootAndShutdownDiscardUnclosedPhantomHours() {
+        val m = 60_000L
+        val midnight = 1_700_300_000_000L
+        val now = midnight + 12 * 60 * m
+        val tracked = setOf("com.whatsapp")
+
+        // Phone died with WhatsApp unclosed at +10m, rebooted at +420m (7h later) without PAUSED.
+        val events = listOf(
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 10 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_DEVICE_STARTUP, midnight + 420 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 430 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 445 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(15 * m, result.perAppMs["com.whatsapp"])
+        assertEquals(15 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun lockscreenNotificationWakeAndTransientOverlayHandledAccurately() {
+        val m = 60_000L
+        val midnight = 1_700_400_000_000L
+        val now = midnight + 90 * m
+        val tracked = setOf("com.youtube")
+
+        val events = listOf(
+            // Screen locked; notification wakes display on lockscreen without KEYGUARD_HIDDEN -> 0m counted
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_KEYGUARD_SHOWN, midnight + 10 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_INTERACTIVE, midnight + 12 * m),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 12 * m + 100L),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_NON_INTERACTIVE, midnight + 25 * m),
+            // Real unlock at +30m, pull down SystemUI shade at +45m -> YouTube session stays intact to +60m (30m)
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_INTERACTIVE, midnight + 30 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_KEYGUARD_HIDDEN, midnight + 30 * m),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 30 * m),
+            RawUsageEvent("com.android.systemui", "ShadeOverlay", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 45 * m),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 60 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(30 * m, result.perAppMs["com.youtube"])
+        assertEquals(30 * m, result.totalScreenTimeMs)
+    }
 }

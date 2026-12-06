@@ -1,5 +1,7 @@
 package com.smartfocusai.app
 
+import android.content.Context
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -12,6 +14,84 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Pure in-app AI Tutor routing modes (zero external phone-AI app handoff or overlays).
+ */
+enum class AiChatRouteMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    GOOGLE_DIRECT(
+        id = "google_direct",
+        label = "Built-in Free AI (No Key)",
+        subtitle = "Instant in-app answers + live Google grounding — zero API key required"
+    ),
+    API_WITH_DIRECT_FALLBACK(
+        id = "api_auto",
+        label = "Saved API Key + Free Backup",
+        subtitle = "Uses your Groq / OpenRouter / Gemini key first; falls back to free in-app AI on limit"
+    ),
+    API_ONLY(
+        id = "api_only",
+        label = "API Key Only",
+        subtitle = "Strictly uses your connected provider API key inside chat"
+    );
+
+    companion object {
+        fun fromId(raw: String?): AiChatRouteMode = when (raw) {
+            GOOGLE_DIRECT.id -> GOOGLE_DIRECT
+            API_WITH_DIRECT_FALLBACK.id -> API_WITH_DIRECT_FALLBACK
+            API_ONLY.id -> API_ONLY
+            // Migrate any legacy saved "phone_ai" preference cleanly to in-app direct mode.
+            else -> GOOGLE_DIRECT
+        }
+    }
+}
+
+/**
+ * Lightweight preference store for in-app AI routing, persona selection, and incoming Android
+ * share intents (images/text shared *into* Smart Focus AI).
+ */
+object InAppAiPrefs {
+    private const val PREFS_NAME = "smart_focus_ai_prefs"
+    private const val KEY_ROUTE_MODE = "chat_route_mode"
+    private const val KEY_MULTI_AI_RACE = "multi_ai_race_enabled"
+    private const val KEY_PERSONA_STYLE = "selected_persona_style"
+
+    @Volatile
+    var pendingSharedImageUri: Uri? = null
+
+    @Volatile
+    var pendingSharedText: String? = null
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getChatRouteMode(context: Context): AiChatRouteMode =
+        AiChatRouteMode.fromId(prefs(context).getString(KEY_ROUTE_MODE, null))
+
+    fun setChatRouteMode(context: Context, mode: AiChatRouteMode) {
+        prefs(context).edit().putString(KEY_ROUTE_MODE, mode.id).apply()
+    }
+
+    fun isMultiAiRaceEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MULTI_AI_RACE, true)
+
+    fun setMultiAiRaceEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MULTI_AI_RACE, enabled).apply()
+    }
+
+    fun getSelectedPersona(context: Context): AiPersonaStyle {
+        val raw = prefs(context).getString(KEY_PERSONA_STYLE, null)
+        return AiPersonaStyle.entries.firstOrNull { it.id == raw } ?: AiPersonaStyle.AUTO_BALANCED
+    }
+
+    fun setSelectedPersona(context: Context, persona: AiPersonaStyle) {
+        prefs(context).edit().putString(KEY_PERSONA_STYLE, persona.id).apply()
+    }
+}
 
 enum class AiPersonaStyle(
     val id: String,
@@ -119,9 +199,9 @@ object DirectGoogleChatClient {
         val pkg = packageName.orEmpty().lowercase(Locale.US)
         val name = displayName.orEmpty().lowercase(Locale.US)
         return when {
-            pkg == InstalledAiAppBridge.GEMINI_PACKAGE || name.contains("gemini") -> AiPersonaStyle.GEMINI
-            pkg == InstalledAiAppBridge.CHATGPT_PACKAGE || name.contains("chatgpt") || name.contains("openai") -> AiPersonaStyle.CHATGPT
-            pkg == InstalledAiAppBridge.GOOGLE_APP_PACKAGE || name == "google" || name.contains("google direct") -> AiPersonaStyle.GOOGLE_DIRECT
+            pkg == "gemini" || pkg == "com.google.android.apps.bard" || name.contains("gemini") -> AiPersonaStyle.GEMINI
+            pkg == "chatgpt" || pkg == "com.openai.chatgpt" || name.contains("chatgpt") || name.contains("openai") -> AiPersonaStyle.CHATGPT
+            pkg == "google" || pkg == "google_direct" || pkg == "com.google.android.googlequicksearchbox" || name == "google" || name.contains("google direct") -> AiPersonaStyle.GOOGLE_DIRECT
             else -> AiPersonaStyle.AUTO_BALANCED
         }
     }
@@ -224,9 +304,21 @@ object DirectGoogleChatClient {
 
         // Ultra-lightweight GET fallback route when user question + context fits comfortably
         if (now >= pollinationsGetBlockedUntilMs && documentText.isNullOrBlank() && cleanQuestion.length <= 420) {
+            val shortRecent = conversation.dropLast(1).takeLast(2).joinToString(" | ") { m ->
+                val who = if (m.isUser) "User" else "AI"
+                "$who: ${m.text.trim().take(120)}"
+            }
             candidates.add(
                 resolvedLabel to { cancelled ->
-                    val res = callPollinationsFastGet(cleanQuestion, combinedWebContext, wantsPdf, persona, isCasual, cancelled)
+                    val res = callPollinationsFastGet(
+                        question = cleanQuestion,
+                        webContext = combinedWebContext,
+                        wantsPdf = wantsPdf,
+                        persona = persona,
+                        isCasual = isCasual,
+                        cancelled = cancelled,
+                        recentContext = shortRecent
+                    )
                     if (res.isFailure) {
                         val (code, _) = res.exceptionOrNull().extractHttpCodeAndMsg()
                         if (code == 402 || code == 429) {
@@ -687,13 +779,14 @@ object DirectGoogleChatClient {
         isCasual: Boolean = false
     ): JSONArray {
         val sys = buildString {
-            append("You are Smart Focus AI Tutor. ")
+            append("You are Smart Focus AI Tutor, an exceptionally clear, patient, and intelligent personal tutor. ")
             append(persona.systemDirective)
-            append(" ALWAYS reply in the exact same language as the user (Hindi Devanagari, Hinglish, or English). ")
+            append(" Carefully understand what the user REALLY means even with typos, casual shorthand, broken grammar, or short follow-ups like 'aur easy batao', 'example do', or 'samajh nahi aaya' — always connect follow-ups to the previous messages in this chat. ")
+            append(" ALWAYS reply in the EXACT same language and script as the user (Roman Hinglish -> natural everyday Hinglish, Hindi Devanagari -> simple clear Hindi, English -> crisp clear English). Never use stiff textbook jargon when simple words work better. ")
             if (isCasual) {
                 append("Keep this casual reply warm, natural, friendly, and concise (2-5 sentences) — no heavy headings or textbook formatting. ")
             } else {
-                append("Use crisp Markdown headings, bullet points, bold key terms, and readable Unicode math notation for formulas. ")
+                append("Structure explanations so any student gets it on the first read: (1) direct 1-2 line core answer first, (2) clear step-by-step explanation in plain words using Markdown headings/bullets and **bold** key terms, (3) one relatable real-life everyday example or analogy. For math/science use clean Unicode symbols (×, ÷, √, π, ², H₂O). Never dump raw search snippets verbatim — synthesize them clearly. ")
             }
             append("Do NOT emit `[WEB_IMAGE: ...]` tags unless the user explicitly asks to see a real diagram/photo/map. ")
             append("Never mention redirecting the user to Google or any external app. ")
@@ -708,24 +801,24 @@ object DirectGoogleChatClient {
         val arr = JSONArray()
         arr.put(JSONObject().put("role", "system").put("content", sys))
 
-        val recent = conversation.dropLast(1).takeLast(5)
+        val recent = conversation.dropLast(1).takeLast(10)
         for (msg in recent) {
             val txt = msg.text.trim()
             if (txt.isBlank()) continue
             arr.put(
                 JSONObject()
                     .put("role", if (msg.isUser) "user" else "assistant")
-                    .put("content", txt.take(700))
+                    .put("content", txt.take(1100))
             )
         }
 
         val finalUser = buildString {
             if (!documentText.isNullOrBlank()) {
                 append("[Attached document: ").append(documentName.orEmpty().ifBlank { "notes" }).append("]\n")
-                append(documentText.take(3000))
+                append(documentText.take(3500))
                 append("\n\n")
             }
-            append(userQuestion.take(2200))
+            append(userQuestion.take(2400))
         }
         arr.put(JSONObject().put("role", "user").put("content", finalUser))
         return arr
@@ -737,13 +830,17 @@ object DirectGoogleChatClient {
         wantsPdf: Boolean,
         persona: AiPersonaStyle,
         isCasual: Boolean,
-        cancelled: AtomicBoolean
+        cancelled: AtomicBoolean,
+        recentContext: String = ""
     ): Result<String> {
         if (cancelled.get()) return Result.failure(Exception("Cancelled"))
         var conn: HttpURLConnection? = null
         return try {
             val promptCombined = buildString {
-                append(question.take(360))
+                if (recentContext.isNotBlank()) {
+                    append("Recent chat: ").append(recentContext.take(220)).append("\n")
+                }
+                append("Question: ").append(question.take(360))
                 if (webContext.isNotBlank() && !isCasual) {
                     append("\nFacts: ")
                     append(webContext.take(450))
@@ -756,9 +853,9 @@ object DirectGoogleChatClient {
                 else -> "friendly, clear Gemini/ChatGPT style"
             }
             val sysHint = when {
-                wantsPdf -> "Smart Focus AI Tutor ($styleHint). Reply in user's language with structured Markdown PDF study notes."
+                wantsPdf -> "Smart Focus AI Tutor ($styleHint). Reply in user's exact language with structured Markdown PDF study notes."
                 isCasual -> "Smart Focus AI Tutor ($styleHint). Have a warm, natural, friendly casual chat in the user's exact language (Hindi/Hinglish/English)."
-                else -> "Smart Focus AI Tutor ($styleHint). Reply fast, clearly, accurately in user's language (Hindi/Hinglish/English) using clean Markdown."
+                else -> "Smart Focus AI Tutor ($styleHint). Give a direct simple answer first, then clear step-by-step points + 1 real-life example in user's exact language (Roman Hinglish/Hindi/English)."
             }
             val encodedSys = URLEncoder.encode(sysHint, "UTF-8")
             val url = URL("https://text.pollinations.ai/$encodedPrompt?model=openai&system=$encodedSys")
@@ -820,7 +917,7 @@ object DirectGoogleChatClient {
                 .put("model", model)
                 .put("messages", messages)
                 .put("temperature", 0.45)
-                .put("max_tokens", 1000)
+                .put("max_tokens", 1600)
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode

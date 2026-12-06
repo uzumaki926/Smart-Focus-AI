@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Smart Focus AI</string>
     <string name="accessibility_service_label">Smart Focus AI App Shield</string>
-    <string name="accessibility_service_description">Detects the active foreground app package name during a user-started Focus session to shield distracting apps, and optionally assists ONLY during a user-initiated AI Tutor Phone AI request (sending your prompt, reading the AI reply or saving your generated image back into AI Tutor, and detecting quota limits to switch to another installed AI app). Never reads passwords, banking, or personal messages, and never uploads accessibility data.</string>
+    <string name="accessibility_service_description">Checks only the active foreground app package name during a user-started Focus session so Smart Focus AI can shield distracting apps and auto-unlock when the timer finishes. Never reads screen text, passwords, banking details, or personal messages, and never uploads accessibility data.</string>
 
     <string name="channel_timer_ongoing_name">Active Focus Timer</string>
     <string name="channel_timer_ongoing_desc">Silent persistent countdown shown while a focus session is running.</string>

@@ -191,15 +191,6 @@ class MainActivity : ComponentActivity() {
         var sharedTextNonce by mutableIntStateOf(0)
             private set
 
-        var delegationResultNonce by mutableIntStateOf(0)
-            private set
-
-        fun notifyDelegationResultReady() {
-            Handler(Looper.getMainLooper()).post {
-                delegationResultNonce++
-            }
-        }
-
         fun getForegroundActivity(): ComponentActivity? =
             activeRef?.get()?.takeIf { isForeground && !it.isFinishing && !it.isDestroyed }
 
@@ -353,9 +344,8 @@ class MainActivity : ComponentActivity() {
         cancelPauseLock()
         cancelSnapBacks()
         FocusSessionStore.clearAllowedExternalSession()
-        // Wait briefly for our dark Compose frame to draw before lifting the overlay — zero flash!
+        // Wait briefly for our Compose frame to draw before lifting the overlay — zero flash!
         FocusOverlayLockManager.hideAfterActivityDrawn(applicationContext, delayMs = 110L)
-        AiDelegationOverlayManager.hideAfterDelay(applicationContext, delayMs = 110L)
 
         val lockedNow = FocusSessionStore.isFocusScreenLocked(applicationContext)
         hardBackBlockCallback.isEnabled = lockedNow
@@ -452,7 +442,7 @@ class MainActivity : ComponentActivity() {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
             if (sharedUri != null) {
-                InstalledAiAppBridge.pendingSharedImageUri = sharedUri
+                InAppAiPrefs.pendingSharedImageUri = sharedUri
                 sharedImageNonce++
                 requestedTabState = "AI Tutor"
                 requestedTabNonce++
@@ -462,7 +452,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             if (sharedText.isNotEmpty()) {
-                InstalledAiAppBridge.pendingSharedText = sharedText
+                InAppAiPrefs.pendingSharedText = sharedText
                 sharedTextNonce++
                 requestedTabState = "AI Tutor"
                 requestedTabNonce++
@@ -960,8 +950,8 @@ fun SmartFocusApp(
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(FocusPalette.Ink)
-                            .border(1.dp, Color(0xFF2B2826), RoundedCornerShape(99.dp))
+                            .background(FocusPalette.DockSurfaceBrush)
+                            .border(1.dp, Color(0xFF23423C), RoundedCornerShape(99.dp))
                             .padding(vertical = 6.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -970,8 +960,8 @@ fun SmartFocusApp(
                             icon = Icons.Default.Timer,
                             label = "Focus",
                             selected = selectedPage == "Focus",
-                            accent = FocusPalette.Coral,
-                            activeBrush = FocusPalette.StartButtonBrush,
+                            accent = FocusPalette.Marigold,
+                            activeBrush = FocusPalette.MarigoldPillBrush,
                             activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "Focus" }
@@ -980,8 +970,8 @@ fun SmartFocusApp(
                             icon = Icons.Default.Schedule,
                             label = if (isFocusLocked) "Locked" else "Routine",
                             selected = selectedPage == "Routine",
-                            accent = FocusPalette.Coral,
-                            activeBrush = FocusPalette.StartButtonBrush,
+                            accent = FocusPalette.Marigold,
+                            activeBrush = FocusPalette.MarigoldPillBrush,
                             activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -996,8 +986,8 @@ fun SmartFocusApp(
                             icon = Icons.Default.Analytics,
                             label = if (isFocusLocked) "Locked" else "Usage",
                             selected = selectedPage == "Usage",
-                            accent = FocusPalette.Coral,
-                            activeBrush = FocusPalette.StartButtonBrush,
+                            accent = FocusPalette.Marigold,
+                            activeBrush = FocusPalette.MarigoldPillBrush,
                             activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -1012,8 +1002,8 @@ fun SmartFocusApp(
                             icon = Icons.Default.AutoAwesome,
                             label = "AI Tutor",
                             selected = selectedPage == "AI Tutor",
-                            accent = FocusPalette.Coral,
-                            activeBrush = FocusPalette.StartButtonBrush,
+                            accent = FocusPalette.Marigold,
+                            activeBrush = FocusPalette.MarigoldPillBrush,
                             activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "AI Tutor" }
