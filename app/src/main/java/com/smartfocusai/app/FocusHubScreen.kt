@@ -6,9 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -22,7 +27,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,21 +42,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
@@ -65,7 +77,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -87,27 +98,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -170,8 +185,15 @@ internal fun FocusHubPage(
     var showCustomDurationDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var showCustomLabelDialog by remember { mutableStateOf(false) }
+    var subjectPickerExpanded by remember { mutableStateOf(false) }
 
     val presetDurations = listOf(5, 15, 25, 30, 45, 60, 90, 120)
+    val featuredDurations = listOf(
+        Triple(25, "Pomodoro", FocusPalette.CyanGlow),
+        Triple(45, "Deep Work", FocusPalette.Blue),
+        Triple(60, "Power Hour", FocusPalette.PurpleGlow)
+    )
+    val secondaryDurations = listOf(5, 15, 30, 90, 120)
 
     val selectedSlotPackages = slots.mapNotNull { it.firstOrNull() }.distinct()
     val totalLauncherAppsCount = installedApps.size + restrictedInstalledCount
@@ -469,10 +491,25 @@ internal fun FocusHubPage(
     }
 
     val ringColors = when {
-        isPaused -> listOf(FocusPalette.Amber, FocusPalette.Cyan, FocusPalette.Amber)
+        isPaused -> listOf(FocusPalette.Amber, FocusPalette.CyanGlow, FocusPalette.Amber)
         strictMode || selectedBlockMode == FocusBlockMode.DEEP_LOCK ->
-            listOf(FocusPalette.Violet, FocusPalette.Cyan, FocusPalette.Pink, FocusPalette.Violet)
-        else -> listOf(FocusPalette.Cyan, FocusPalette.Emerald, FocusPalette.Violet, FocusPalette.Cyan)
+            listOf(FocusPalette.PurpleGlow, FocusPalette.Violet, FocusPalette.CyanGlow, FocusPalette.PurpleGlow)
+        else -> listOf(FocusPalette.CyanGlow, FocusPalette.Cyan, FocusPalette.Blue, FocusPalette.CyanGlow)
+    }
+
+    val ringGlowColor = when {
+        isPaused -> FocusPalette.Amber
+        strictMode || selectedBlockMode == FocusBlockMode.DEEP_LOCK -> FocusPalette.PurpleGlow
+        else -> FocusPalette.CyanGlow
+    }
+
+    val weekFocusSeconds = remember(snapshot.todayFocusSeconds, snapshot.totalCompletedSessions) {
+        val sevenDaysAgo = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+        val logSec = FocusSessionStore.getSessionLogs(context)
+            .asSequence()
+            .filter { it.timestamp >= sevenDaysAgo }
+            .sumOf { it.minutes.coerceAtLeast(0) * 60 }
+        maxOf(logSec, snapshot.todayFocusSeconds)
     }
 
     val goalTargetSec = (snapshot.dailyGoalMinutes * 60).coerceAtLeast(60)
@@ -526,45 +563,53 @@ internal fun FocusHubPage(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // Top editorial header bar
+        // Brand Bar + Circular Utility Controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 2.dp),
+                .padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.smart_focus_logo),
-                contentDescription = "Smart Focus AI",
+            Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .border(
-                        width = 1.dp,
-                        brush = FocusPalette.glassBorder(FocusPalette.Cyan, topAlpha = 0.55f, bottomAlpha = 0.14f),
-                        shape = RoundedCornerShape(11.dp)
+                    .size(34.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(FocusPalette.CyanGlow.copy(alpha = 0.25f), Color.Transparent)
+                        ),
+                        CircleShape
                     ),
-                contentScale = ContentScale.Crop
-            )
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = if (isRunning) "SESSION LIVE" else "DEEP WORK",
-                    color = if (isRunning) FocusPalette.Emerald else FocusPalette.Cyan,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.2.sp
-                )
-                Text(
-                    text = "Smart Focus",
-                    color = FocusPalette.TextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.4).sp
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.smart_focus_logo),
+                    contentDescription = "Smart Focus AI",
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(
+                            width = 1.dp,
+                            brush = FocusPalette.glassBorder(FocusPalette.CyanGlow, topAlpha = 0.6f, bottomAlpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp)
+                        ),
+                    contentScale = ContentScale.Crop
                 )
             }
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = FocusPalette.TextPrimary, fontWeight = FontWeight.ExtraBold)) {
+                        append("Smart")
+                    }
+                    withStyle(SpanStyle(color = FocusPalette.Cyan, fontWeight = FontWeight.Bold)) {
+                        append("Focus")
+                    }
+                },
+                fontSize = 18.sp,
+                letterSpacing = (-0.3).sp
+            )
 
             Spacer(Modifier.weight(1f))
 
@@ -576,7 +621,7 @@ internal fun FocusHubPage(
             }
             val lockPillColor = when {
                 overlayEnabled && (shieldEnabled || usageAccessEnabled) -> FocusPalette.Emerald
-                overlayEnabled || shieldEnabled -> FocusPalette.Cyan
+                overlayEnabled || shieldEnabled -> FocusPalette.CyanGlow
                 else -> FocusPalette.Amber
             }
             StatusBadgePill(
@@ -589,28 +634,40 @@ internal fun FocusHubPage(
                 }
             )
 
+            Spacer(Modifier.width(7.dp))
+
             IconButton(
                 onClick = { navigateTo(FocusSubScreen.HISTORY) },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(FocusPalette.Surface)
+                    .border(1.dp, FocusPalette.BorderStrong.copy(alpha = 0.85f), CircleShape)
             ) {
                 Icon(
-                    imageVector = Icons.Default.History,
+                    imageVector = Icons.Default.BarChart,
                     contentDescription = "Session History",
-                    tint = FocusPalette.TextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    tint = FocusPalette.TextPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
+
+            Spacer(Modifier.width(4.dp))
 
             Box {
                 IconButton(
                     onClick = { showOverflowMenu = true },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(FocusPalette.Surface.copy(alpha = 0.7f))
+                        .border(1.dp, FocusPalette.Border, CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Shield menu",
                         tint = FocusPalette.TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -656,12 +713,41 @@ internal fun FocusHubPage(
             }
         }
 
+        // Crisp Editorial Title & Tagline
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = if (isRunning) "Deep Focus" else "Study Timer",
+                color = FocusPalette.TextPrimary,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.6).sp
+            )
+            Text(
+                text = when {
+                    isRunning && snapshot.blockingEnabled ->
+                        "Shielding $blockedEstimatedCount distracting apps · ${selectedBlockMode.title}"
+                    isPaused -> "Session paused · Resume whenever you're ready."
+                    else -> "Focus. Learn. Understand."
+                },
+                color = FocusPalette.TextMuted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         // Subtle nudge banner if running without Overlay or Accessibility lock enabled
         if (snapshot.isActive && !overlayEnabled && !shieldEnabled) {
             Surface(
                 color = FocusPalette.Amber.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.48f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
@@ -685,215 +771,195 @@ internal fun FocusHubPage(
             }
         }
 
-        // Hero Timer Card (2026 glass-edge depth with ambient radial highlight)
+        // Hero Luminous Study Timer Card
         val heroBorderAccent = when {
-            isRunning && strictMode -> FocusPalette.Violet
-            isRunning -> FocusPalette.Emerald
+            isRunning && strictMode -> FocusPalette.PurpleGlow
+            isRunning -> FocusPalette.CyanGlow
             isPaused -> FocusPalette.Amber
             else -> FocusPalette.Cyan
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(30.dp))
                 .background(heroBrush)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            heroBorderAccent.copy(alpha = if (isRunning) 0.14f else 0.08f),
+                            ringGlowColor.copy(alpha = if (isRunning) 0.18f else 0.11f),
+                            FocusPalette.Blue.copy(alpha = 0.05f),
                             Color.Transparent
                         ),
-                        center = Offset(480f, 320f),
-                        radius = 680f
+                        center = Offset(500f, 340f),
+                        radius = 720f
                     )
                 )
                 .border(
                     width = 1.dp,
                     brush = FocusPalette.glassBorder(
                         accent = heroBorderAccent,
-                        topAlpha = if (isRunning) 0.62f else 0.36f,
+                        topAlpha = if (isRunning) 0.58f else 0.34f,
                         bottomAlpha = 0.08f
                     ),
-                    shape = RoundedCornerShape(28.dp)
+                    shape = RoundedCornerShape(30.dp)
                 )
-                .padding(18.dp)
+                .padding(horizontal = 18.dp, vertical = 20.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Session label selector row (editable when idle)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val chips = remember(selectedLabel) {
-                        if (selectedLabel in FocusSessionStore.presetLabels) {
-                            FocusSessionStore.presetLabels
-                        } else {
-                            listOf(selectedLabel) + FocusSessionStore.presetLabels
-                        }
-                    }
-                    chips.forEach { label ->
-                        val active = selectedLabel == label
-                        Surface(
-                            color = if (active) FocusPalette.Cyan.copy(alpha = 0.18f) else FocusPalette.Card.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(99.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) FocusPalette.Cyan.copy(alpha = 0.65f) else FocusPalette.Border
-                            ),
-                            modifier = Modifier.clickable(enabled = !snapshot.isActive) {
-                                selectedLabel = label
-                                FocusSessionStore.savePreferencesSelection(
-                                    context, selectedMinutes, label, selectedBlockMode, strictMode
-                                )
-                            }
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) FocusPalette.Cyan else FocusPalette.TextMuted,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                    if (!snapshot.isActive) {
-                        Surface(
-                            color = FocusPalette.Card.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(99.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Border),
-                            modifier = Modifier.clickable { showCustomLabelDialog = true }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Custom", color = FocusPalette.TextMuted, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-
-                // Dual-layer glowing Focus Dial
+                // Multi-Layer Luminous Neon Circular Dial
                 Box(
-                    modifier = Modifier.size(224.dp),
+                    modifier = Modifier.size(246.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val strokePx = 12.dp.toPx()
-                        val glowStrokePx = 22.dp.toPx()
-                        val inset = glowStrokePx / 2f
-                        val ringSize = Size(size.width - glowStrokePx, size.height - glowStrokePx)
+                        val midGlowPx = 24.dp.toPx()
+                        val wideGlowPx = 38.dp.toPx()
+                        val inset = wideGlowPx / 2f
+                        val ringSize = Size(size.width - wideGlowPx, size.height - wideGlowPx)
                         val center = Offset(size.width / 2f, size.height / 2f)
-                        val tickOuter = (ringSize.width / 2f) - strokePx * 0.95f
-                        val tickInnerMajor = tickOuter - 7.dp.toPx()
-                        val tickInnerMinor = tickOuter - 3.5.dp.toPx()
+                        val radius = ringSize.width / 2f
+                        val sweepAngle = 360f * animatedProgress
 
-                        // Subtle ambient dial ticks
-                        for (i in 0 until 36) {
-                            val angleRad = (i * 10.0 - 90.0) * PI / 180.0
-                            val isMajor = i % 3 == 0
+                        // Subtle concentric precision tick marks inside the ring
+                        val tickOuter = radius - strokePx * 1.05f
+                        val tickInnerMajor = tickOuter - 6.5.dp.toPx()
+                        val tickInnerMinor = tickOuter - 3.dp.toPx()
+                        for (i in 0 until 48) {
+                            val angleRad = (i * 7.5 - 90.0) * PI / 180.0
+                            val isMajor = i % 4 == 0
                             val rIn = if (isMajor) tickInnerMajor else tickInnerMinor
-                            val start = Offset(
-                                center.x + (rIn * cos(angleRad)).toFloat(),
-                                center.y + (rIn * sin(angleRad)).toFloat()
-                            )
-                            val end = Offset(
-                                center.x + (tickOuter * cos(angleRad)).toFloat(),
-                                center.y + (tickOuter * sin(angleRad)).toFloat()
-                            )
                             drawLine(
-                                color = Color.White.copy(alpha = if (isMajor) 0.16f else 0.06f),
-                                start = start,
-                                end = end,
-                                strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
+                                color = ringGlowColor.copy(alpha = if (isMajor) 0.22f else 0.08f),
+                                start = Offset(
+                                    center.x + (rIn * cos(angleRad)).toFloat(),
+                                    center.y + (rIn * sin(angleRad)).toFloat()
+                                ),
+                                end = Offset(
+                                    center.x + (tickOuter * cos(angleRad)).toFloat(),
+                                    center.y + (tickOuter * sin(angleRad)).toFloat()
+                                ),
+                                strokeWidth = if (isMajor) 1.5.dp.toPx() else 0.9.dp.toPx(),
                                 cap = StrokeCap.Round
                             )
                         }
 
-                        // Background track
+                        // Thin dark inner halo rim
+                        drawCircle(
+                            color = ringGlowColor.copy(alpha = 0.05f),
+                            radius = radius - strokePx * 0.55f,
+                            center = center
+                        )
+
+                        // Sleek recessed background track
                         drawArc(
-                            color = Color.White.copy(alpha = 0.07f),
+                            color = Color.White.copy(alpha = 0.08f),
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
                             topLeft = Offset(inset, inset),
                             size = ringSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
                         )
 
-                        // Soft outer glow arc when running
-                        if (isRunning) {
+                        // Wide ambient neon outer bloom
+                        if (sweepAngle > 0.5f) {
                             drawArc(
-                                color = (if (strictMode) FocusPalette.Violet else FocusPalette.Cyan).copy(alpha = 0.18f),
+                                color = ringGlowColor.copy(alpha = if (isRunning) 0.14f else 0.09f),
                                 startAngle = -90f,
-                                sweepAngle = 360f * animatedProgress,
+                                sweepAngle = sweepAngle,
                                 useCenter = false,
                                 topLeft = Offset(inset, inset),
                                 size = ringSize,
-                                style = Stroke(width = glowStrokePx, cap = StrokeCap.Round)
+                                style = Stroke(width = wideGlowPx, cap = StrokeCap.Round)
                             )
+                            drawArc(
+                                color = ringGlowColor.copy(alpha = if (isRunning) 0.24f else 0.16f),
+                                startAngle = -90f,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = ringSize,
+                                style = Stroke(width = midGlowPx, cap = StrokeCap.Round)
+                            )
+                            // Primary luminous gradient arc
+                            drawArc(
+                                brush = Brush.sweepGradient(colors = ringColors),
+                                startAngle = -90f,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = ringSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                            // Subtle bright specular node at the leading edge
+                            if (animatedProgress in 0.02f..0.995f) {
+                                val tipRad = (sweepAngle - 90f) * PI / 180.0
+                                val tip = Offset(
+                                    center.x + (radius * cos(tipRad)).toFloat(),
+                                    center.y + (radius * sin(tipRad)).toFloat()
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    radius = strokePx * 0.34f,
+                                    center = tip
+                                )
+                            }
                         }
-
-                        // Primary gradient progress arc
-                        drawArc(
-                            brush = Brush.sweepGradient(colors = ringColors),
-                            startAngle = -90f,
-                            sweepAngle = 360f * animatedProgress,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = ringSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
                     }
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = when {
-                                isRunning && strictMode -> "STRICT FOCUS"
-                                isRunning -> "FOCUSING"
-                                isPaused -> "PAUSED"
-                                else -> "READY"
-                            },
-                            color = when {
-                                isRunning && strictMode -> FocusPalette.Violet
-                                isRunning -> FocusPalette.Emerald
-                                isPaused -> FocusPalette.Amber
-                                else -> FocusPalette.TextMuted
-                            },
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
-                        )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(ringGlowColor.copy(alpha = 0.14f))
+                                .border(1.dp, ringGlowColor.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (strictMode || selectedBlockMode == FocusBlockMode.DEEP_LOCK) {
+                                    Icons.Default.Lock
+                                } else {
+                                    Icons.Default.Shield
+                                },
+                                contentDescription = null,
+                                tint = ringGlowColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = formatCountdownClock(displayedSeconds),
                             color = FocusPalette.TextPrimary,
-                            fontSize = if (displayedSeconds >= 3600) 34.sp else 42.sp,
+                            fontSize = if (displayedSeconds >= 3600) 35.sp else 48.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-1.0).sp,
                             style = TextStyle(fontFeatureSettings = "tnum")
                         )
                         Text(
-                            text = if (isPaused) {
-                                "Tap Resume to continue"
-                            } else {
-                                "Ends at ${formatEndClockTime(displayedSeconds)}"
+                            text = when {
+                                isRunning && strictMode -> "Strict · Time remaining"
+                                isRunning -> "Time remaining"
+                                isPaused -> "Paused · Tap Resume"
+                                else -> "Ends at ${formatEndClockTime(displayedSeconds)}"
                             },
-                            color = FocusPalette.TextSecondary,
-                            fontSize = 11.sp
+                            color = FocusPalette.TextMuted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
-                        if (snapshot.isActive && snapshot.addedSeconds > 0) {
+                        if (isRunning) {
                             Text(
-                                text = "+${snapshot.addedSeconds / 60}m extended",
-                                color = FocusPalette.Cyan,
+                                text = "Ends ${formatEndClockTime(displayedSeconds)}" +
+                                    if (snapshot.addedSeconds > 0) " · +${snapshot.addedSeconds / 60}m" else "",
+                                color = ringGlowColor.copy(alpha = 0.9f),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -901,7 +967,7 @@ internal fun FocusHubPage(
                     }
                 }
 
-                // Live blocked-attempts indicator while active
+                // Live blocked-attempts badge while active
                 if (snapshot.isActive && snapshot.blockingEnabled) {
                     StatusBadgePill(
                         label = if (snapshot.sessionBlockedAttempts > 0) {
@@ -909,285 +975,137 @@ internal fun FocusHubPage(
                         } else {
                             "Shielding $blockedEstimatedCount distracting apps"
                         },
-                        dotColor = if (snapshot.sessionBlockedAttempts > 0) FocusPalette.Emerald else FocusPalette.Cyan
+                        dotColor = if (snapshot.sessionBlockedAttempts > 0) FocusPalette.Emerald else FocusPalette.CyanGlow
                     )
                 }
 
-                // Idle configuration: Preset durations + Custom + Block Mode + Strict Mode
+                // Twin Action Pill Controls
                 if (!snapshot.isActive) {
-                    Column(
+                    // Luminous Gradient Start Pill Button
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(FocusPalette.Card.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
-                            .border(1.dp, FocusPalette.Border, RoundedCornerShape(16.dp))
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (strictMode) FocusPalette.PauseButtonBrush else FocusPalette.StartButtonBrush)
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.28f),
+                                RoundedCornerShape(18.dp)
+                            )
+                            .clickable { requestStartFocus() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        presetDurations.chunked(4).forEach { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = if (strictMode) Color.White else FocusPalette.OnAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (shieldEnabled) {
+                                    "Start Focus · ${selectedMinutes}m"
+                                } else {
+                                    "Set Up Shield & Start"
+                                },
+                                color = if (strictMode) Color.White else FocusPalette.OnAccent,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.5.sp,
+                                letterSpacing = 0.1.sp
+                            )
+                        }
+                    }
+                } else {
+                    // Active / Paused Twin Gradient Pill Buttons (End Focus intentionally omitted — unlocks at 00:00)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isRunning && !snapshot.strictMode) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(FocusPalette.PauseButtonBrush)
+                                    .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        FocusTimerService.pause(context)
+                                        syncFromStore()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                row.forEach { mins ->
-                                    val isSel = selectedMinutes == mins
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                if (isSel) FocusPalette.Cyan.copy(alpha = 0.22f)
-                                                else Color.Transparent
-                                            )
-                                            .border(
-                                                width = if (isSel) 1.dp else 0.dp,
-                                                color = if (isSel) FocusPalette.Cyan.copy(alpha = 0.6f) else Color.Transparent,
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            .clickable {
-                                                selectedMinutes = mins
-                                                FocusSessionStore.savePreferencesSelection(
-                                                    context, mins, selectedLabel, selectedBlockMode, strictMode
-                                                )
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "${mins}m",
-                                            color = if (isSel) FocusPalette.Cyan else FocusPalette.TextMuted,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Default.Pause, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+                                    Text("Pause", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                }
+                            }
+                        } else if (isPaused) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(FocusPalette.StartButtonBrush)
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (!snapshot.blockingEnabled || AccessibilityHelper.isEnabled(context)) {
+                                            FocusTimerService.resume(context)
+                                            syncFromStore()
+                                        } else {
+                                            pendingStartAfterPermission = true
+                                            navigateTo(FocusSubScreen.A11Y_INTRO)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = FocusPalette.OnAccent, modifier = Modifier.size(20.dp))
+                                    Text("Resume", color = FocusPalette.OnAccent, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                                 }
                             }
                         }
 
-                        // Custom duration button
-                        val isCustom = selectedMinutes !in presetDurations
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isCustom) FocusPalette.Violet.copy(alpha = 0.18f)
-                                    else Color.White.copy(alpha = 0.03f)
-                                )
-                                .clickable { showCustomDurationDialog = true }
-                                .padding(vertical = 7.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = null,
-                                tint = if (isCustom) FocusPalette.Violet else FocusPalette.TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isCustom) "Custom: ${selectedMinutes}m (Tap to adjust)" else "Custom duration (1–180m)",
-                                color = if (isCustom) FocusPalette.Violet else FocusPalette.TextMuted,
-                                fontSize = 11.sp,
-                                fontWeight = if (isCustom) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    // Block Mode segmented selector
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(FocusPalette.Card.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
-                            .border(1.dp, FocusPalette.Border, RoundedCornerShape(14.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FocusBlockMode.entries.forEach { mode ->
-                            val isSel = selectedBlockMode == mode
-                            val col = if (mode == FocusBlockMode.DEEP_LOCK) FocusPalette.Violet else FocusPalette.Cyan
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSel) col.copy(alpha = 0.18f) else Color.Transparent)
-                                    .clickable {
-                                        selectedBlockMode = mode
-                                        FocusSessionStore.savePreferencesSelection(
-                                            context, selectedMinutes, selectedLabel, mode, strictMode
-                                        )
-                                    }
-                                    .padding(vertical = 7.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = mode.title,
-                                    color = if (isSel) col else FocusPalette.TextMuted,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                )
-                                Text(
-                                    text = if (mode == FocusBlockMode.DEEP_LOCK) "Zero apps" else "${selectedSlotPackages.size} slots open",
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-
-                    // Strict Mode toggle
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(FocusPalette.Card.copy(alpha = 0.65f))
-                            .border(
-                                1.dp,
-                                if (strictMode) FocusPalette.Violet.copy(alpha = 0.5f) else FocusPalette.Border,
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable {
-                                strictMode = !strictMode
-                                FocusSessionStore.savePreferencesSelection(
-                                    context, selectedMinutes, selectedLabel, selectedBlockMode, strictMode
-                                )
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = if (strictMode) FocusPalette.Violet else FocusPalette.TextMuted,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Strict Mode",
-                                color = FocusPalette.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Locks Pause & requires 3s hold to quit early",
-                                color = FocusPalette.TextMuted,
-                                fontSize = 10.sp
-                            )
-                        }
-                        Switch(
-                            checked = strictMode,
-                            onCheckedChange = {
-                                strictMode = it
-                                FocusSessionStore.savePreferencesSelection(
-                                    context, selectedMinutes, selectedLabel, selectedBlockMode, it
-                                )
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = FocusPalette.Violet
-                            )
-                        )
-                    }
-
-                    // Primary Start CTA
-                    Button(
-                        onClick = { requestStartFocus() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (strictMode) FocusPalette.Violet else FocusPalette.Cyan,
-                            contentColor = if (strictMode) Color.White else FocusPalette.OnAccent
-                        )
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (shieldEnabled) {
-                                "Start Focus · ${selectedMinutes}m"
-                            } else {
-                                "Set Up Shield & Start"
-                            },
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp
-                        )
-                    }
-                } else {
-                    // Running / Paused action controls
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isRunning && !snapshot.strictMode) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    FocusTimerService.pause(context)
-                                    syncFromStore()
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.6f))
-                            ) {
-                                Icon(Icons.Default.Pause, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Pause", color = FocusPalette.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            }
-                        } else if (isPaused) {
-                            Button(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (!snapshot.blockingEnabled || AccessibilityHelper.isEnabled(context)) {
-                                        FocusTimerService.resume(context)
-                                        syncFromStore()
-                                    } else {
-                                        pendingStartAfterPermission = true
-                                        navigateTo(FocusSubScreen.A11Y_INTRO)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FocusPalette.Cyan,
-                                    contentColor = FocusPalette.OnAccent
-                                )
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Resume", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                        }
-
-                        // +5m Extend button (End Focus intentionally removed — unlocks automatically at 00:00)
-                        OutlinedButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                FocusTimerService.addTime(context, 300)
-                                syncFromStore()
-                                Toast.makeText(context, "Added 5 minutes", Toast.LENGTH_SHORT).show()
-                            },
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(FocusPalette.CardSoft)
+                                .border(1.dp, FocusPalette.Cyan.copy(alpha = 0.48f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    FocusTimerService.addTime(context, 300)
+                                    syncFromStore()
+                                    Toast.makeText(context, "Added 5 minutes", Toast.LENGTH_SHORT).show()
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("+5m Extend", color = FocusPalette.Emerald, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                text = "+5m Extend",
+                                color = FocusPalette.CyanGlow,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                     Text(
                         text = if (snapshot.strictMode) {
-                            "Strict Focus · Unlocks automatically when timer reaches 00:00"
+                            "Strict Focus · Unlocks automatically at 00:00"
                         } else {
-                            "Focus Active · Unlocks automatically when timer reaches 00:00"
+                            "Focus Active · Unlocks automatically at 00:00"
                         },
                         color = FocusPalette.TextMuted,
                         fontSize = 11.sp,
@@ -1207,7 +1125,7 @@ internal fun FocusHubPage(
             ) {
                 Surface(
                     color = if (overlayEnabled) FocusPalette.Emerald.copy(alpha = 0.12f) else FocusPalette.Amber.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
                         1.dp,
                         if (overlayEnabled) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Amber.copy(alpha = 0.55f)
@@ -1229,7 +1147,7 @@ internal fun FocusHubPage(
                         }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -1246,7 +1164,7 @@ internal fun FocusHubPage(
                                 else -> "Tap: Lock Home/Recents"
                             },
                             color = if (overlayEnabled) FocusPalette.Emerald else FocusPalette.Amber,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1255,11 +1173,11 @@ internal fun FocusHubPage(
                 }
 
                 Surface(
-                    color = if (isScreenPinned) FocusPalette.Violet.copy(alpha = 0.2f) else FocusPalette.Surface,
-                    shape = RoundedCornerShape(12.dp),
+                    color = if (isScreenPinned) FocusPalette.PurpleGlow.copy(alpha = 0.2f) else FocusPalette.Surface,
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isScreenPinned) FocusPalette.Violet.copy(alpha = 0.7f) else FocusPalette.BorderStrong
+                        if (isScreenPinned) FocusPalette.PurpleGlow.copy(alpha = 0.7f) else FocusPalette.BorderStrong
                     ),
                     modifier = Modifier.clickable {
                         if (isScreenPinned) {
@@ -1277,21 +1195,486 @@ internal fun FocusHubPage(
                     }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shield,
                             contentDescription = null,
-                            tint = if (isScreenPinned) FocusPalette.Violet else FocusPalette.Cyan,
+                            tint = if (isScreenPinned) FocusPalette.PurpleGlow else FocusPalette.CyanGlow,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (isScreenPinned) "Pinned ✓" else "Pin Screen",
-                            color = if (isScreenPinned) FocusPalette.Violet else FocusPalette.TextPrimary,
-                            fontSize = 11.sp,
+                            color = if (isScreenPinned) FocusPalette.PurpleGlow else FocusPalette.TextPrimary,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Subject / Session Label Selector Capsule (clean dropdown row)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Subject",
+                color = FocusPalette.TextMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+            Surface(
+                color = FocusPalette.Surface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (subjectPickerExpanded && !snapshot.isActive) FocusPalette.Cyan.copy(alpha = 0.55f) else FocusPalette.Border
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !snapshot.isActive) {
+                                subjectPickerExpanded = !subjectPickerExpanded
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(FocusPalette.Violet.copy(alpha = 0.18f))
+                                .border(1.dp, FocusPalette.Violet.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = null,
+                                tint = FocusPalette.Lavender,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = selectedLabel,
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!snapshot.isActive) {
+                            Icon(
+                                imageVector = if (subjectPickerExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = "Choose subject",
+                                tint = FocusPalette.TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = subjectPickerExpanded && !snapshot.isActive,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.65f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val chips = remember(selectedLabel) {
+                                    if (selectedLabel in FocusSessionStore.presetLabels) {
+                                        FocusSessionStore.presetLabels
+                                    } else {
+                                        listOf(selectedLabel) + FocusSessionStore.presetLabels
+                                    }
+                                }
+                                chips.forEach { label ->
+                                    val active = selectedLabel == label
+                                    Surface(
+                                        color = if (active) FocusPalette.Cyan.copy(alpha = 0.2f) else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (active) FocusPalette.CyanGlow.copy(alpha = 0.7f) else FocusPalette.Border
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            selectedLabel = label
+                                            FocusSessionStore.savePreferencesSelection(
+                                                context, selectedMinutes, label, selectedBlockMode, strictMode
+                                            )
+                                            subjectPickerExpanded = false
+                                        }
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (active) FocusPalette.CyanGlow else FocusPalette.TextSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = FocusPalette.Violet.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(99.dp),
+                                    border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.45f)),
+                                    modifier = Modifier.clickable { showCustomLabelDialog = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.Lavender, modifier = Modifier.size(12.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Custom", color = FocusPalette.Lavender, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Idle Configuration: 3 Big-Numeral Duration Tiles + Secondary Presets + Quick-Mode Strip
+        if (!snapshot.isActive) {
+            Surface(
+                color = FocusPalette.Surface,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, FocusPalette.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // 3-Column Big-Numeral Duration Cards (25 | 45 | 60)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        featuredDurations.forEach { (mins, caption, tileAccent) ->
+                            val isSel = selectedMinutes == mins
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        if (isSel) {
+                                            Brush.verticalGradient(
+                                                listOf(tileAccent.copy(alpha = 0.22f), FocusPalette.Card)
+                                            )
+                                        } else {
+                                            Brush.verticalGradient(
+                                                listOf(FocusPalette.Card, FocusPalette.BgElevated)
+                                            )
+                                        }
+                                    )
+                                    .border(
+                                        width = if (isSel) 1.4.dp else 1.dp,
+                                        color = if (isSel) tileAccent.copy(alpha = 0.78f) else FocusPalette.Border,
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                    .clickable {
+                                        selectedMinutes = mins
+                                        FocusSessionStore.savePreferencesSelection(
+                                            context, mins, selectedLabel, selectedBlockMode, strictMode
+                                        )
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = caption,
+                                    color = if (isSel) tileAccent else FocusPalette.TextMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "$mins",
+                                    color = if (isSel) Color.White else FocusPalette.TextPrimary,
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.8).sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Text(
+                                    text = "mins",
+                                    color = if (isSel) tileAccent.copy(alpha = 0.9f) else FocusPalette.TextMuted,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    // Secondary Preset Pills + Custom Duration
+                    val isCustom = selectedMinutes !in presetDurations
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        secondaryDurations.forEach { mins ->
+                            val isSel = selectedMinutes == mins
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (isSel) FocusPalette.Cyan.copy(alpha = 0.22f) else FocusPalette.Card)
+                                    .border(
+                                        1.dp,
+                                        if (isSel) FocusPalette.CyanGlow.copy(alpha = 0.7f) else FocusPalette.Border,
+                                        RoundedCornerShape(99.dp)
+                                    )
+                                    .clickable {
+                                        selectedMinutes = mins
+                                        FocusSessionStore.savePreferencesSelection(
+                                            context, mins, selectedLabel, selectedBlockMode, strictMode
+                                        )
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${mins}m",
+                                    color = if (isSel) FocusPalette.CyanGlow else FocusPalette.TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    if (isCustom) FocusPalette.PurpleGlow.copy(alpha = 0.22f)
+                                    else FocusPalette.Card
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isCustom) FocusPalette.PurpleGlow.copy(alpha = 0.7f) else FocusPalette.Border,
+                                    RoundedCornerShape(99.dp)
+                                )
+                                .clickable { showCustomDurationDialog = true }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = if (isCustom) FocusPalette.PurpleGlow else FocusPalette.TextMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isCustom) "${selectedMinutes}m" else "Custom",
+                                    color = if (isCustom) FocusPalette.PurpleGlow else FocusPalette.TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isCustom) FontWeight.ExtraBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    // 4-Column Quick-Action Mode Strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(FocusPalette.BgElevated)
+                            .border(1.dp, FocusPalette.Border.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isDeep = selectedBlockMode == FocusBlockMode.DEEP_LOCK
+                        FocusQuickModeItem(
+                            icon = Icons.Default.Lock,
+                            label = "Strict",
+                            subLabel = if (strictMode) "ON" else "OFF",
+                            active = strictMode,
+                            tint = FocusPalette.PurpleGlow,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                strictMode = !strictMode
+                                FocusSessionStore.savePreferencesSelection(
+                                    context, selectedMinutes, selectedLabel, selectedBlockMode, strictMode
+                                )
+                            }
+                        )
+                        FocusQuickModeItem(
+                            icon = Icons.Default.Shield,
+                            label = if (isDeep) "Deep Lock" else "Slots",
+                            subLabel = if (isDeep) "0 apps" else "${selectedSlotPackages.size} open",
+                            active = isDeep,
+                            tint = if (isDeep) FocusPalette.Violet else FocusPalette.Cyan,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val next = if (isDeep) FocusBlockMode.ALLOWLIST_SLOTS else FocusBlockMode.DEEP_LOCK
+                                selectedBlockMode = next
+                                FocusSessionStore.savePreferencesSelection(
+                                    context, selectedMinutes, selectedLabel, next, strictMode
+                                )
+                            }
+                        )
+                        FocusQuickModeItem(
+                            icon = Icons.Default.Tune,
+                            label = "Custom",
+                            subLabel = "1–180m",
+                            active = isCustom,
+                            tint = FocusPalette.CyanGlow,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showCustomDurationDialog = true }
+                        )
+                        FocusQuickModeItem(
+                            icon = Icons.Default.Flag,
+                            label = "Goal",
+                            subLabel = "${snapshot.dailyGoalMinutes}m/d",
+                            active = goalProgress >= 1f,
+                            tint = FocusPalette.Emerald,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showGoalDialog = true }
+                        )
+                    }
+
+                    // Block Mode full segmented toggle + Strict Mode switch card for explicit clarity
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(FocusPalette.BgElevated)
+                            .border(1.dp, FocusPalette.Border, RoundedCornerShape(99.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FocusBlockMode.entries.forEach { mode ->
+                            val isSel = selectedBlockMode == mode
+                            val isModeDeep = mode == FocusBlockMode.DEEP_LOCK
+                            val activeBg = if (isModeDeep) FocusPalette.PauseButtonBrush else FocusPalette.StartButtonBrush
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .then(
+                                        if (isSel) Modifier.background(activeBg)
+                                        else Modifier.background(Color.Transparent)
+                                    )
+                                    .clickable {
+                                        selectedBlockMode = mode
+                                        FocusSessionStore.savePreferencesSelection(
+                                            context, selectedMinutes, selectedLabel, mode, strictMode
+                                        )
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isModeDeep) "Deep Lock · 0 apps" else "Study Slots · ${selectedSlotPackages.size}",
+                                    color = when {
+                                        isSel && isModeDeep -> Color.White
+                                        isSel -> FocusPalette.OnAccent
+                                        else -> FocusPalette.TextMuted
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(FocusPalette.Card.copy(alpha = 0.72f))
+                            .border(
+                                1.dp,
+                                if (strictMode) FocusPalette.PurpleGlow.copy(alpha = 0.5f) else FocusPalette.Border,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable {
+                                strictMode = !strictMode
+                                FocusSessionStore.savePreferencesSelection(
+                                    context, selectedMinutes, selectedLabel, selectedBlockMode, strictMode
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (strictMode) FocusPalette.PurpleGlow.copy(alpha = 0.2f)
+                                    else FocusPalette.BgElevated
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = if (strictMode) FocusPalette.PurpleGlow else FocusPalette.TextMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Strict Mode",
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Locks Pause until timer reaches 00:00",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                        Switch(
+                            checked = strictMode,
+                            onCheckedChange = {
+                                strictMode = it
+                                FocusSessionStore.savePreferencesSelection(
+                                    context, selectedMinutes, selectedLabel, selectedBlockMode, it
+                                )
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = FocusPalette.PurpleGlow,
+                                uncheckedThumbColor = FocusPalette.TextMuted,
+                                uncheckedTrackColor = FocusPalette.BgElevated
+                            )
                         )
                     }
                 }
@@ -1301,11 +1684,11 @@ internal fun FocusHubPage(
         // Idle lock-readiness nudge so user can arm instant Home/Recents lock in 1 tap before starting
         if (!isRunning && !isPaused && (!overlayEnabled || (!usageAccessEnabled && !shieldEnabled))) {
             Surface(
-                color = if (!overlayEnabled) FocusPalette.Amber.copy(alpha = 0.11f) else FocusPalette.Cyan.copy(alpha = 0.09f),
-                shape = RoundedCornerShape(14.dp),
+                color = if (!overlayEnabled) FocusPalette.Amber.copy(alpha = 0.10f) else FocusPalette.Cyan.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (!overlayEnabled) FocusPalette.Amber.copy(alpha = 0.45f) else FocusPalette.Cyan.copy(alpha = 0.35f)
+                    if (!overlayEnabled) FocusPalette.Amber.copy(alpha = 0.42f) else FocusPalette.Cyan.copy(alpha = 0.35f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1343,7 +1726,7 @@ internal fun FocusHubPage(
                     ) {
                         Text(
                             "Allow",
-                            color = if (!overlayEnabled) FocusPalette.Amber else FocusPalette.Cyan,
+                            color = if (!overlayEnabled) FocusPalette.Amber else FocusPalette.CyanGlow,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1373,104 +1756,252 @@ internal fun FocusHubPage(
             )
         }
 
-        // Daily Focus Goal & Streak Card
-        Surface(
-            color = FocusPalette.Surface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, FocusPalette.Border),
+        // Glassy Today & Week Focus Card + Striped Daily Goal Progress Bar
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(FocusPalette.Card.copy(alpha = 0.85f), FocusPalette.Surface)
+                    )
+                )
+                .border(
+                    1.dp,
+                    FocusPalette.glassBorder(FocusPalette.Cyan, topAlpha = 0.30f, bottomAlpha = 0.08f),
+                    RoundedCornerShape(24.dp)
+                )
                 .clickable { showGoalDialog = true }
+                .padding(16.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(FocusPalette.BgElevated)
+                                .border(1.dp, FocusPalette.Border, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarToday,
+                                contentDescription = null,
+                                tint = FocusPalette.TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Text(
-                            text = "Daily Focus Goal",
+                            text = "Today",
                             color = FocusPalette.TextPrimary,
-                            fontSize = 13.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${DigitalWellbeingUsage.formatDurationShort(snapshot.todayFocusSeconds * 1000L)} / ${snapshot.dailyGoalMinutes}m · $goalPercent%",
-                            color = FocusPalette.TextMuted,
-                            fontSize = 11.sp
                         )
                     }
 
                     Surface(
-                        color = if (snapshot.currentStreakDays > 0) {
-                            FocusPalette.Amber.copy(alpha = 0.16f)
-                        } else {
-                            FocusPalette.Card
-                        },
+                        color = FocusPalette.BgElevated,
                         shape = RoundedCornerShape(99.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (snapshot.currentStreakDays > 0) FocusPalette.Amber.copy(alpha = 0.5f) else FocusPalette.Border
-                        )
+                        border = BorderStroke(1.dp, FocusPalette.BorderStrong.copy(alpha = 0.75f)),
+                        modifier = Modifier.clickable { navigateTo(FocusSubScreen.HISTORY) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = if (snapshot.currentStreakDays > 0) FocusPalette.Amber else FocusPalette.TextMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "${snapshot.currentStreakDays}d streak",
-                                color = if (snapshot.currentStreakDays > 0) FocusPalette.Amber else FocusPalette.TextMuted,
+                                text = "View all",
+                                color = FocusPalette.TextSecondary,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = FocusPalette.TextMuted,
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
                 }
 
-                LinearProgressIndicator(
-                    progress = { goalProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(99.dp)),
-                    color = if (goalProgress >= 1f) FocusPalette.Emerald else FocusPalette.Cyan,
-                    trackColor = FocusPalette.Card
-                )
+                // 2-Column Focused / Week Summary with vertical hairline divider
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(FocusPalette.Cyan.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = FocusPalette.CyanGlow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = DigitalWellbeingUsage.formatDurationShort(snapshot.todayFocusSeconds * 1000L),
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            Text(
+                                text = "focused",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(36.dp)
+                            .background(FocusPalette.BorderStrong.copy(alpha = 0.65f))
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(FocusPalette.PurpleGlow.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                                contentDescription = null,
+                                tint = FocusPalette.Lavender,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = DigitalWellbeingUsage.formatDurationShort(weekFocusSeconds * 1000L),
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            Text(
+                                text = "Week",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.65f))
+
+                // Daily Goal Diagonal-Striped Gradient Progress Bar + Streak Pill
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Daily goal · ${snapshot.dailyGoalMinutes}m ($goalPercent%)",
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Surface(
+                            color = if (snapshot.currentStreakDays > 0) {
+                                FocusPalette.Amber.copy(alpha = 0.16f)
+                            } else {
+                                FocusPalette.BgElevated
+                            },
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (snapshot.currentStreakDays > 0) FocusPalette.Amber.copy(alpha = 0.45f) else FocusPalette.Border
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = if (snapshot.currentStreakDays > 0) FocusPalette.Amber else FocusPalette.TextMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "${snapshot.currentStreakDays}d streak",
+                                    color = if (snapshot.currentStreakDays > 0) FocusPalette.Amber else FocusPalette.TextMuted,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    StripedGradientProgressBar(
+                        progress = goalProgress,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                    )
+                }
             }
         }
 
-        // 3 Compact Stats Cards
+        // 3 Compact Stats Pills
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FocusStatMiniCard(
-                title = "Today",
-                value = DigitalWellbeingUsage.formatDurationShort(snapshot.todayFocusSeconds * 1000L),
-                accent = FocusPalette.Emerald,
-                modifier = Modifier.weight(1f)
-            )
-            FocusStatMiniCard(
                 title = "Completed",
                 value = "${snapshot.todayCompletedSessions} / ${snapshot.totalCompletedSessions}",
-                accent = FocusPalette.Cyan,
+                accent = FocusPalette.CyanGlow,
                 modifier = Modifier.weight(1f)
             )
             FocusStatMiniCard(
                 title = "Shielded",
                 value = "${snapshot.todayBlockedAttempts}",
-                accent = FocusPalette.Violet,
+                accent = FocusPalette.Lavender,
+                modifier = Modifier.weight(1f)
+            )
+            FocusStatMiniCard(
+                title = "Best Streak",
+                value = "${snapshot.bestStreakDays}d",
+                accent = FocusPalette.Lime,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1497,6 +2028,102 @@ internal fun FocusHubPage(
 }
 
 @Composable
+private fun FocusQuickModeItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    subLabel: String,
+    active: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) tint.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) tint else FocusPalette.TextSecondary,
+            modifier = Modifier.size(17.dp)
+        )
+        Text(
+            text = label,
+            color = if (active) FocusPalette.TextPrimary else FocusPalette.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subLabel,
+            color = if (active) tint else FocusPalette.TextMuted,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun StripedGradientProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    val safeProgress = progress.coerceIn(0f, 1f)
+    Canvas(
+        modifier = modifier.clip(RoundedCornerShape(99.dp))
+    ) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val corner = CornerRadius(size.height / 2f, size.height / 2f)
+
+        // Base dark recessed track
+        drawRoundRect(
+            color = Color(0xFF0A1221),
+            size = size,
+            cornerRadius = corner
+        )
+
+        // Subtle diagonal emerald-cyan stripes across remaining track
+        clipRect {
+            val step = 11.dp.toPx()
+            val strokeW = 4.dp.toPx()
+            var x = -size.height
+            while (x < size.width + size.height) {
+                drawLine(
+                    color = FocusPalette.Emerald.copy(alpha = 0.20f),
+                    start = Offset(x, size.height),
+                    end = Offset(x + size.height * 0.85f, 0f),
+                    strokeWidth = strokeW
+                )
+                x += step
+            }
+        }
+
+        // Luminous gradient filled progress capsule
+        val fillW = (size.width * safeProgress).coerceAtLeast(if (safeProgress > 0f) size.height else 0f)
+        if (fillW > 0f) {
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = if (safeProgress >= 1f) {
+                        listOf(FocusPalette.Emerald, FocusPalette.Lime)
+                    } else {
+                        listOf(FocusPalette.CyanGlow, FocusPalette.Blue, FocusPalette.PurpleGlow)
+                    }
+                ),
+                size = Size(fillW.coerceAtMost(size.width), size.height),
+                cornerRadius = corner
+            )
+        }
+    }
+}
+
+@Composable
 private fun FocusAppsAndEssentialsCard(
     essentialApps: List<EssentialQuickApp>,
     slots: List<List<String>>,
@@ -1510,16 +2137,16 @@ private fun FocusAppsAndEssentialsCard(
 ) {
     Surface(
         color = FocusPalette.Surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(
             1.dp,
-            if (isSessionActive) FocusPalette.Cyan.copy(alpha = 0.4f) else FocusPalette.Border
+            if (isSessionActive) FocusPalette.CyanGlow.copy(alpha = 0.45f) else FocusPalette.Border
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Essential communication quick-access row (always unlocked even in Deep Lock)
             Row(
@@ -1740,25 +2367,38 @@ private fun FocusStatMiniCard(
 ) {
     Surface(
         color = FocusPalette.Surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, FocusPalette.Border),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = title.uppercase(),
-                color = FocusPalette.TextMuted,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+                Text(
+                    text = title.uppercase(),
+                    color = FocusPalette.TextMuted,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = value,
-                color = accent,
-                fontSize = 16.sp,
+                color = FocusPalette.TextPrimary,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

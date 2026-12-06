@@ -264,9 +264,14 @@ private fun FocusBlockScreen(
     )
 
     val ringColors = if (displayedStrict || displayedMode == FocusBlockMode.DEEP_LOCK) {
-        listOf(FocusPalette.Violet, FocusPalette.Cyan, FocusPalette.Pink, FocusPalette.Violet)
+        listOf(FocusPalette.PurpleGlow, FocusPalette.Violet, FocusPalette.CyanGlow, FocusPalette.PurpleGlow)
     } else {
-        listOf(FocusPalette.Cyan, FocusPalette.Emerald, FocusPalette.Violet, FocusPalette.Cyan)
+        listOf(FocusPalette.CyanGlow, FocusPalette.Cyan, FocusPalette.Blue, FocusPalette.CyanGlow)
+    }
+    val glowTint = if (displayedStrict || displayedMode == FocusBlockMode.DEEP_LOCK) {
+        FocusPalette.PurpleGlow
+    } else {
+        FocusPalette.CyanGlow
     }
 
     Box(
@@ -275,9 +280,9 @@ private fun FocusBlockScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF071D1E),
+                        Color(0xFF06162C),
                         FocusPalette.Bg,
-                        Color(0xFF0E1229)
+                        Color(0xFF0E1128)
                     )
                 )
             )
@@ -381,13 +386,14 @@ private fun FocusBlockScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(162.dp),
+                        modifier = Modifier.size(182.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val strokePx = 10.dp.toPx()
-                            val inset = strokePx / 2f
-                            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                            val glowPx = 24.dp.toPx()
+                            val inset = glowPx / 2f
+                            val arcSize = Size(size.width - glowPx, size.height - glowPx)
 
                             drawArc(
                                 color = Color.White.copy(alpha = 0.08f),
@@ -396,7 +402,17 @@ private fun FocusBlockScreen(
                                 useCenter = false,
                                 topLeft = Offset(inset, inset),
                                 size = arcSize,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                            )
+
+                            drawArc(
+                                color = glowTint.copy(alpha = 0.22f),
+                                startAngle = -90f,
+                                sweepAngle = 360f * progress,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = glowPx, cap = StrokeCap.Round)
                             )
 
                             drawArc(

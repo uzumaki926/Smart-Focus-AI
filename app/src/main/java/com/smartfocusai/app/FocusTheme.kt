@@ -27,34 +27,42 @@ import java.util.Date
 import java.util.Locale
 
 internal object FocusPalette {
-    // 2026 Obsidian-Midnight dark neutral hierarchy (avoids flat #000000 halation on OLED)
-    val Bg = Color(0xFF070A12)
-    val BgElevated = Color(0xFF0C111E)
-    val Surface = Color(0xFF101726)
-    val Card = Color(0xFF162033)
-    val CardSoft = Color(0xFF1C2840)
-    val Border = Color(0xFF23304A)
-    val BorderStrong = Color(0xFF34476B)
+    // Deep Obsidian-Midnight OLED dark hierarchy (crisp matte contrast, zero muddy grey)
+    val Bg = Color(0xFF050811)
+    val BgElevated = Color(0xFF0A0F1D)
+    val Surface = Color(0xFF0F1524)
+    val Card = Color(0xFF151D30)
+    val CardSoft = Color(0xFF1C263D)
+    val Border = Color(0xFF212D46)
+    val BorderStrong = Color(0xFF314266)
 
+    // Core luminous accents
+    val CyanGlow = Color(0xFF00E5FF)
     val Cyan = Color(0xFF38BDF8)
     val CyanDeep = Color(0xFF0284C7)
+    val Periwinkle = Color(0xFFAEC7FF)
     val Emerald = Color(0xFF10B981)
+    val Lime = Color(0xFFBDF73B)
+    val LimeDeep = Color(0xFF98DB1F)
+    val Lavender = Color(0xFFA78BFA)
     val Violet = Color(0xFF8B5CF6)
+    val PurpleGlow = Color(0xFFA855F7)
     val Indigo = Color(0xFF6366F1)
     val Blue = Color(0xFF3B82F6)
     val Pink = Color(0xFFEC4899)
     val Amber = Color(0xFFF59E0B)
+    val Coral = Color(0xFFFF7A59)
     val Rose = Color(0xFFF87171)
 
-    val TextPrimary = Color(0xFFF4F7FB)
-    val TextSecondary = Color(0xFFC5D0E2)
-    val TextMuted = Color(0xFF8E9BB2)
-    val OnAccent = Color(0xFF031018)
+    val TextPrimary = Color(0xFFF5F7FC)
+    val TextSecondary = Color(0xFFC7D2E5)
+    val TextMuted = Color(0xFF8A97B0)
+    val OnAccent = Color(0xFF040C14)
 
     /** Subtle top-lit specular hairline border for elevated glass / hero surfaces. */
     fun glassBorder(
         accent: Color = Color.White,
-        topAlpha: Float = 0.28f,
+        topAlpha: Float = 0.26f,
         bottomAlpha: Float = 0.06f
     ): Brush = Brush.verticalGradient(
         colors = listOf(
@@ -64,33 +72,68 @@ internal object FocusPalette {
         )
     )
 
+    /** Deep floating charcoal-obsidian bottom pill dock gradient. */
     val DockSurfaceBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF151E32),
-            Color(0xFF0D1322)
+            Color(0xFF131929),
+            Color(0xFF090D17)
+        )
+    )
+
+    /** Luminous Study Timer primary Start CTA gradient (Cyan -> Electric Blue). */
+    val StartButtonBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFF00E5FF),
+            Color(0xFF22B8FA),
+            Color(0xFF3B82F6)
+        )
+    )
+
+    /** Luminous Study Timer Pause / Strict CTA gradient (Indigo-Violet -> Purple). */
+    val PauseButtonBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFF7C3AED),
+            Color(0xFF9353FF),
+            Color(0xFFA855F7)
+        )
+    )
+
+    /** Emerald-Teal extend / secondary focus pill gradient. */
+    val ExtendButtonBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFF0EA5E9),
+            Color(0xFF10B981)
+        )
+    )
+
+    /** Electric Lime habit/routine primary pill button gradient. */
+    val LimeCtaBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFFC9FA4C),
+            Color(0xFFA9E92B)
         )
     )
 
     val HeroGradientIdle = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF0B222D),
-            Color(0xFF0D1628),
+            Color(0xFF071529),
+            Color(0xFF091121),
             Surface
         )
     )
 
     val HeroGradientRunning = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF072E28),
-            Color(0xFF0A1D31),
+            Color(0xFF051D2B),
+            Color(0xFF081427),
             Surface
         )
     )
 
     val HeroGradientStrict = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF271445),
-            Color(0xFF111730),
+            Color(0xFF1B0F38),
+            Color(0xFF0E1228),
             Surface
         )
     )
@@ -117,7 +160,7 @@ internal object FocusPalette {
 internal fun StatusBadgePill(
     label: String,
     dotColor: Color,
-    borderColor: Color = dotColor.copy(alpha = 0.45f),
+    borderColor: Color = dotColor.copy(alpha = 0.42f),
     backgroundColor: Color = dotColor.copy(alpha = 0.12f),
     textColor: Color = FocusPalette.TextPrimary,
     modifier: Modifier = Modifier
@@ -135,12 +178,12 @@ internal fun StatusBadgePill(
             Box(
                 modifier = Modifier
                     .size(11.dp)
-                    .background(dotColor.copy(alpha = 0.24f), CircleShape),
+                    .background(dotColor.copy(alpha = 0.25f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(5.5.dp)
                         .background(dotColor, CircleShape)
                 )
             }

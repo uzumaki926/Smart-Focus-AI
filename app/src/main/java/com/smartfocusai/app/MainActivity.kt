@@ -747,9 +747,10 @@ fun SmartFocusApp(
         } else {
             val ambientAccent by animateColorAsState(
                 targetValue = when (selectedPage) {
-                    "AI Tutor" -> FocusPalette.Violet
-                    "Routine" -> FocusPalette.Emerald
-                    else -> FocusPalette.Cyan
+                    "AI Tutor" -> FocusPalette.PurpleGlow
+                    "Routine" -> FocusPalette.Lime
+                    "Usage" -> FocusPalette.Blue
+                    else -> FocusPalette.CyanGlow
                 },
                 animationSpec = tween(durationMillis = 420),
                 label = "ambient_tab_glow"
@@ -764,11 +765,12 @@ fun SmartFocusApp(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    ambientAccent.copy(alpha = 0.09f),
+                                    ambientAccent.copy(alpha = 0.11f),
+                                    FocusPalette.BgElevated.copy(alpha = 0.65f),
                                     FocusPalette.Bg
                                 ),
-                                center = Offset(520f, 90f),
-                                radius = 980f
+                                center = Offset(520f, 80f),
+                                radius = 1040f
                             )
                         )
                 ) {
@@ -826,7 +828,7 @@ fun SmartFocusApp(
                                     taskTimeLabel = taskTimeLabel,
                                     taskDurationMin = taskDurationMin,
                                     selectedSection = selectedSection,
-                                    accent = FocusPalette.Emerald,
+                                    accent = FocusPalette.Lime,
                                     scheduleHour = scheduleHour,
                                     scheduleMinute = scheduleMinute,
                                     scheduleDuration = scheduleDuration,
@@ -954,37 +956,44 @@ fun SmartFocusApp(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // 2026 Floating Glass Pill Navigation Dock
+                    // Floating Charcoal-Glass Capsule Navigation Dock
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(26.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(99.dp))
                             .background(FocusPalette.DockSurfaceBrush)
                             .border(
                                 width = 1.dp,
                                 brush = FocusPalette.glassBorder(
                                     accent = ambientAccent,
-                                    topAlpha = 0.34f,
-                                    bottomAlpha = 0.08f
+                                    topAlpha = 0.36f,
+                                    bottomAlpha = 0.09f
                                 ),
-                                shape = RoundedCornerShape(26.dp)
+                                shape = RoundedCornerShape(99.dp)
                             )
                             .padding(vertical = 6.dp, horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         BottomNavDestination(
                             icon = Icons.Default.Timer,
                             label = "Focus",
                             selected = selectedPage == "Focus",
-                            accent = FocusPalette.Cyan,
+                            accent = FocusPalette.CyanGlow,
+                            activeBrush = FocusPalette.StartButtonBrush,
+                            activeContentColor = FocusPalette.OnAccent,
+                            modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "Focus" }
                         )
                         BottomNavDestination(
                             icon = Icons.Default.Schedule,
                             label = if (isFocusLocked) "Locked" else "Routine",
                             selected = selectedPage == "Routine",
-                            accent = FocusPalette.Emerald,
+                            accent = FocusPalette.Lime,
+                            activeBrush = FocusPalette.LimeCtaBrush,
+                            activeContentColor = FocusPalette.OnAccent,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 if (isFocusLocked) {
                                     Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
@@ -998,6 +1007,11 @@ fun SmartFocusApp(
                             label = if (isFocusLocked) "Locked" else "Usage",
                             selected = selectedPage == "Usage",
                             accent = FocusPalette.Cyan,
+                            activeBrush = Brush.horizontalGradient(
+                                listOf(FocusPalette.Cyan, FocusPalette.Blue, FocusPalette.Violet)
+                            ),
+                            activeContentColor = Color.White,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 if (isFocusLocked) {
                                     Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
@@ -1010,7 +1024,10 @@ fun SmartFocusApp(
                             icon = Icons.Default.AutoAwesome,
                             label = "AI Tutor",
                             selected = selectedPage == "AI Tutor",
-                            accent = FocusPalette.Violet,
+                            accent = FocusPalette.PurpleGlow,
+                            activeBrush = FocusPalette.PauseButtonBrush,
+                            activeContentColor = Color.White,
+                            modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "AI Tutor" }
                         )
                     }
@@ -1050,52 +1067,45 @@ private fun BottomNavDestination(
     label: String,
     selected: Boolean,
     accent: Color,
+    activeBrush: Brush,
+    activeContentColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.19f) else Color.Transparent,
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) activeContentColor else FocusPalette.TextMuted,
         animationSpec = tween(durationMillis = 220),
-        label = "nav_pill_bg"
-    )
-    val tintColor by animateColorAsState(
-        targetValue = if (selected) accent else FocusPalette.TextMuted,
-        animationSpec = tween(durationMillis = 220),
-        label = "nav_pill_tint"
+        label = "nav_label_color"
     )
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(bgColor)
+        modifier = modifier
+            .clip(RoundedCornerShape(99.dp))
             .then(
                 if (selected) {
-                    Modifier.border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(18.dp))
-                } else {
                     Modifier
+                        .background(activeBrush)
+                        .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(99.dp))
+                } else {
+                    Modifier.background(Color.Transparent)
                 }
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .width(if (selected) 18.dp else 0.dp)
-                .height(2.5.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(if (selected) accent else Color.Transparent)
-        )
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = tintColor,
-            modifier = Modifier.size(20.dp)
+            tint = if (selected) activeContentColor else FocusPalette.TextSecondary.copy(alpha = 0.72f),
+            modifier = Modifier.size(19.dp)
         )
         Text(
             text = label,
-            color = if (selected) FocusPalette.TextPrimary else FocusPalette.TextMuted,
-            fontSize = 10.sp,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+            color = labelColor,
+            fontSize = 9.5.sp,
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+            maxLines = 1
         )
     }
 }
