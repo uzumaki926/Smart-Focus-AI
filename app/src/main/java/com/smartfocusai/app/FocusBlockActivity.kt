@@ -119,8 +119,14 @@ class FocusBlockActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
         super.onCreate(savedInstanceState)
         readIntentExtras(intent)
@@ -277,15 +283,7 @@ private fun FocusBlockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF06162C),
-                        FocusPalette.Bg,
-                        Color(0xFF0E1128)
-                    )
-                )
-            )
+            .background(FocusPalette.Bg)
             .safeDrawingPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
@@ -341,14 +339,14 @@ private fun FocusBlockScreen(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .size(30.dp)
-                        .background(FocusPalette.Cyan, CircleShape)
+                        .background(FocusPalette.Coral, CircleShape)
                         .border(2.dp, FocusPalette.Bg, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Blocked",
-                        tint = FocusPalette.OnAccent,
+                        tint = FocusPalette.Ink,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -361,23 +359,23 @@ private fun FocusBlockScreen(
                 Text(
                     text = "$appLabel is paused",
                     color = FocusPalette.TextPrimary,
-                    fontSize = 23.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = "Stay focused on $displayedLabel",
-                    color = FocusPalette.Cyan,
+                    color = FocusPalette.Coral,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
             }
 
             Surface(
-                color = FocusPalette.Surface,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, FocusPalette.Border),
+                color = FocusPalette.CardSoft,
+                shape = RoundedCornerShape(28.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -386,59 +384,98 @@ private fun FocusBlockScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(182.dp),
+                        modifier = Modifier.size(196.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val strokePx = 10.dp.toPx()
-                            val glowPx = 24.dp.toPx()
-                            val inset = glowPx / 2f
-                            val arcSize = Size(size.width - glowPx, size.height - glowPx)
+                            val outerStroke = 11.dp.toPx()
+                            val innerStroke = 9.dp.toPx()
+                            val gap = 4.dp.toPx()
+                            val outerInset = outerStroke / 2f + 2.dp.toPx()
+                            val outerSize = Size(size.width - outerInset * 2f, size.height - outerInset * 2f)
+                            val innerInset = outerInset + outerStroke / 2f + gap + innerStroke / 2f
+                            val innerSize = Size(size.width - innerInset * 2f, size.height - innerInset * 2f)
+
+                            val sweepBrush = Brush.sweepGradient(
+                                0.00f to FocusPalette.CoralSoft.copy(alpha = 0.65f),
+                                0.25f to FocusPalette.CoralSoft,
+                                0.50f to FocusPalette.CoralMid,
+                                0.75f to if (glowTint == FocusPalette.PurpleGlow) FocusPalette.Violet else FocusPalette.Coral,
+                                1.00f to FocusPalette.CoralSoft.copy(alpha = 0.65f)
+                            )
 
                             drawArc(
-                                color = Color.White.copy(alpha = 0.08f),
+                                color = FocusPalette.CoralWash,
                                 startAngle = 0f,
                                 sweepAngle = 360f,
                                 useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = arcSize,
-                                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                                topLeft = Offset(outerInset, outerInset),
+                                size = outerSize,
+                                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
                             )
-
                             drawArc(
-                                color = glowTint.copy(alpha = 0.22f),
-                                startAngle = -90f,
-                                sweepAngle = 360f * progress,
+                                color = FocusPalette.CoralWash.copy(alpha = 0.85f),
+                                startAngle = 0f,
+                                sweepAngle = 360f,
                                 useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = arcSize,
-                                style = Stroke(width = glowPx, cap = StrokeCap.Round)
+                                topLeft = Offset(innerInset, innerInset),
+                                size = innerSize,
+                                style = Stroke(width = innerStroke, cap = StrokeCap.Round)
                             )
 
+                            val sweepDeg = (360f * progress).coerceIn(14f, 360f)
+                            drawArc(
+                                brush = sweepBrush,
+                                startAngle = -90f,
+                                sweepAngle = -sweepDeg,
+                                useCenter = false,
+                                topLeft = Offset(outerInset, outerInset),
+                                size = outerSize,
+                                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
+                            )
                             drawArc(
                                 brush = Brush.sweepGradient(ringColors),
                                 startAngle = -90f,
-                                sweepAngle = 360f * progress,
+                                sweepAngle = -(sweepDeg * 0.96f),
                                 useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = arcSize,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                topLeft = Offset(innerInset, innerInset),
+                                size = innerSize,
+                                style = Stroke(width = innerStroke, cap = StrokeCap.Round)
                             )
                         }
 
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = formatCountdownClock(displayedRemainingSec),
-                                color = FocusPalette.TextPrimary,
-                                fontSize = if (displayedRemainingSec >= 3600) 26.sp else 32.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                style = TextStyle(fontFeatureSettings = "tnum")
-                            )
-                            Text(
-                                text = "Ends ${formatEndClockTime(displayedRemainingSec)}",
-                                color = FocusPalette.TextMuted,
-                                fontSize = 11.sp
-                            )
+                        // Solid matte jet-black countdown core matching Focus Timer
+                        Box(
+                            modifier = Modifier
+                                .size(126.dp)
+                                .clip(CircleShape)
+                                .background(FocusPalette.Ink),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Focus Time",
+                                    color = Color(0xFFD6CEC6),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = formatCountdownClock(displayedRemainingSec),
+                                    color = Color.White,
+                                    fontSize = if (displayedRemainingSec >= 3600) 22.sp else 28.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Text(
+                                    text = "Ends ${formatEndClockTime(displayedRemainingSec)}",
+                                    color = FocusPalette.CoralMid,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
 
@@ -607,8 +644,8 @@ private fun FocusBlockScreen(
                         .height(52.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FocusPalette.Cyan,
-                        contentColor = FocusPalette.OnAccent
+                        containerColor = FocusPalette.Coral,
+                        contentColor = FocusPalette.Ink
                     )
                 ) {
                     Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(18.dp))

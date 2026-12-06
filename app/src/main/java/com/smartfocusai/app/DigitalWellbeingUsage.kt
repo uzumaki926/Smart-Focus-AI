@@ -13,13 +13,13 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,6 +72,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -116,12 +119,12 @@ private const val MAX_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
 private const val MAX_SAVED_REPORTS = 270
 
 private val usageBarPalette = listOf(
-    FocusPalette.Cyan,
+    FocusPalette.Coral,
+    FocusPalette.Ink,
     FocusPalette.Violet,
     FocusPalette.Emerald,
     FocusPalette.Amber,
-    FocusPalette.Pink,
-    FocusPalette.Indigo
+    FocusPalette.Cyan
 )
 
 internal data class RawUsageEvent(
@@ -953,81 +956,71 @@ fun AppUsagePage(accent: Color) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(FocusPalette.Bg)
                 .padding(8.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(accent.copy(alpha = 0.14f), FocusPalette.Surface)
-                        )
-                    )
-                    .border(
-                        width = 1.dp,
-                        brush = FocusPalette.glassBorder(accent = accent, topAlpha = 0.50f, bottomAlpha = 0.10f),
-                        shape = RoundedCornerShape(26.dp)
-                    )
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(FocusPalette.Card)
+                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(28.dp))
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Box(
+                    modifier = Modifier
+                        .size(66.dp)
+                        .clip(CircleShape)
+                        .background(FocusPalette.Coral),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .background(
-                                Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), FocusPalette.Violet.copy(alpha = 0.18f))),
-                                RoundedCornerShape(18.dp)
-                            )
-                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Analytics,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    StatusBadgePill(
-                        label = "ON-DEVICE ONLY",
-                        dotColor = FocusPalette.Emerald,
-                        textColor = FocusPalette.Emerald
+                    Icon(
+                        imageVector = Icons.Default.Analytics,
+                        contentDescription = null,
+                        tint = FocusPalette.Ink,
+                        modifier = Modifier.size(30.dp)
                     )
-                    Text(
-                        text = "Usage Access Needed",
-                        color = FocusPalette.TextPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold
+                }
+                StatusBadgePill(
+                    label = "ON-DEVICE ONLY",
+                    dotColor = FocusPalette.Emerald,
+                    backgroundColor = FocusPalette.CardSoft,
+                    borderColor = FocusPalette.Border,
+                    textColor = FocusPalette.TextPrimary
+                )
+                Text(
+                    text = "Usage Access Needed",
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp
+                )
+                Text(
+                    text = "Allow Usage Access in Android Settings to view accurate daily, weekly, and monthly screen-time reports. Data stays strictly on this device.",
+                    color = FocusPalette.TextMuted,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 19.sp
+                )
+                Button(
+                    onClick = { DigitalWellbeingUsage.openUsageAccessSettings(context) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(99.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FocusPalette.Coral,
+                        contentColor = FocusPalette.Ink
                     )
-                    Text(
-                        text = "Allow Usage Access in Android Settings to view accurate daily, weekly, and monthly screen-time reports. Data stays strictly on this device.",
-                        color = FocusPalette.TextMuted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 19.sp
-                    )
-                    Button(
-                        onClick = { DigitalWellbeingUsage.openUsageAccessSettings(context) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = FocusPalette.OnAccent
-                        )
-                    ) {
-                        Text("Open Usage Access Settings", fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(onClick = { refreshTick++ }) {
-                        Text("I've Enabled It — Refresh", color = accent, fontSize = 12.sp)
-                    }
+                ) {
+                    Text("Open Usage Access Settings", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                }
+                TextButton(onClick = { refreshTick++ }) {
+                    Text("I've Enabled It — Refresh", color = FocusPalette.Coral, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1085,11 +1078,13 @@ fun AppUsagePage(accent: Color) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FocusPalette.Bg),
         verticalArrangement = Arrangement.spacedBy(0.dp),
-        contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp)
+        contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp)
     ) {
-        // 1. Sleek Screen Time Header + Delta Pill + Circular Refresh Button
+        // 1. Editorial Screen Time Header + Delta Pill + Circular Sand Refresh Button
         item {
             Row(
                 modifier = Modifier
@@ -1100,15 +1095,21 @@ fun AppUsagePage(accent: Color) {
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = "DIGITAL WELLBEING",
-                        color = FocusPalette.Cyan,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.2.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EditorialCoralGridEmblem(size = 11.dp)
+                        Text(
+                            text = "DIGITAL WELLBEING",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.1.sp
+                        )
+                    }
                     Text(
                         text = "Screen Time",
                         color = FocusPalette.TextPrimary,
@@ -1118,7 +1119,7 @@ fun AppUsagePage(accent: Color) {
                     )
                     if (deltaPercent != null) {
                         val isDown = deltaPercent <= 0
-                        val deltaColor = if (isDown) FocusPalette.Emerald else FocusPalette.Amber
+                        val deltaColor = if (isDown) FocusPalette.Emerald else FocusPalette.Coral
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1127,7 +1128,7 @@ fun AppUsagePage(accent: Color) {
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clip(CircleShape)
-                                    .background(deltaColor.copy(alpha = 0.2f)),
+                                    .background(deltaColor.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -1138,9 +1139,9 @@ fun AppUsagePage(accent: Color) {
                                 )
                             }
                             Text(
-                                text = "${kotlin.math.abs(deltaPercent)}% ${if (isDown) "down" else "up"} from last ${selectedPeriod.label.lowercase(Locale.getDefault())}!",
+                                text = "${kotlin.math.abs(deltaPercent)}% ${if (isDown) "down" else "up"} from last ${selectedPeriod.label.lowercase(Locale.getDefault())}",
                                 color = FocusPalette.TextSecondary,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1160,30 +1161,28 @@ fun AppUsagePage(accent: Color) {
                     onClick = { refreshTick++ },
                     enabled = !loading,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(FocusPalette.Card)
-                        .border(1.dp, FocusPalette.BorderStrong, CircleShape)
+                        .background(FocusPalette.CardSoft)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh usage",
-                        tint = if (loading) FocusPalette.TextMuted else FocusPalette.TextPrimary,
+                        tint = if (loading) FocusPalette.TextMuted else FocusPalette.Ink,
                         modifier = Modifier.size(19.dp)
                     )
                 }
             }
         }
 
-        // 2. High-Contrast White-Active Pill Segmented Period Selector
+        // 2. Editorial Matte Jet-Black Active Pill Segmented Period Selector
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 14.dp)
                     .clip(RoundedCornerShape(99.dp))
-                    .background(FocusPalette.Card)
-                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(99.dp))
+                    .background(FocusPalette.CardSoft)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1193,7 +1192,7 @@ fun AppUsagePage(accent: Color) {
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (isSelected) Color.White else Color.Transparent)
+                            .background(if (isSelected) FocusPalette.Ink else Color.Transparent)
                             .clickable {
                                 selectedPeriod = period
                                 showAllApps = false
@@ -1203,9 +1202,9 @@ fun AppUsagePage(accent: Color) {
                     ) {
                         Text(
                             text = period.label,
-                            color = if (isSelected) FocusPalette.OnAccent else FocusPalette.TextSecondary,
+                            color = if (isSelected) Color.White else FocusPalette.TextSecondary,
                             fontSize = 12.5.sp,
-                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
                         )
                     }
                 }
@@ -1220,290 +1219,439 @@ fun AppUsagePage(accent: Color) {
                         .padding(vertical = 48.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = accent)
+                    CircularProgressIndicator(color = FocusPalette.Coral)
                 }
             }
         } else {
-            // 3. Hero Screen Time + Dual-Mode Inset Bar Chart Card (Stacked Bars / Trend Line)
+            // 3. Signature Terracotta-Coral Hero Screen Time Card with Black + Striped Today Bar Chart
             item {
                 val trend = currentSnapshot?.dailyTrendMs.orEmpty()
                 val maxDayMs = trend.maxOfOrNull { it.second }?.coerceAtLeast(1L) ?: 1L
+                val heroTotalMin = (heroDisplayMs / 60_000L).toInt().coerceAtLeast(0)
+                val todayIdx = (trend.lastIndex).coerceAtLeast(0)
+                val todayBarMs = trend.lastOrNull()?.second ?: heroDisplayMs
 
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 14.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(FocusPalette.Surface)
-                        .border(
-                            width = 1.dp,
-                            brush = FocusPalette.glassBorder(accent = FocusPalette.Periwinkle, topAlpha = 0.24f, bottomAlpha = 0.06f),
-                            shape = RoundedCornerShape(26.dp)
-                        )
-                        .padding(18.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(FocusPalette.Coral)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = heroCaption,
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = DigitalWellbeingUsage.formatDurationShort(heroDisplayMs),
-                                    color = FocusPalette.TextPrimary,
-                                    fontSize = 34.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.8).sp,
-                                    style = TextStyle(fontFeatureSettings = "tnum")
-                                )
-                            }
-
-                            // Compact Stacked / Trend Chart Mode Switch
-                            if (trend.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(99.dp))
-                                        .background(FocusPalette.BgElevated)
-                                        .border(1.dp, FocusPalette.Border, RoundedCornerShape(99.dp))
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    listOf(true to "Stacked", false to "Trend").forEach { (isStacked, lbl) ->
-                                        val active = stackedChartMode == isStacked
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(99.dp))
-                                                .background(if (active) FocusPalette.CardSoft else Color.Transparent)
-                                                .clickable { stackedChartMode = isStacked }
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = lbl,
-                                                color = if (active) Color.White else FocusPalette.TextMuted,
-                                                fontSize = 10.sp,
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Inset Matte Rounded Chart Container with Dotted Gridlines
-                        if (trend.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(FocusPalette.BgElevated)
-                                    .border(1.dp, FocusPalette.Border.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ScreenTimeBarChartCanvas(
-                                        trend = trend,
-                                        maxDayMs = maxDayMs,
-                                        stacked = stackedChartMode,
-                                        stackedShares = stackedShares,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(118.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(
-                                        modifier = Modifier
-                                            .width(42.dp)
-                                            .height(118.dp),
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                        horizontalAlignment = Alignment.End
-                                    ) {
-                                        Text(
-                                            text = DigitalWellbeingUsage.formatDurationShort(maxDayMs),
-                                            color = FocusPalette.TextMuted,
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            style = TextStyle(fontFeatureSettings = "tnum")
-                                        )
-                                        Text(
-                                            text = DigitalWellbeingUsage.formatDurationShort(maxDayMs / 2L),
-                                            color = FocusPalette.TextMuted.copy(alpha = 0.7f),
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            style = TextStyle(fontFeatureSettings = "tnum")
-                                        )
-                                        Text(
-                                            text = "0",
-                                            color = FocusPalette.TextMuted.copy(alpha = 0.7f),
-                                            fontSize = 9.sp,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                // Day labels row pixel-aligned under each bar slot
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(end = 50.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly
-                                ) {
-                                    trend.forEachIndexed { idx, (dayLabel, _) ->
-                                        val isToday = idx == trend.lastIndex
-                                        Text(
-                                            text = if (isToday) "Today" else dayLabel.take(1).uppercase(Locale.getDefault()),
-                                            color = if (isToday) FocusPalette.Cyan else FocusPalette.TextMuted,
-                                            fontSize = if (isToday) 9.sp else 10.sp,
-                                            fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.Medium,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Horizontal Color-Coded Top-3 Pill Bars (Cyan / Blue / Violet)
-                        val topThree = appsList.take(3)
-                        if (topThree.isNotEmpty() && totalMs > 0L) {
-                            val pillBrushes = listOf(
-                                Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF22D3EE))),
-                                Brush.horizontalGradient(listOf(Color(0xFF3B82F6), Color(0xFF60A5FA))),
-                                Brush.horizontalGradient(listOf(Color(0xFF8B5CF6), Color(0xFFA78BFA)))
+                            Text(
+                                text = heroCaption,
+                                color = FocusPalette.Ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            val topPeak = topThree.first().foregroundTimeMs.coerceAtLeast(1L)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                topThree.forEachIndexed { idx, entry ->
-                                    val barRatio = (entry.foregroundTimeMs.toFloat() / topPeak.toFloat()).coerceIn(0.24f, 1f)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            Text(
+                                text = if (heroTotalMin > 0) {
+                                    buildEditorialMixedDuration(
+                                        totalMinutes = heroTotalMin,
+                                        numSizeSp = 31f,
+                                        unitSizeSp = 18f,
+                                        numColor = FocusPalette.Ink
+                                    )
+                                } else {
+                                    buildEditorialMixedDuration(0, 31f, 18f, FocusPalette.Ink)
+                                },
+                                letterSpacing = (-0.6).sp,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
+
+                        // Compact Bars / Trend Pill Toggle
+                        if (trend.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(FocusPalette.Ink.copy(alpha = 0.14f))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                listOf(true to "Bars", false to "Trend").forEach { (isBars, lbl) ->
+                                    val active = stackedChartMode == isBars
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(if (active) FocusPalette.Ink else Color.Transparent)
+                                            .clickable { stackedChartMode = isBars }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(24.dp)
-                                                .clip(RoundedCornerShape(99.dp))
-                                                .background(FocusPalette.BgElevated)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(barRatio)
-                                                    .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(99.dp))
-                                                    .background(pillBrushes[idx % pillBrushes.size])
-                                            )
-                                            Text(
-                                                text = entry.appName,
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterStart)
-                                                    .padding(horizontal = 11.dp)
-                                            )
-                                        }
                                         Text(
-                                            text = DigitalWellbeingUsage.formatDurationShort(entry.foregroundTimeMs),
-                                            color = FocusPalette.TextPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                            modifier = Modifier.width(56.dp),
-                                            textAlign = TextAlign.End,
-                                            maxLines = 1
+                                            text = lbl,
+                                            color = if (active) Color.White else FocusPalette.Ink,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold
                                         )
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Iconic Floating Cream Tooltip + Chunky Black & Diagonal-Striped Today Bars
+                    if (trend.isNotEmpty()) {
+                        val todayPillLabel = DigitalWellbeingUsage.formatDurationShort(todayBarMs)
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val totalW = maxWidth
+                            val countF = trend.size.coerceAtLeast(1).toFloat()
+                            val slotW = totalW / countF
+                            val barCenterX = slotW * todayIdx + slotW / 2f
+                            val pillW = 68.dp
+                            val clampedX = (barCenterX - pillW / 2f).coerceIn(0.dp, (totalW - pillW).coerceAtLeast(0.dp))
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(31.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = clampedX)
+                                            .width(pillW)
+                                            .height(25.dp)
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(FocusPalette.TooltipBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = todayPillLabel,
+                                            color = FocusPalette.Ink,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                    }
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(31.dp)
+                                    ) {
+                                        val cx = (size.width / countF) * todayIdx + (size.width / (countF * 2f))
+                                        val triTop = 24.dp.toPx()
+                                        val triH = 5.dp.toPx()
+                                        val triHalf = 4.dp.toPx()
+                                        val p = Path().apply {
+                                            moveTo(cx - triHalf, triTop)
+                                            lineTo(cx + triHalf, triTop)
+                                            lineTo(cx, triTop + triH)
+                                            close()
+                                        }
+                                        drawPath(p, color = FocusPalette.TooltipBg)
+                                    }
+                                }
+
+                                ScreenTimeBarChartCanvas(
+                                    trend = trend,
+                                    maxDayMs = maxDayMs,
+                                    stacked = stackedChartMode,
+                                    stackedShares = stackedShares,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(106.dp)
+                                )
+                            }
+                        }
+
+                        // Pixel-aligned day labels row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            trend.forEachIndexed { idx, (dayLabel, _) ->
+                                val isToday = idx == trend.lastIndex
+                                Text(
+                                    text = if (isToday) "Today" else dayLabel.take(1).uppercase(Locale.getDefault()),
+                                    color = if (isToday) FocusPalette.Ink else FocusPalette.CoralMutedText.copy(alpha = 0.85f),
+                                    fontSize = if (isToday) 9.5.sp else 10.sp,
+                                    fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Footer summary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (prevMs != null && prevMs > 0L) {
+                                "Prev: ${DigitalWellbeingUsage.formatDurationShort(prevMs)}"
+                            } else {
+                                "${appsList.size} tracked apps"
+                            },
+                            color = FocusPalette.CoralMutedText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Peak: ${DigitalWellbeingUsage.formatDurationShort(maxDayMs)}",
+                            color = FocusPalette.Ink,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
                 }
             }
 
-            // 4. Compact Top-App Share Ring & Local Snapshot Summary Card
+            // 4. Two-Column Warm Sand Highlight Cards (Top App Ring + Top 3 Split Mini-Chart)
             item {
-                Surface(
-                    color = FocusPalette.Surface,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, FocusPalette.Border),
+                val topThree = appsList.take(3)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 16.dp)
+                        .padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(15.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(15.dp)
+                    // Left: Top App Concentric Coral Ring Card
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(FocusPalette.CardSoft)
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TOP APP",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.7.sp
+                            )
+                            Text(
+                                text = if (topApp != null) DigitalWellbeingUsage.formatDurationShort(topApp.foregroundTimeMs) else "0m",
+                                color = FocusPalette.Coral,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
                         CircularUsageRing(
                             totalMs = totalMs,
                             topAppMs = topApp?.foregroundTimeMs ?: 0L,
                             accent = accent
                         )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Text(
+                            text = topApp?.appName ?: "No activity yet",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Right: Activity History & Violet Mini-Bar Trend Card
+                    val trendValues = currentSnapshot?.dailyTrendMs.orEmpty().map { it.second }
+                    val trendPeak = trendValues.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(FocusPalette.CardSoft)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "TOP APP FOCUS",
+                                text = "HISTORY",
                                 color = FocusPalette.TextMuted,
                                 fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
-                            )
-                            Text(
-                                text = topApp?.appName ?: "No activity yet",
-                                color = FocusPalette.TextPrimary,
-                                fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                letterSpacing = 0.7.sp
                             )
-                            if (topApp != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(FocusPalette.Border)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
                                 Text(
-                                    text = "${DigitalWellbeingUsage.formatDurationShort(topApp.foregroundTimeMs)} · ${DigitalWellbeingUsage.formatSharePercent(topApp.foregroundTimeMs, totalMs)} of ${selectedPeriod.label.lowercase(Locale.getDefault())}",
-                                    color = FocusPalette.Cyan,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = "90d",
+                                    color = FocusPalette.TextSecondary,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (prevMs != null && prevMs > 0L) {
-                                    Text(
-                                        text = "Prev: ${DigitalWellbeingUsage.formatDurationShort(prevMs)}",
-                                        color = FocusPalette.TextMuted,
-                                        fontSize = 10.5.sp
-                                    )
-                                    Text("·", color = FocusPalette.BorderStrong, fontSize = 10.5.sp)
+                        }
+                        Text(
+                            text = "$savedCount90d logs",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        Text(
+                            text = "${appsList.size} active apps this ${selectedPeriod.label.lowercase(Locale.getDefault())}",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        // Mini violet 7-bar sparkline matching Focus Timer's Your Subject cards
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            val barsCount = 7
+                            val gap = 3.5.dp.toPx()
+                            val bw = ((size.width - gap * (barsCount - 1)) / barsCount).coerceAtLeast(4.dp.toPx())
+                            val cr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                            val padded = if (trendValues.isEmpty()) {
+                                List(7) { 0L }
+                            } else {
+                                trendValues.takeLast(7).let { list ->
+                                    if (list.size < 7) List(7 - list.size) { 0L } + list else list
                                 }
-                                Text(
-                                    text = "$savedCount90d saved (90d)",
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 10.5.sp
-                                )
+                            }
+                            val hasAny = padded.any { it > 0L }
+                            val fallback = listOf(0.45f, 0.30f, 0.58f, 0.90f, 0.62f, 0.42f, 0.35f)
+                            val peakIdx = if (hasAny) padded.indices.maxByOrNull { padded[it] } ?: 6 else 3
+                            for (i in 0 until barsCount) {
+                                val r = if (hasAny) {
+                                    if (padded[i] > 0L) (padded[i].toFloat() / trendPeak.toFloat()).coerceIn(0.24f, 1f) else 0.18f
+                                } else {
+                                    fallback[i]
+                                }
+                                val bh = (size.height * r).coerceAtLeast(6.dp.toPx())
+                                val left = i * (bw + gap)
+                                val top = size.height - bh
+                                if (i == peakIdx) {
+                                    val rr = RoundRect(left, top, left + bw, size.height, cr)
+                                    val cp = Path().apply { addRoundRect(rr) }
+                                    drawRoundRect(
+                                        color = FocusPalette.VioletLight.copy(alpha = 0.45f),
+                                        topLeft = Offset(left, top),
+                                        size = Size(bw, bh),
+                                        cornerRadius = cr
+                                    )
+                                    clipPath(cp) {
+                                        val step = 4.5.dp.toPx()
+                                        var sx = left - bh
+                                        while (sx < left + bw + bh) {
+                                            drawLine(
+                                                color = FocusPalette.Violet,
+                                                start = Offset(sx, size.height),
+                                                end = Offset(sx + bh * 0.85f, top),
+                                                strokeWidth = 1.5.dp.toPx()
+                                            )
+                                            sx += step
+                                        }
+                                    }
+                                } else {
+                                    drawRoundRect(
+                                        color = FocusPalette.Violet,
+                                        topLeft = Offset(left, top),
+                                        size = Size(bw, bh),
+                                        cornerRadius = cr
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Compact Top-3 Horizontal Editorial Pill Bars Card
+                if (topThree.isNotEmpty() && totalMs > 0L) {
+                    val pillColors = listOf(FocusPalette.Ink, FocusPalette.Coral, FocusPalette.Violet)
+                    val topPeak = topThree.first().foregroundTimeMs.coerceAtLeast(1L)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(FocusPalette.Surface)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "TOP 3 BREAKDOWN",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        topThree.forEachIndexed { idx, entry ->
+                            val barRatio = (entry.foregroundTimeMs.toFloat() / topPeak.toFloat()).coerceIn(0.08f, 1f)
+                            val fillCol = pillColors[idx % pillColors.size]
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = entry.appName,
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = DigitalWellbeingUsage.formatDurationShort(entry.foregroundTimeMs),
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(FocusPalette.Card)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(barRatio)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(fillCol)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1526,21 +1674,21 @@ fun AppUsagePage(accent: Color) {
                         Text(
                             text = "Most Used",
                             color = FocusPalette.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(FocusPalette.Card)
-                                .border(1.dp, FocusPalette.Border, RoundedCornerShape(7.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(FocusPalette.CardSoft)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "${appsList.size}",
-                                color = FocusPalette.TextMuted,
+                                color = FocusPalette.TextSecondary,
                                 fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.ExtraBold,
                                 style = TextStyle(fontFeatureSettings = "tnum")
                             )
                         }
@@ -1552,9 +1700,9 @@ fun AppUsagePage(accent: Color) {
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = if (showAllApps) "Show Less" else "See All Activity",
-                                color = FocusPalette.Periwinkle,
-                                fontSize = 12.sp,
+                                text = if (showAllApps) "Show less" else "See all",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -1565,9 +1713,8 @@ fun AppUsagePage(accent: Color) {
             if (visibleApps.isEmpty()) {
                 item {
                     Surface(
-                        color = FocusPalette.Surface,
+                        color = FocusPalette.CardSoft,
                         shape = RoundedCornerShape(22.dp),
-                        border = BorderStroke(1.dp, FocusPalette.Border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -1579,7 +1726,7 @@ fun AppUsagePage(accent: Color) {
                     }
                 }
             } else {
-                // Virtualized Grouped Matte Card List (top/middle/bottom corners seamlessly joined)
+                // Virtualized Grouped Paper Card List
                 itemsIndexed(visibleApps, key = { _, item -> item.packageName }) { idx, entry ->
                     val isFirst = idx == 0
                     val isLast = idx == visibleApps.lastIndex
@@ -1591,7 +1738,7 @@ fun AppUsagePage(accent: Color) {
                     }
                     val barColor = usageBarPalette[idx % usageBarPalette.size]
                     val visualShare = if (totalMs > 0L) {
-                        (entry.foregroundTimeMs.toFloat() / totalMs.toFloat()).coerceIn(0.03f, 1f)
+                        (entry.foregroundTimeMs.toFloat() / totalMs.toFloat()).coerceIn(0.04f, 1f)
                     } else {
                         0f
                     }
@@ -1601,7 +1748,7 @@ fun AppUsagePage(accent: Color) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rowShape)
-                            .background(FocusPalette.Surface)
+                            .background(FocusPalette.Card)
                     ) {
                         Row(
                             modifier = Modifier
@@ -1629,19 +1776,26 @@ fun AppUsagePage(accent: Color) {
                                         text = entry.appName,
                                         color = FocusPalette.TextPrimary,
                                         fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = DigitalWellbeingUsage.formatDurationShort(entry.foregroundTimeMs),
-                                        color = FocusPalette.TextSecondary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        style = TextStyle(fontFeatureSettings = "tnum")
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(FocusPalette.CardSoft)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = DigitalWellbeingUsage.formatDurationShort(entry.foregroundTimeMs),
+                                            color = FocusPalette.TextPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                    }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1650,9 +1804,9 @@ fun AppUsagePage(accent: Color) {
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(4.5.dp)
+                                            .height(5.dp)
                                             .clip(RoundedCornerShape(99.dp))
-                                            .background(FocusPalette.BgElevated)
+                                            .background(FocusPalette.CardSoft)
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -1666,7 +1820,7 @@ fun AppUsagePage(accent: Color) {
                                         text = shareLabel,
                                         color = FocusPalette.TextMuted,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                         style = TextStyle(fontFeatureSettings = "tnum")
                                     )
                                 }
@@ -1675,7 +1829,7 @@ fun AppUsagePage(accent: Color) {
                             Icon(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = null,
-                                tint = FocusPalette.TextMuted.copy(alpha = 0.55f),
+                                tint = FocusPalette.TextMuted.copy(alpha = 0.65f),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1683,7 +1837,7 @@ fun AppUsagePage(accent: Color) {
                         if (!isLast) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 65.dp, end = 15.dp),
-                                color = FocusPalette.Border.copy(alpha = 0.55f)
+                                color = FocusPalette.Border.copy(alpha = 0.7f)
                             )
                         }
                     }
@@ -1704,112 +1858,104 @@ private fun ScreenTimeBarChartCanvas(
     Canvas(modifier = modifier) {
         if (size.width <= 0f || size.height <= 0f || trend.isEmpty()) return@Canvas
 
-        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
-        val topPad = 8.dp.toPx()
+        val count = trend.size
+        val hasAny = trend.any { it.second > 0L }
+        val topPad = 6.dp.toPx()
         val usableH = (size.height - topPad).coerceAtLeast(1f)
+        val gap = if (count <= 7) 6.dp.toPx() else 2.5.dp.toPx()
+        val barW = ((size.width - gap * (count - 1).coerceAtLeast(0)) / count.toFloat()).coerceAtLeast(4.dp.toPx())
+        val radius = CornerRadius(if (count <= 7) 10.dp.toPx() else 4.dp.toPx(), if (count <= 7) 10.dp.toPx() else 4.dp.toPx())
+        val tops = ArrayList<Offset>(count)
 
-        // 4 subtle dotted horizontal gridlines
-        for (i in 0..3) {
-            val y = topPad + (usableH * i / 3f)
-            drawLine(
-                color = Color.White.copy(alpha = if (i == 3) 0.14f else 0.08f),
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = dashEffect
-            )
+        if (!stacked) {
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+            for (i in 0..2) {
+                val y = topPad + (usableH * i / 2f)
+                drawLine(
+                    color = FocusPalette.Ink.copy(alpha = 0.16f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = dashEffect
+                )
+            }
         }
 
-        val count = trend.size
-        val slotW = size.width / count.toFloat()
-        val barW = (slotW * 0.44f).coerceIn(10.dp.toPx(), 22.dp.toPx())
-        val barCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-        val tops = ArrayList<Offset>(count)
+        // Preserve stackedShares signal via subtle inner highlight in bar mode when multi-app active
+        val (_, _, topShare) = stackedShares
 
         trend.forEachIndexed { idx, (_, dayMs) ->
             val isToday = idx == count - 1
-            val ratio = if (dayMs > 0L) {
-                (dayMs.toFloat() / maxDayMs.toFloat()).coerceIn(0.08f, 1f)
+            val ratio = if (hasAny) {
+                when {
+                    dayMs > 0L -> (dayMs.toFloat() / maxDayMs.toFloat()).coerceIn(0.22f, 1f)
+                    isToday -> 0.34f
+                    else -> 0.18f
+                }
             } else {
-                0.04f
+                if (isToday) 0.72f else 0.28f + ((idx * 17) % 30) / 100f
             }
-            val barH = usableH * ratio
-            val centerX = slotW * idx + slotW / 2f
-            val left = centerX - barW / 2f
+            val barH = (usableH * ratio).coerceAtLeast(14.dp.toPx())
+            val left = idx * (barW + gap)
             val topY = size.height - barH
-            tops.add(Offset(centerX, topY))
+            tops.add(Offset(left + barW / 2f, topY))
 
-            if (dayMs <= 0L) {
+            if (isToday) {
+                val rect = RoundRect(left, topY, left + barW, size.height, radius)
+                val clipP = Path().apply { addRoundRect(rect) }
                 drawRoundRect(
-                    color = FocusPalette.Border.copy(alpha = 0.7f),
+                    color = FocusPalette.Card,
                     topLeft = Offset(left, topY),
                     size = Size(barW, barH),
-                    cornerRadius = barCorner
+                    cornerRadius = radius
                 )
-            } else if (stacked) {
-                // Multi-color stacked bar (Bottom Violet -> Mid Electric Blue -> Top Sky Cyan)
-                val (_, sBlue, sViolet) = stackedShares
-                val hViolet = (barH * sViolet).coerceIn(0f, barH)
-                val hBlue = (barH * sBlue).coerceIn(0f, (barH - hViolet).coerceAtLeast(0f))
-                val hCyan = (barH - hViolet - hBlue).coerceAtLeast(0f)
-
-                // Soft full-bar base glow for Today
-                if (isToday) {
-                    drawRoundRect(
-                        color = FocusPalette.Cyan.copy(alpha = 0.22f),
-                        topLeft = Offset(left - 2.dp.toPx(), topY - 2.dp.toPx()),
-                        size = Size(barW + 4.dp.toPx(), barH + 2.dp.toPx()),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                    )
+                clipPath(clipP) {
+                    val step = 6.5.dp.toPx()
+                    var sx = left - barH
+                    while (sx < left + barW + barH) {
+                        drawLine(
+                            color = FocusPalette.Ink,
+                            start = Offset(sx, size.height),
+                            end = Offset(sx + barH * 0.9f, topY),
+                            strokeWidth = 2.4.dp.toPx()
+                        )
+                        sx += step
+                    }
                 }
-
-                // Top segment (Cyan)
-                if (hCyan > 0.5f) {
-                    val overlap = 3.dp.toPx().coerceAtMost((barH - hCyan).coerceAtLeast(0f))
-                    drawRoundRect(
-                        color = if (isToday) FocusPalette.CyanGlow else FocusPalette.Cyan,
-                        topLeft = Offset(left, topY),
-                        size = Size(barW, hCyan + overlap),
-                        cornerRadius = barCorner
-                    )
-                }
-                // Middle segment (Electric Blue)
-                if (hBlue > 0.5f) {
-                    drawRect(
-                        color = FocusPalette.Blue,
-                        topLeft = Offset(left, topY + hCyan),
-                        size = Size(barW, hBlue)
-                    )
-                }
-                // Bottom segment (Vivid Violet)
-                if (hViolet > 0.5f) {
-                    drawRoundRect(
-                        color = FocusPalette.Violet,
-                        topLeft = Offset(left, size.height - hViolet),
-                        size = Size(barW, hViolet),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    )
-                }
-            } else {
-                // Classic Periwinkle / Ice-Blue Trend Bar
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = if (isToday) {
-                            listOf(FocusPalette.CyanGlow, FocusPalette.Blue)
-                        } else {
-                            listOf(FocusPalette.Periwinkle, Color(0xFF7FA2EA))
-                        },
-                        startY = topY,
-                        endY = size.height
-                    ),
+                    color = FocusPalette.TooltipBg,
                     topLeft = Offset(left, topY),
                     size = Size(barW, barH),
-                    cornerRadius = barCorner
+                    cornerRadius = radius,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+            } else {
+                drawRoundRect(
+                    color = if (stacked) FocusPalette.Ink else FocusPalette.Ink.copy(alpha = 0.78f),
+                    topLeft = Offset(left, topY),
+                    size = Size(barW, barH),
+                    cornerRadius = radius
+                )
+                if (stacked && dayMs > 0L && topShare > 0.05f && count <= 10) {
+                    val capH = (barH * topShare.coerceIn(0.15f, 0.55f)).coerceAtMost(barH)
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.09f),
+                        topLeft = Offset(left, topY),
+                        size = Size(barW, capH),
+                        cornerRadius = radius
+                    )
+                }
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.26f),
+                    topLeft = Offset(left, topY),
+                    size = Size(barW, barH),
+                    cornerRadius = radius,
+                    style = Stroke(width = 0.9.dp.toPx())
                 )
             }
         }
 
-        // Smooth connecting trend line & crisp dot nodes in Trend mode
+        // Crisp alabaster connecting trend line with matte jet-black nodes in Trend mode
         if (!stacked && tops.size >= 2) {
             val linePath = Path().apply {
                 moveTo(tops.first().x, tops.first().y)
@@ -1819,19 +1965,19 @@ private fun ScreenTimeBarChartCanvas(
             }
             drawPath(
                 path = linePath,
-                color = Color.White.copy(alpha = 0.85f),
-                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = FocusPalette.Card,
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             tops.forEachIndexed { idx, pt ->
                 val isToday = idx == tops.lastIndex
                 drawCircle(
-                    color = if (isToday) FocusPalette.CyanGlow else Color.White,
-                    radius = if (isToday) 4.dp.toPx() else 2.8.dp.toPx(),
+                    color = FocusPalette.Card,
+                    radius = if (isToday) 4.6.dp.toPx() else 3.2.dp.toPx(),
                     center = pt
                 )
                 drawCircle(
-                    color = FocusPalette.BgElevated,
-                    radius = if (isToday) 1.6.dp.toPx() else 1.1.dp.toPx(),
+                    color = FocusPalette.Ink,
+                    radius = if (isToday) 2.2.dp.toPx() else 1.5.dp.toPx(),
                     center = pt
                 )
             }
@@ -1846,22 +1992,22 @@ private fun CircularUsageRing(
     accent: Color
 ) {
     val sweep = if (totalMs > 0L && topAppMs > 0L) {
-        ((topAppMs.toFloat() / totalMs.toFloat()) * 360f).coerceIn(12f, 360f)
+        ((topAppMs.toFloat() / totalMs.toFloat()) * 360f).coerceIn(18f, 360f)
     } else {
         0f
     }
 
     Box(
-        modifier = Modifier.size(84.dp),
+        modifier = Modifier.size(86.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 8.5.dp.toPx()
+            val strokePx = 9.dp.toPx()
             val inset = strokePx / 2f
             val arcSize = Size(size.width - strokePx, size.height - strokePx)
 
             drawArc(
-                color = Color.White.copy(alpha = 0.08f),
+                color = FocusPalette.CoralWash,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -1873,7 +2019,10 @@ private fun CircularUsageRing(
             if (sweep > 0f) {
                 drawArc(
                     brush = Brush.sweepGradient(
-                        listOf(accent, FocusPalette.Blue, FocusPalette.Violet, accent)
+                        0.00f to FocusPalette.CoralSoft,
+                        0.50f to FocusPalette.CoralMid,
+                        0.75f to if (accent == FocusPalette.Cyan) FocusPalette.Coral else accent,
+                        1.00f to FocusPalette.CoralSoft
                     ),
                     startAngle = -90f,
                     sweepAngle = sweep,
@@ -1885,19 +2034,28 @@ private fun CircularUsageRing(
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = DigitalWellbeingUsage.formatSharePercent(topAppMs, totalMs),
-                color = FocusPalette.TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.ExtraBold,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
-            Text(
-                text = "share",
-                color = FocusPalette.TextMuted,
-                fontSize = 9.sp
-            )
+        // Solid matte jet-black editorial center matching Focus Timer core
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(FocusPalette.Ink),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = DigitalWellbeingUsage.formatSharePercent(topAppMs, totalMs),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+                Text(
+                    text = "share",
+                    color = Color(0xFFD6CEC6),
+                    fontSize = 8.sp
+                )
+            }
         }
     }
 }

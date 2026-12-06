@@ -254,7 +254,7 @@ fun PrivacyPolicyConsentGateScreen(
 
                         Text(
                             text = "Welcome to Smart Focus AI",
-                            color = Color.White,
+                            color = FocusPalette.TextPrimary,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.4).sp,
@@ -359,16 +359,16 @@ fun PrivacyPolicyConsentGateScreen(
                                 checked = acceptedChecked,
                                 onCheckedChange = { acceptedChecked = it },
                                 colors = CheckboxDefaults.colors(
-                                    checkedColor = FocusPalette.Emerald,
+                                    checkedColor = FocusPalette.Coral,
                                     uncheckedColor = FocusPalette.TextMuted,
-                                    checkmarkColor = Color.Black
+                                    checkmarkColor = FocusPalette.Ink
                                 )
                             )
                             Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "I have read and accept the Privacy Policy",
-                                    color = Color.White,
+                                    color = FocusPalette.TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -385,11 +385,11 @@ fun PrivacyPolicyConsentGateScreen(
                     Button(
                         onClick = onAccepted,
                         enabled = acceptedChecked,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(99.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FocusPalette.Emerald,
-                            contentColor = Color.Black,
-                            disabledContainerColor = FocusPalette.Card,
+                            containerColor = FocusPalette.Coral,
+                            contentColor = FocusPalette.Ink,
+                            disabledContainerColor = FocusPalette.CardSoft,
                             disabledContentColor = FocusPalette.TextMuted
                         ),
                         modifier = Modifier
@@ -424,8 +424,8 @@ fun PrivacyPolicyConsentGateScreen(
 private fun FullPrivacyPolicyDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = FocusPalette.Surface,
-        titleContentColor = Color.White,
+        containerColor = FocusPalette.Card,
+        titleContentColor = FocusPalette.TextPrimary,
         textContentColor = FocusPalette.TextSecondary,
         title = {
             Column {
@@ -477,7 +477,7 @@ private fun FullPrivacyPolicyDialog(onDismiss: () -> Unit) {
 @Composable
 private fun PolicySection(heading: String, body: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(heading, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+        Text(heading, color = FocusPalette.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
         Text(body, color = FocusPalette.TextSecondary, fontSize = 11.5.sp, lineHeight = 16.5.sp)
     }
 }
@@ -640,7 +640,7 @@ fun AppPermissionsOnboardingScreen(
 
                         Text(
                             text = if (allGranted) "You're All Set!" else "Required Permissions",
-                            color = Color.White,
+                            color = FocusPalette.TextPrimary,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.4).sp,
@@ -784,13 +784,13 @@ fun AppPermissionsOnboardingScreen(
                 ) {
                     val primaryBg = when {
                         allGranted -> FocusPalette.Emerald
-                        !hasOverlay -> FocusPalette.Cyan
-                        else -> FocusPalette.Violet
+                        !hasOverlay -> FocusPalette.Coral
+                        else -> FocusPalette.Ink
                     }
-                    val primaryFg = if (!allGranted && hasOverlay && !hasAccessibility) {
+                    val primaryFg = if (allGranted || (!allGranted && hasOverlay && !hasAccessibility)) {
                         Color.White
                     } else {
-                        Color.Black
+                        FocusPalette.Ink
                     }
 
                     Button(
@@ -943,7 +943,7 @@ private fun PermissionOnboardingCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "$stepNumber. $titleEn",
-                        color = Color.White,
+                        color = FocusPalette.TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -988,11 +988,11 @@ private fun PermissionOnboardingCard(
             if (!isGranted) {
                 OutlinedButton(
                     onClick = onGrantClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(99.dp),
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = accent.copy(alpha = 0.14f),
-                        contentColor = Color.White
+                        containerColor = accent.copy(alpha = 0.12f),
+                        contentColor = FocusPalette.TextPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1088,7 +1088,7 @@ fun AiTutorFirstLaunchNoticeScreen(
                     }
                     Text(
                         text = "AI Tutor Privacy & Notice",
-                        color = Color.White,
+                        color = FocusPalette.TextPrimary,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp,
@@ -1248,7 +1248,7 @@ fun AiTutorApiRecommendationScreen(
                     }
                     Text(
                         text = "Use an API Key for Best Answers",
-                        color = Color.White,
+                        color = FocusPalette.TextPrimary,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp,
@@ -1351,8 +1351,8 @@ fun AiTutorApiRecommendationScreen(
                 onClick = onAddKeyInSettings,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FocusPalette.Cyan,
-                    contentColor = FocusPalette.OnAccent
+                    containerColor = FocusPalette.Coral,
+                    contentColor = FocusPalette.Ink
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1435,7 +1435,7 @@ private fun SuggestedApiProviderCard(
                     ) {
                         Text(
                             text = "$rank. $name",
-                            color = Color.White,
+                            color = FocusPalette.TextPrimary,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -1560,7 +1560,7 @@ private fun ConsentInfoCard(
                 }
                 Text(
                     text = titleEn,
-                    color = Color.White,
+                    color = FocusPalette.TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)

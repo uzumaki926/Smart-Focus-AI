@@ -1,7 +1,9 @@
 package com.smartfocusai.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,14 +14,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
@@ -27,141 +41,272 @@ import java.util.Date
 import java.util.Locale
 
 internal object FocusPalette {
-    // Deep Obsidian-Midnight OLED dark hierarchy (crisp matte contrast, zero muddy grey)
-    val Bg = Color(0xFF050811)
-    val BgElevated = Color(0xFF0A0F1D)
-    val Surface = Color(0xFF0F1524)
-    val Card = Color(0xFF151D30)
-    val CardSoft = Color(0xFF1C263D)
-    val Border = Color(0xFF212D46)
-    val BorderStrong = Color(0xFF314266)
+    // Unified Warm Editorial Paper hierarchy (matching Focus Timer aesthetic app-wide)
+    val Bg = Color(0xFFF4F0EC)            // Warm alabaster cream canvas
+    val BgElevated = Color(0xFFFAF7F4)    // Crisp elevated paper white
+    val Surface = Color(0xFFECE5DE)       // Soft warm beige surface / info card
+    val Card = Color(0xFFFAF7F4)          // Primary crisp paper card
+    val CardSoft = Color(0xFFE7DDD3)      // Warm sand/beige chips, icon wells, circular buttons
+    val Border = Color(0xFFDBD0C4)        // Subtle warm editorial hairline border
+    val BorderStrong = Color(0xFFC5B8AA)  // Stronger divider / focused outline
 
-    // Core luminous accents
-    val CyanGlow = Color(0xFF00E5FF)
-    val Cyan = Color(0xFF38BDF8)
-    val CyanDeep = Color(0xFF0284C7)
-    val Periwinkle = Color(0xFFAEC7FF)
-    val Emerald = Color(0xFF10B981)
-    val Lime = Color(0xFFBDF73B)
-    val LimeDeep = Color(0xFF98DB1F)
-    val Lavender = Color(0xFFA78BFA)
-    val Violet = Color(0xFF8B5CF6)
-    val PurpleGlow = Color(0xFFA855F7)
-    val Indigo = Color(0xFF6366F1)
-    val Blue = Color(0xFF3B82F6)
-    val Pink = Color(0xFFEC4899)
-    val Amber = Color(0xFFF59E0B)
-    val Coral = Color(0xFFFF7A59)
-    val Rose = Color(0xFFF87171)
+    // Editorial ink & tooltip helpers
+    val Ink = Color(0xFF141414)           // Solid matte jet-black (cores, bars, pills, dock)
+    val InkPill = Color(0xFF2E2C2A)       // Inner dark pill on matte jet-black
+    val TooltipBg = Color(0xFFF3ECE5)     // Floating chart tooltip cream pill
 
-    val TextPrimary = Color(0xFFF5F7FC)
-    val TextSecondary = Color(0xFFC7D2E5)
-    val TextMuted = Color(0xFF8A97B0)
-    val OnAccent = Color(0xFF040C14)
+    // Signature Terracotta-Coral primary family
+    val Coral = Color(0xFFEA643B)         // Primary terracotta-coral hero & CTA
+    val CoralDeep = Color(0xFFD14F28)     // Pressed / strong terracotta
+    val CoralMid = Color(0xFFF09172)      // Mid-coral sweep stop
+    val CoralSoft = Color(0xFFF5C4B2)     // Soft peach sweep stop
+    val CoralWash = Color(0xFFF5E5DF)     // Soft coral ring/chip wash
+    val CoralMutedText = Color(0xFF5A2312)// High-contrast warm dark caption on coral
 
-    /** Subtle top-lit specular hairline border for elevated glass / hero surfaces. */
+    // High-contrast secondary accents tuned for WCAG AA/AAA readability on warm paper
+    val CyanGlow = Color(0xFFEA643B)      // Harmonized primary accent -> terracotta coral
+    val Cyan = Color(0xFF0E7490)          // Rich editorial teal-blue
+    val CyanDeep = Color(0xFF155E75)      // Deep slate-teal
+    val Periwinkle = Color(0xFF5B5CE6)    // Clean editorial periwinkle-indigo
+    val Emerald = Color(0xFF15803D)       // Crisp forest green
+    val Lime = Color(0xFFEA643B)          // Routine primary accent -> terracotta coral
+    val LimeDeep = Color(0xFFD14F28)      // Routine secondary coral
+    val Lavender = Color(0xFF6D28D9)      // Deep readable violet on cream/white
+    val Violet = Color(0xFF7B3FF2)        // Signature mini-chart & AI violet
+    val VioletLight = Color(0xFFA983FA)   // Diagonal-stripe lavender highlight
+    val PurpleGlow = Color(0xFF7B3FF2)    // AI Tutor violet highlight
+    val Indigo = Color(0xFF4F46E5)        // Editorial indigo
+    val Blue = Color(0xFF1D4ED8)          // Rich readable cobalt blue
+    val Pink = Color(0xFFBE185D)          // Rich berry pink
+    val Amber = Color(0xFFB45309)         // Warm burnt amber
+    val Rose = Color(0xFFDC2626)          // Crisp crimson rose
+
+    // Typography inks
+    val TextPrimary = Color(0xFF161412)   // Rich charcoal-black ink
+    val TextSecondary = Color(0xFF4F4842) // Warm dark espresso body text
+    val TextMuted = Color(0xFF7B726A)     // Warm editorial taupe caption
+    val OnAccent = Color(0xFF141414)      // Bold ink on terracotta-coral buttons
+
+    /** Subtle warm editorial border gradient for cards & hero panels. */
     fun glassBorder(
-        accent: Color = Color.White,
-        topAlpha: Float = 0.26f,
-        bottomAlpha: Float = 0.06f
+        accent: Color = Border,
+        topAlpha: Float = 0.42f,
+        bottomAlpha: Float = 0.16f
     ): Brush = Brush.verticalGradient(
         colors = listOf(
-            accent.copy(alpha = topAlpha),
-            Border.copy(alpha = 0.55f),
-            accent.copy(alpha = bottomAlpha)
+            if (accent == Color.White) Border else accent.copy(alpha = topAlpha),
+            Border.copy(alpha = 0.85f),
+            if (accent == Color.White) Border.copy(alpha = 0.65f) else accent.copy(alpha = bottomAlpha)
         )
     )
 
-    /** Deep floating charcoal-obsidian bottom pill dock gradient. */
+    /** Matte jet-black floating capsule bottom navigation dock. */
     val DockSurfaceBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF131929),
-            Color(0xFF090D17)
+            Color(0xFF1A1817),
+            Color(0xFF141414)
         )
     )
 
-    /** Luminous Study Timer primary Start CTA gradient (Cyan -> Electric Blue). */
+    /** Primary Terracotta-Coral pill CTA gradient. */
     val StartButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF00E5FF),
-            Color(0xFF22B8FA),
-            Color(0xFF3B82F6)
+            Color(0xFFEA643B),
+            Color(0xFFF0734B)
         )
     )
 
-    /** Luminous Study Timer Pause / Strict CTA gradient (Indigo-Violet -> Purple). */
+    /** Solid Matte Jet-Black secondary/pause CTA gradient. */
     val PauseButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF7C3AED),
-            Color(0xFF9353FF),
-            Color(0xFFA855F7)
+            Color(0xFF141414),
+            Color(0xFF2B2826)
         )
     )
 
-    /** Emerald-Teal extend / secondary focus pill gradient. */
+    /** Editorial Violet accent pill CTA gradient. */
     val ExtendButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF0EA5E9),
-            Color(0xFF10B981)
+            Color(0xFF7B3FF2),
+            Color(0xFF9353FF)
         )
     )
 
-    /** Electric Lime habit/routine primary pill button gradient. */
+    /** Routine primary Terracotta-Coral CTA pill gradient. */
     val LimeCtaBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFFC9FA4C),
-            Color(0xFFA9E92B)
+            Color(0xFFEA643B),
+            Color(0xFFF0734B)
         )
     )
 
     val HeroGradientIdle = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF071529),
-            Color(0xFF091121),
+            Color(0xFFFAF7F4),
+            Color(0xFFF2EBE4),
             Surface
         )
     )
 
     val HeroGradientRunning = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF051D2B),
-            Color(0xFF081427),
+            Color(0xFFFCEEE9),
+            Color(0xFFF6E7DF),
             Surface
         )
     )
 
     val HeroGradientStrict = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF1B0F38),
-            Color(0xFF0E1228),
+            Color(0xFFF3EEFD),
+            Color(0xFFECE5DE),
             Surface
         )
     )
 
-    val ColorScheme = darkColorScheme(
-        primary = Cyan,
-        onPrimary = OnAccent,
+    val ColorScheme = lightColorScheme(
+        primary = Coral,
+        onPrimary = Ink,
         secondary = Violet,
         onSecondary = Color.White,
         tertiary = Emerald,
-        onTertiary = OnAccent,
+        onTertiary = Color.White,
         background = Bg,
         onBackground = TextPrimary,
-        surface = Surface,
+        surface = Card,
         onSurface = TextPrimary,
-        surfaceVariant = Card,
+        surfaceVariant = CardSoft,
         onSurfaceVariant = TextMuted,
         outline = Border,
-        error = Rose
+        error = Rose,
+        onError = Color.White
     )
+}
+
+@Composable
+internal fun EditorialCoralGridEmblem(
+    size: Dp,
+    tint: Color = FocusPalette.Coral
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val gap = this.size.width * 0.16f
+        val cell = (this.size.width - gap) / 2f
+        val corner = CornerRadius(cell * 0.32f, cell * 0.32f)
+        for (r in 0..1) {
+            for (c in 0..1) {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(c * (cell + gap), r * (cell + gap)),
+                    size = Size(cell, cell),
+                    cornerRadius = corner
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorialDiagonalArrowUpRight(
+    size: Dp,
+    color: Color = FocusPalette.Ink
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val pad = w * 0.22f
+        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val bl = Offset(pad, h - pad)
+        val tr = Offset(w - pad, pad)
+        drawLine(color = color, start = bl, end = tr, strokeWidth = stroke.width, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.42f, pad)
+            lineTo(tr.x, tr.y)
+            lineTo(tr.x, h * 0.58f)
+        }
+        drawPath(path = head, color = color, style = stroke)
+    }
+}
+
+@Composable
+internal fun EditorialCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 42.dp,
+    containerColor: Color = FocusPalette.CardSoft,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(containerColor)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+internal fun formatEditorialMinutes(totalMinutes: Int): String {
+    val safe = totalMinutes.coerceAtLeast(0)
+    val hrs = safe / 60
+    val mins = safe % 60
+    return when {
+        hrs == 0 -> "${mins}min"
+        mins == 0 -> "${hrs}hr"
+        else -> "${hrs}hr ${mins}min"
+    }
+}
+
+internal fun buildEditorialMixedDuration(
+    totalMinutes: Int,
+    numSizeSp: Float,
+    unitSizeSp: Float,
+    numColor: Color = FocusPalette.Ink,
+    unitColor: Color = numColor
+): AnnotatedString {
+    val safe = totalMinutes.coerceAtLeast(0)
+    val hrs = safe / 60
+    val mins = safe % 60
+    return buildAnnotatedString {
+        if (hrs > 0) {
+            append(
+                AnnotatedString(
+                    text = "$hrs",
+                    spanStyle = SpanStyle(color = numColor, fontSize = numSizeSp.sp, fontWeight = FontWeight.ExtraBold)
+                )
+            )
+            append(
+                AnnotatedString(
+                    text = "hr",
+                    spanStyle = SpanStyle(color = unitColor, fontSize = unitSizeSp.sp, fontWeight = FontWeight.Bold)
+                )
+            )
+            if (mins > 0) append(" ")
+        }
+        if (mins > 0 || hrs == 0) {
+            append(
+                AnnotatedString(
+                    text = "$mins",
+                    spanStyle = SpanStyle(color = numColor, fontSize = numSizeSp.sp, fontWeight = FontWeight.ExtraBold)
+                )
+            )
+            append(
+                AnnotatedString(
+                    text = "min",
+                    spanStyle = SpanStyle(color = unitColor, fontSize = unitSizeSp.sp, fontWeight = FontWeight.Bold)
+                )
+            )
+        }
+    }
 }
 
 @Composable
 internal fun StatusBadgePill(
     label: String,
     dotColor: Color,
-    borderColor: Color = dotColor.copy(alpha = 0.42f),
-    backgroundColor: Color = dotColor.copy(alpha = 0.12f),
+    borderColor: Color = dotColor.copy(alpha = 0.35f),
+    backgroundColor: Color = FocusPalette.CardSoft,
     textColor: Color = FocusPalette.TextPrimary,
     modifier: Modifier = Modifier
 ) {
@@ -178,7 +323,7 @@ internal fun StatusBadgePill(
             Box(
                 modifier = Modifier
                     .size(11.dp)
-                    .background(dotColor.copy(alpha = 0.25f), CircleShape),
+                    .background(dotColor.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Box(

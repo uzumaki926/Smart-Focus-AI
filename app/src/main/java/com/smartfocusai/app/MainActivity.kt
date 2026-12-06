@@ -74,7 +74,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -310,8 +309,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
         super.onCreate(savedInstanceState)
 
@@ -713,7 +718,7 @@ fun SmartFocusApp(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0xFF07171B), FocusPalette.Bg, Color(0xFF0C1024))
+                            colors = listOf(Color(0xFFF9F4EF), FocusPalette.Bg, Color(0xFFECE4DC))
                         )
                     ),
                 contentAlignment = Alignment.Center
@@ -749,55 +754,23 @@ fun SmartFocusApp(
                 onExitApp = onExitBeforeConsent
             )
         } else {
-            val isFocusEditorial = selectedPage == "Focus"
             val view = LocalView.current
             SideEffect {
                 val win = (view.context as? Activity)?.window
                 if (win != null) {
                     val controller = WindowCompat.getInsetsController(win, view)
-                    controller.isAppearanceLightStatusBars = isFocusEditorial
-                    controller.isAppearanceLightNavigationBars = isFocusEditorial
+                    controller.isAppearanceLightStatusBars = true
+                    controller.isAppearanceLightNavigationBars = true
                 }
             }
-            val ambientAccent by animateColorAsState(
-                targetValue = when (selectedPage) {
-                    "AI Tutor" -> FocusPalette.PurpleGlow
-                    "Routine" -> FocusPalette.Lime
-                    "Usage" -> FocusPalette.Blue
-                    else -> Color(0xFFEA643B)
-                },
-                animationSpec = tween(durationMillis = 360),
-                label = "ambient_tab_glow"
-            )
-            val canvasBg by animateColorAsState(
-                targetValue = if (isFocusEditorial) Color(0xFFF4F0EC) else FocusPalette.Bg,
-                animationSpec = tween(durationMillis = 280),
-                label = "canvas_bg"
-            )
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = canvasBg
+                color = FocusPalette.Bg
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(
-                            if (isFocusEditorial) {
-                                Modifier.background(canvasBg)
-                            } else {
-                                Modifier.background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            ambientAccent.copy(alpha = 0.11f),
-                                            FocusPalette.BgElevated.copy(alpha = 0.65f),
-                                            FocusPalette.Bg
-                                        ),
-                                        center = Offset(520f, 80f),
-                                        radius = 1040f
-                                    )
-                                )
-                            }
-                        )
+                        .background(FocusPalette.Bg)
                 ) {
                 Column(
                     modifier = Modifier
@@ -981,32 +954,14 @@ fun SmartFocusApp(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Floating Capsule Navigation Dock (Jet-Black Editorial on Focus tab, Glass OLED on other tabs)
-                    val focusCoral = Color(0xFFEA643B)
+                    // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(99.dp))
-                            .then(
-                                if (isFocusEditorial) {
-                                    Modifier
-                                        .background(Color(0xFF141414))
-                                        .border(1.dp, Color(0xFF2B2826), RoundedCornerShape(99.dp))
-                                } else {
-                                    Modifier
-                                        .background(FocusPalette.DockSurfaceBrush)
-                                        .border(
-                                            width = 1.dp,
-                                            brush = FocusPalette.glassBorder(
-                                                accent = ambientAccent,
-                                                topAlpha = 0.36f,
-                                                bottomAlpha = 0.09f
-                                            ),
-                                            shape = RoundedCornerShape(99.dp)
-                                        )
-                                }
-                            )
+                            .background(FocusPalette.Ink)
+                            .border(1.dp, Color(0xFF2B2826), RoundedCornerShape(99.dp))
                             .padding(vertical = 6.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1015,11 +970,9 @@ fun SmartFocusApp(
                             icon = Icons.Default.Timer,
                             label = "Focus",
                             selected = selectedPage == "Focus",
-                            accent = focusCoral,
-                            activeBrush = Brush.horizontalGradient(
-                                listOf(focusCoral, Color(0xFFF0734B))
-                            ),
-                            activeContentColor = Color(0xFF141414),
+                            accent = FocusPalette.Coral,
+                            activeBrush = FocusPalette.StartButtonBrush,
+                            activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "Focus" }
                         )
@@ -1027,9 +980,9 @@ fun SmartFocusApp(
                             icon = Icons.Default.Schedule,
                             label = if (isFocusLocked) "Locked" else "Routine",
                             selected = selectedPage == "Routine",
-                            accent = FocusPalette.Lime,
-                            activeBrush = FocusPalette.LimeCtaBrush,
-                            activeContentColor = FocusPalette.OnAccent,
+                            accent = FocusPalette.Coral,
+                            activeBrush = FocusPalette.StartButtonBrush,
+                            activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 if (isFocusLocked) {
@@ -1043,11 +996,9 @@ fun SmartFocusApp(
                             icon = Icons.Default.Analytics,
                             label = if (isFocusLocked) "Locked" else "Usage",
                             selected = selectedPage == "Usage",
-                            accent = FocusPalette.Cyan,
-                            activeBrush = Brush.horizontalGradient(
-                                listOf(FocusPalette.Cyan, FocusPalette.Blue, FocusPalette.Violet)
-                            ),
-                            activeContentColor = Color.White,
+                            accent = FocusPalette.Coral,
+                            activeBrush = FocusPalette.StartButtonBrush,
+                            activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 if (isFocusLocked) {
@@ -1061,9 +1012,9 @@ fun SmartFocusApp(
                             icon = Icons.Default.AutoAwesome,
                             label = "AI Tutor",
                             selected = selectedPage == "AI Tutor",
-                            accent = FocusPalette.PurpleGlow,
-                            activeBrush = FocusPalette.PauseButtonBrush,
-                            activeContentColor = Color.White,
+                            accent = FocusPalette.Coral,
+                            activeBrush = FocusPalette.StartButtonBrush,
+                            activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "AI Tutor" }
                         )
@@ -1110,7 +1061,7 @@ private fun BottomNavDestination(
     onClick: () -> Unit
 ) {
     val labelColor by animateColorAsState(
-        targetValue = if (selected) activeContentColor else FocusPalette.TextMuted,
+        targetValue = if (selected) activeContentColor else Color(0xFFB5ACA3),
         animationSpec = tween(durationMillis = 220),
         label = "nav_label_color"
     )
@@ -1134,7 +1085,7 @@ private fun BottomNavDestination(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) activeContentColor else FocusPalette.TextSecondary.copy(alpha = 0.72f),
+            tint = if (selected) activeContentColor else Color(0xFFD6CEC6),
             modifier = Modifier.size(19.dp)
         )
         Text(
@@ -1208,8 +1159,8 @@ private fun SplashWelcomeBranding() {
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            FocusPalette.Cyan.copy(alpha = 0.28f),
-                            FocusPalette.Violet.copy(alpha = 0.14f),
+                            FocusPalette.Coral.copy(alpha = 0.24f),
+                            FocusPalette.CoralSoft.copy(alpha = 0.28f),
                             Color.Transparent
                         )
                     ),
@@ -1224,12 +1175,8 @@ private fun SplashWelcomeBranding() {
                     .size(144.dp)
                     .clip(RoundedCornerShape(34.dp))
                     .border(
-                        width = 1.5.dp,
-                        brush = FocusPalette.glassBorder(
-                            accent = FocusPalette.Cyan,
-                            topAlpha = 0.65f,
-                            bottomAlpha = 0.15f
-                        ),
+                        width = 2.dp,
+                        color = FocusPalette.Border,
                         shape = RoundedCornerShape(34.dp)
                     ),
                 contentScale = ContentScale.Fit
@@ -1238,17 +1185,17 @@ private fun SplashWelcomeBranding() {
         Spacer(Modifier.height(14.dp))
         Text(
             text = "SMART FOCUS AI",
-            color = FocusPalette.TextPrimary,
+            color = FocusPalette.Ink,
             fontSize = 25.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 3.sp
+            letterSpacing = 2.6.sp
         )
         Spacer(Modifier.height(10.dp))
         StatusBadgePill(
             label = "Deep Work · App Shield · AI Tutor",
-            dotColor = FocusPalette.Cyan,
-            borderColor = FocusPalette.Cyan.copy(alpha = 0.42f),
-            backgroundColor = FocusPalette.Surface.copy(alpha = 0.85f),
+            dotColor = FocusPalette.Coral,
+            borderColor = FocusPalette.Border,
+            backgroundColor = FocusPalette.CardSoft,
             textColor = FocusPalette.TextSecondary
         )
     }

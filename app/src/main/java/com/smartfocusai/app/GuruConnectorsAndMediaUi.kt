@@ -298,7 +298,7 @@ private fun WebImageCardItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(132.dp)
-                    .background(Color(0xFF0E1729)),
+                    .background(FocusPalette.CardSoft),
                 contentAlignment = Alignment.Center
             ) {
                 if (loading) {
@@ -986,9 +986,9 @@ internal fun GuruConnectorsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Google Cloud · 15 GB Drive",
-                                color = Color.White,
+                                color = FocusPalette.TextPrimary,
                                 fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                             Text(
                                 text = when {
@@ -1451,7 +1451,7 @@ internal fun GuruConnectorsScreen(
                     else -> "Generates 16:9 .pptx presentations saved to Downloads/SmartFocusAI"
                 },
                 icon = Icons.Default.Slideshow,
-                tint = Color(0xFFFBBF24),
+                tint = FocusPalette.Amber,
                 badgeText = if (account.isOAuthConnected || slidesInstalled) "CONNECTED" else "READY",
                 badgeColor = FocusPalette.Emerald
             ) {
@@ -1965,9 +1965,9 @@ internal fun AiDelegationFlashOverlay(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xF5070B14),
-                            Color(0xF80D1528),
-                            Color(0xFA060A12)
+                            Color(0xF8F4F0EC),
+                            Color(0xFAF4F0EC),
+                            Color(0xFCECE5DE)
                         )
                     )
                 )
@@ -2043,7 +2043,7 @@ internal fun AiDelegationFlashOverlay(
                         pending.isRefinement -> "AI Tutor · Upgrading Image"
                         else -> "AI Tutor · Creating Image"
                     },
-                    color = Color.White,
+                    color = FocusPalette.TextPrimary,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center
@@ -2224,7 +2224,7 @@ internal fun AiDelegationFlashOverlay(
                                         text = if (app.isLimited) "${app.displayName} (Limit)" else app.displayName,
                                         color = when {
                                             app.isLimited -> FocusPalette.Rose
-                                            isChosen -> Color.White
+                                            isChosen -> FocusPalette.TextPrimary
                                             else -> FocusPalette.TextSecondary
                                         },
                                         fontSize = 10.5.sp,

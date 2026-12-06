@@ -490,15 +490,7 @@ internal fun FocusHubPage(
 
     when (subScreen) {
         FocusSubScreen.A11Y_INTRO -> {
-            // AccessibilitySetupScreens uses dark FocusPalette; wrap cleanly so contrast stays crisp
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(FocusPalette.Bg)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                AccessibilityIntroView(
+            AccessibilityIntroView(
                     isAlreadyEnabled = shieldEnabled,
                     warningText = permissionWarning,
                     startedFromStartButton = pendingStartAfterPermission,
@@ -549,50 +541,33 @@ internal fun FocusHubPage(
                         }
                     }
                 )
-            }
             return
         }
 
         FocusSubScreen.A11Y_PRIVACY -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(FocusPalette.Bg)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                AccessibilityPrivacyView(onBack = { subScreen = previousSubScreen })
-            }
+            AccessibilityPrivacyView(onBack = { subScreen = previousSubScreen })
             return
         }
 
         FocusSubScreen.A11Y_DISABLE -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(FocusPalette.Bg)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                AccessibilityDisableGuideView(
-                    isShieldEnabled = shieldEnabled,
-                    onBack = {
-                        subScreen = if (previousSubScreen == FocusSubScreen.A11Y_INTRO) {
-                            FocusSubScreen.A11Y_INTRO
-                        } else {
-                            FocusSubScreen.TIMER
-                        }
-                    },
-                    onOpenSettings = { AccessibilityHelper.openSettings(context) },
-                    onPreviewShield = {
-                        context.startActivity(
-                            Intent(context, FocusBlockActivity::class.java).apply {
-                                putExtra(FocusBlockActivity.EXTRA_PREVIEW_MODE, true)
-                            }
-                        )
+            AccessibilityDisableGuideView(
+                isShieldEnabled = shieldEnabled,
+                onBack = {
+                    subScreen = if (previousSubScreen == FocusSubScreen.A11Y_INTRO) {
+                        FocusSubScreen.A11Y_INTRO
+                    } else {
+                        FocusSubScreen.TIMER
                     }
-                )
-            }
+                },
+                onOpenSettings = { AccessibilityHelper.openSettings(context) },
+                onPreviewShield = {
+                    context.startActivity(
+                        Intent(context, FocusBlockActivity::class.java).apply {
+                            putExtra(FocusBlockActivity.EXTRA_PREVIEW_MODE, true)
+                        }
+                    )
+                }
+            )
             return
         }
 

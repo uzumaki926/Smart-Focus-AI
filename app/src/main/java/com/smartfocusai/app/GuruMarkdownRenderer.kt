@@ -925,11 +925,11 @@ internal object GuruMathAndMarkdown {
     fun buildInlineAnnotated(
         rawText: String,
         bodyColor: Color,
-        boldColor: Color = Color.White,
-        codeBg: Color = Color(0xFF1E293B),
-        codeColor: Color = Color(0xFF7DD3FC),
-        mathColor: Color = Color(0xFFE0F2FE),
-        linkColor: Color = Color(0xFF38BDF8)
+        boldColor: Color = FocusPalette.Ink,
+        codeBg: Color = FocusPalette.CardSoft,
+        codeColor: Color = Color(0xFFB83B18),
+        mathColor: Color = Color(0xFF4C1D95),
+        linkColor: Color = FocusPalette.Violet
     ): AnnotatedString = buildAnnotatedString {
         // Also normalize raw backslashed symbols if a model emitted "\times" or "\frac{a}{b}" outside $...$
         val hasLooseLatex = rawText.contains("\\frac") || rawText.contains("\\sqrt") ||
@@ -1130,7 +1130,7 @@ internal fun GuruMarkdownText(
 ) {
     val context = LocalContext.current
     val blocks = remember(text) { GuruMathAndMarkdown.parseBlocks(text) }
-    val bodyColor = Color(0xFFEDF2F7)
+    val bodyColor = FocusPalette.TextPrimary
 
     SelectionContainer {
         Column(
@@ -1149,14 +1149,14 @@ internal fun GuruMarkdownText(
                         val styled = remember(block.text) {
                             GuruMathAndMarkdown.buildInlineAnnotated(
                                 rawText = block.text,
-                                bodyColor = Color.White,
-                                boldColor = Color.White
+                                bodyColor = FocusPalette.Ink,
+                                boldColor = FocusPalette.Ink
                             )
                         }
                         Column(modifier = Modifier.padding(top = topPad)) {
                             Text(
                                 text = styled,
-                                color = Color.White,
+                                color = FocusPalette.Ink,
                                 fontSize = fontSize,
                                 lineHeight = lineHeight,
                                 fontWeight = FontWeight.Bold,
@@ -1329,16 +1329,16 @@ private fun FormulaCard(
         raw.replace("\\\\", "\n").lines().map { it.trim() }.filter { it.isNotEmpty() }
     }
     Surface(
-        color = Color(0xFF0C1829),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        color = FocusPalette.Surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, FocusPalette.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(accent.copy(alpha = 0.10f))
+                    .background(FocusPalette.CardSoft)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1347,7 +1347,7 @@ private fun FormulaCard(
                     text = "FORMULA",
                     color = accent,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.9.sp
                 )
                 Row(
@@ -1383,7 +1383,7 @@ private fun FormulaCard(
                         } else {
                             Text(
                                 text = formattedLines[idx],
-                                color = Color(0xFFF8FAFC),
+                                color = FocusPalette.Ink,
                                 fontSize = 18.sp,
                                 lineHeight = 27.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1395,7 +1395,7 @@ private fun FormulaCard(
                     formattedLines.forEach { fLine ->
                         Text(
                             text = fLine,
-                            color = Color(0xFFF8FAFC),
+                            color = FocusPalette.Ink,
                             fontSize = 18.sp,
                             lineHeight = 27.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1417,7 +1417,7 @@ private fun StackedFractionRow(frac: StackedFraction) {
         if (frac.prefix.isNotBlank()) {
             Text(
                 text = frac.prefix,
-                color = Color(0xFFF8FAFC),
+                color = FocusPalette.Ink,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1428,7 +1428,7 @@ private fun StackedFractionRow(frac: StackedFraction) {
         ) {
             Text(
                 text = frac.numerator,
-                color = Color(0xFFF8FAFC),
+                color = FocusPalette.Ink,
                 fontSize = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -1437,12 +1437,12 @@ private fun StackedFractionRow(frac: StackedFraction) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(1.6.dp)
-                    .background(FocusPalette.Cyan.copy(alpha = 0.85f))
+                    .height(1.8.dp)
+                    .background(FocusPalette.Coral)
             )
             Text(
                 text = frac.denominator,
-                color = Color(0xFFE2E8F0),
+                color = FocusPalette.TextPrimary,
                 fontSize = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -1452,7 +1452,7 @@ private fun StackedFractionRow(frac: StackedFraction) {
         if (frac.suffix.isNotBlank()) {
             Text(
                 text = frac.suffix,
-                color = Color(0xFFF8FAFC),
+                color = FocusPalette.Ink,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1467,23 +1467,23 @@ private fun CodeSnippetCard(
     onCopy: () -> Unit
 ) {
     Surface(
-        color = Color(0xFF0A0F1D),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, FocusPalette.Border),
+        color = Color(0xFF161412),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color(0xFF2B2826)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(FocusPalette.Card.copy(alpha = 0.9f))
+                    .background(Color(0xFF23201E))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = language.ifBlank { "code" }.uppercase(),
-                    color = FocusPalette.TextMuted,
+                    color = FocusPalette.CoralMid,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp
@@ -1499,15 +1499,15 @@ private fun CodeSnippetCard(
                     Icon(
                         imageVector = Icons.Default.ContentCopy,
                         contentDescription = "Copy code",
-                        tint = FocusPalette.TextSecondary,
+                        tint = Color(0xFFD6CEC6),
                         modifier = Modifier.size(12.dp)
                     )
-                    Text("Copy", color = FocusPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("Copy", color = Color(0xFFD6CEC6), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Text(
                 text = code,
-                color = Color(0xFFE2E8F0),
+                color = Color(0xFFF4F0EC),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
@@ -1529,8 +1529,8 @@ private fun MarkdownTableCard(
     if (colCount == 0) return
 
     Surface(
-        color = Color(0xFF0C1322),
-        shape = RoundedCornerShape(12.dp),
+        color = FocusPalette.Card,
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, FocusPalette.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1541,16 +1541,16 @@ private fun MarkdownTableCard(
         ) {
             Row(
                 modifier = Modifier
-                    .background(FocusPalette.Card)
+                    .background(FocusPalette.CardSoft)
                     .padding(vertical = 8.dp)
             ) {
                 for (c in 0 until colCount) {
                     val cell = headers.getOrNull(c).orEmpty()
                     Text(
                         text = GuruMathAndMarkdown.stripInlineMarkdown(cell),
-                        color = Color.White,
+                        color = FocusPalette.Ink,
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier
                             .widthIn(min = 105.dp, max = 190.dp)
                             .padding(horizontal = 10.dp)
@@ -1561,17 +1561,17 @@ private fun MarkdownTableCard(
             rows.forEachIndexed { rIdx, row ->
                 Row(
                     modifier = Modifier
-                        .background(if (rIdx % 2 == 1) FocusPalette.Surface.copy(alpha = 0.55f) else Color.Transparent)
+                        .background(if (rIdx % 2 == 1) FocusPalette.Surface.copy(alpha = 0.65f) else Color.Transparent)
                         .padding(vertical = 8.dp)
                 ) {
                     for (c in 0 until colCount) {
                         val cell = row.getOrNull(c).orEmpty()
                         val styled = remember(cell) {
-                            GuruMathAndMarkdown.buildInlineAnnotated(cell, Color(0xFFE2E8F0))
+                            GuruMathAndMarkdown.buildInlineAnnotated(cell, FocusPalette.TextPrimary)
                         }
                         Text(
                             text = styled,
-                            color = Color(0xFFE2E8F0),
+                            color = FocusPalette.TextPrimary,
                             fontSize = 13.5.sp,
                             lineHeight = 20.sp,
                             modifier = Modifier

@@ -375,22 +375,28 @@ internal fun DailyRoutinePage(
             .padding(bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(15.dp)
     ) {
-        // 1. Editorial Greeting Header + Electric-Lime Capsule CTA
+        // 1. Editorial Greeting Header + Terracotta-Coral Capsule CTA
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = greetingEyebrow,
-                    color = accent,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.1.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EditorialCoralGridEmblem(size = 11.dp)
+                    Text(
+                        text = greetingEyebrow,
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "Daily Routine",
@@ -420,17 +426,16 @@ internal fun DailyRoutinePage(
                     Surface(
                         onClick = onResetAllDone,
                         shape = CircleShape,
-                        color = FocusPalette.Surface,
-                        border = BorderStroke(1.dp, FocusPalette.BorderStrong)
+                        color = FocusPalette.CardSoft
                     ) {
                         Box(
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(40.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "Reset completed tasks",
-                                tint = FocusPalette.TextSecondary,
+                                tint = FocusPalette.Ink,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -440,8 +445,7 @@ internal fun DailyRoutinePage(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
-                        .background(FocusPalette.LimeCtaBrush)
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp))
+                        .background(FocusPalette.Coral)
                         .clickable { openAddModal(activeQuickAddSection) }
                         .padding(horizontal = 15.dp, vertical = 10.dp)
                 ) {
@@ -452,12 +456,12 @@ internal fun DailyRoutinePage(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "New routine block",
-                            tint = FocusPalette.OnAccent,
+                            tint = FocusPalette.Ink,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "New block",
-                            color = FocusPalette.OnAccent,
+                            color = FocusPalette.Ink,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -466,7 +470,7 @@ internal fun DailyRoutinePage(
             }
         }
 
-        // 2. 7-Day Electric-Lime Highlighted Calendar Strip with Status Dots
+        // 2. Editorial 7-Day Calendar Strip (Warm Sand pills + Matte Jet-Black Today pill)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -480,33 +484,31 @@ internal fun DailyRoutinePage(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(15.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .then(
                                 if (day.isToday) {
-                                    Modifier.background(FocusPalette.LimeCtaBrush)
+                                    Modifier.background(FocusPalette.Ink)
                                 } else {
-                                    Modifier
-                                        .background(FocusPalette.Surface)
-                                        .border(1.dp, FocusPalette.Border.copy(alpha = 0.75f), RoundedCornerShape(15.dp))
+                                    Modifier.background(FocusPalette.CardSoft)
                                 }
                             )
-                            .padding(vertical = 9.dp),
+                            .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = day.dayShort.take(3).lowercase(Locale.getDefault())
                                 .replaceFirstChar { it.titlecase(Locale.getDefault()) },
-                            color = if (day.isToday) FocusPalette.OnAccent.copy(alpha = 0.78f) else FocusPalette.TextMuted,
-                            fontSize = 10.sp,
+                            color = if (day.isToday) Color(0xFFD6CEC6) else FocusPalette.TextMuted,
+                            fontSize = 9.5.sp,
                             fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
                         Text(
                             text = day.dayNumber,
                             color = when {
-                                day.isToday -> FocusPalette.OnAccent
-                                day.isPast -> FocusPalette.TextSecondary.copy(alpha = 0.72f)
+                                day.isToday -> Color.White
+                                day.isPast -> FocusPalette.TextSecondary.copy(alpha = 0.78f)
                                 else -> FocusPalette.TextPrimary
                             },
                             fontSize = 14.5.sp,
@@ -515,18 +517,18 @@ internal fun DailyRoutinePage(
                         )
                     }
 
-                    // Circular daily check-in mood/status badge below each day pill
+                    // Circular daily check-in status badge below each day pill
                     val dotFill = when {
-                        day.isToday && completedCount == totalCount && totalCount > 0 -> FocusPalette.Lime
-                        day.isToday && completedCount > 0 -> FocusPalette.Lime.copy(alpha = 0.85f)
-                        day.isToday -> FocusPalette.Coral.copy(alpha = 0.88f)
-                        day.isPast -> FocusPalette.Lavender.copy(alpha = 0.25f)
+                        day.isToday && completedCount == totalCount && totalCount > 0 -> FocusPalette.Emerald
+                        day.isToday && completedCount > 0 -> FocusPalette.Coral
+                        day.isToday -> FocusPalette.Coral
+                        day.isPast -> FocusPalette.Violet.copy(alpha = 0.16f)
                         else -> Color.Transparent
                     }
                     val dotStroke = when {
                         day.isToday -> Color.Transparent
-                        day.isPast -> FocusPalette.Lavender.copy(alpha = 0.55f)
-                        else -> FocusPalette.BorderStrong.copy(alpha = 0.55f)
+                        day.isPast -> FocusPalette.Violet.copy(alpha = 0.48f)
+                        else -> FocusPalette.BorderStrong
                     }
                     Box(
                         modifier = Modifier
@@ -546,20 +548,20 @@ internal fun DailyRoutinePage(
                             day.isToday && completedCount > 0 -> Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
-                                tint = FocusPalette.OnAccent,
+                                tint = Color.White,
                                 modifier = Modifier.size(11.dp)
                             )
                             day.isToday -> Box(
                                 modifier = Modifier
                                     .size(5.dp)
                                     .clip(CircleShape)
-                                    .background(FocusPalette.OnAccent)
+                                    .background(FocusPalette.Ink)
                             )
                             day.isPast -> Box(
                                 modifier = Modifier
                                     .size(5.dp)
                                     .clip(CircleShape)
-                                    .background(FocusPalette.Lavender.copy(alpha = 0.75f))
+                                    .background(FocusPalette.Violet)
                             )
                         }
                     }
@@ -600,12 +602,11 @@ internal fun DailyRoutinePage(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left Check-in Card: Blocks Completed (Lavender Ring)
+                // Left Check-in Card: Blocks Completed (Editorial Violet Ring + Black Core)
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
-                    color = FocusPalette.Surface,
-                    border = BorderStroke(1.dp, FocusPalette.Border)
+                    shape = RoundedCornerShape(24.dp),
+                    color = FocusPalette.CardSoft
                 ) {
                     Column(
                         modifier = Modifier
@@ -643,15 +644,15 @@ internal fun DailyRoutinePage(
                         }
 
                         Box(
-                            modifier = Modifier.size(96.dp),
+                            modifier = Modifier.size(100.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(modifier = Modifier.size(96.dp)) {
+                            Canvas(modifier = Modifier.size(100.dp)) {
                                 val strokeW = 9.5.dp.toPx()
                                 val inset = strokeW / 2f
                                 val arcSize = Size(size.width - strokeW, size.height - strokeW)
                                 drawArc(
-                                    color = Color.White.copy(alpha = 0.08f),
+                                    color = FocusPalette.Border,
                                     startAngle = 0f,
                                     sweepAngle = 360f,
                                     useCenter = false,
@@ -663,7 +664,10 @@ internal fun DailyRoutinePage(
                                 if (sweep > 0.5f) {
                                     drawArc(
                                         brush = Brush.sweepGradient(
-                                            listOf(FocusPalette.Lavender, FocusPalette.Violet, FocusPalette.PurpleGlow, FocusPalette.Lavender)
+                                            0.00f to FocusPalette.VioletLight,
+                                            0.50f to FocusPalette.Violet,
+                                            0.75f to FocusPalette.Violet,
+                                            1.00f to FocusPalette.VioletLight
                                         ),
                                         startAngle = -90f,
                                         sweepAngle = sweep,
@@ -674,19 +678,27 @@ internal fun DailyRoutinePage(
                                     )
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "$completedCount/$totalCount",
-                                    color = FocusPalette.TextPrimary,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    style = TextStyle(fontFeatureSettings = "tnum")
-                                )
-                                Text(
-                                    text = "done",
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 10.sp
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(FocusPalette.Ink),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "$completedCount/$totalCount",
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                    Text(
+                                        text = "done",
+                                        color = Color(0xFFD6CEC6),
+                                        fontSize = 9.sp
+                                    )
+                                }
                             }
                         }
 
@@ -716,12 +728,11 @@ internal fun DailyRoutinePage(
                     }
                 }
 
-                // Right Check-in Card: Focus Time Logged (Electric Lime Ring)
+                // Right Check-in Card: Focus Time Logged (Editorial Coral Ring + Black Core)
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(22.dp),
-                    color = FocusPalette.Surface,
-                    border = BorderStroke(1.dp, FocusPalette.Border)
+                    shape = RoundedCornerShape(24.dp),
+                    color = FocusPalette.CardSoft
                 ) {
                     Column(
                         modifier = Modifier
@@ -759,15 +770,15 @@ internal fun DailyRoutinePage(
                         }
 
                         Box(
-                            modifier = Modifier.size(96.dp),
+                            modifier = Modifier.size(100.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(modifier = Modifier.size(96.dp)) {
+                            Canvas(modifier = Modifier.size(100.dp)) {
                                 val strokeW = 9.5.dp.toPx()
                                 val inset = strokeW / 2f
                                 val arcSize = Size(size.width - strokeW, size.height - strokeW)
                                 drawArc(
-                                    color = Color.White.copy(alpha = 0.08f),
+                                    color = FocusPalette.CoralWash,
                                     startAngle = 0f,
                                     sweepAngle = 360f,
                                     useCenter = false,
@@ -779,7 +790,10 @@ internal fun DailyRoutinePage(
                                 if (sweep > 0.5f) {
                                     drawArc(
                                         brush = Brush.sweepGradient(
-                                            listOf(FocusPalette.Lime, FocusPalette.Emerald, FocusPalette.LimeDeep, FocusPalette.Lime)
+                                            0.00f to FocusPalette.CoralSoft,
+                                            0.50f to FocusPalette.CoralMid,
+                                            0.75f to FocusPalette.Coral,
+                                            1.00f to FocusPalette.CoralSoft
                                         ),
                                         startAngle = -90f,
                                         sweepAngle = sweep,
@@ -790,21 +804,29 @@ internal fun DailyRoutinePage(
                                     )
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = formatMinutesCompact(doneMinutes),
-                                    color = FocusPalette.TextPrimary,
-                                    fontSize = 16.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    style = TextStyle(fontFeatureSettings = "tnum")
-                                )
-                                Text(
-                                    text = "of ${formatMinutesCompact(totalMinutes)}",
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 9.5.sp,
-                                    maxLines = 1
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(FocusPalette.Ink),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = formatMinutesCompact(doneMinutes),
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                    Text(
+                                        text = "of ${formatMinutesCompact(totalMinutes)}",
+                                        color = Color(0xFFD6CEC6),
+                                        fontSize = 8.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
 
@@ -813,7 +835,7 @@ internal fun DailyRoutinePage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(FocusPalette.BgElevated)
+                                .background(FocusPalette.Card)
                                 .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -823,7 +845,7 @@ internal fun DailyRoutinePage(
                                     .weight(1f)
                                     .height(5.dp)
                                     .clip(RoundedCornerShape(99.dp))
-                                    .background(Color.White.copy(alpha = 0.07f)),
+                                    .background(FocusPalette.CardSoft),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 if (totalMinutes > 0) {
@@ -854,46 +876,45 @@ internal fun DailyRoutinePage(
                 }
             }
 
-            // Up-Next Spotlight Strip (clean dark capsule with crisp circular Play button)
+            // Signature Terracotta-Coral Up-Next Hero Spotlight Banner with Matte Jet-Black Play Circle
             if (nextPendingTask != null) {
                 val nextMeta = sectionMetaOf(nextPendingTask.section)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(FocusPalette.Surface)
-                        .border(1.dp, nextMeta.color.copy(alpha = 0.36f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(FocusPalette.Coral)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(nextMeta.color.copy(alpha = 0.16f)),
+                            .background(FocusPalette.Ink.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = nextMeta.icon,
                             contentDescription = null,
-                            tint = nextMeta.color,
-                            modifier = Modifier.size(19.dp)
+                            tint = FocusPalette.Ink,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "UP NEXT · ${nextMeta.label.uppercase(Locale.getDefault())}",
-                            color = nextMeta.color,
+                            color = FocusPalette.CoralMutedText,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp
                         )
                         Text(
                             text = nextPendingTask.title,
-                            color = FocusPalette.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
+                            color = FocusPalette.Ink,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -902,27 +923,28 @@ internal fun DailyRoutinePage(
                                 append(nextPendingTask.timeLabel)
                                 append(" · ")
                             }
-                            append("${nextPendingTask.durationMinutes} min")
+                            append(formatEditorialMinutes(nextPendingTask.durationMinutes))
                         }
                         Text(
                             text = sub,
-                            color = FocusPalette.TextMuted,
-                            fontSize = 11.sp
+                            color = FocusPalette.CoralMutedText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
-                            .background(FocusPalette.LimeCtaBrush)
+                            .background(FocusPalette.Ink)
                             .clickable { onStartTaskFocus(nextPendingTask) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Start focus timer",
-                            tint = FocusPalette.OnAccent,
-                            modifier = Modifier.size(22.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -930,24 +952,23 @@ internal fun DailyRoutinePage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(FocusPalette.Lime.copy(alpha = 0.12f))
-                        .border(1.dp, FocusPalette.Lime.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(FocusPalette.Coral)
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = FocusPalette.Lime,
-                        modifier = Modifier.size(20.dp)
+                        tint = FocusPalette.Ink,
+                        modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = "Day complete! Every routine block finished.",
-                        color = FocusPalette.TextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        color = FocusPalette.Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -989,13 +1010,12 @@ internal fun DailyRoutinePage(
                 }
             }
 
-            // Capsule Segmented Filter (All / Active / Completed)
+            // Capsule Segmented Filter (All / Active / Completed) — Matte Jet-Black Active Pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(99.dp))
-                    .background(FocusPalette.Surface)
-                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(99.dp))
+                    .background(FocusPalette.CardSoft)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1010,18 +1030,18 @@ internal fun DailyRoutinePage(
                             .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
                             .then(
-                                if (selected) Modifier.background(FocusPalette.LimeCtaBrush)
+                                if (selected) Modifier.background(FocusPalette.Ink)
                                 else Modifier.background(Color.Transparent)
                             )
                             .clickable { statusFilter = key }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 8.5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (cnt > 0) "$label ($cnt)" else label,
-                            color = if (selected) FocusPalette.OnAccent else FocusPalette.TextMuted,
+                            color = if (selected) Color.White else FocusPalette.TextSecondary,
                             fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                             maxLines = 1
                         )
                     }
@@ -1745,45 +1765,40 @@ private fun SectionFilterPill(
     onClick: () -> Unit
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) tint.copy(alpha = 0.18f) else FocusPalette.Surface,
+        targetValue = if (selected) FocusPalette.Ink else FocusPalette.CardSoft,
         label = "pill_bg"
-    )
-    val border by animateColorAsState(
-        targetValue = if (selected) tint.copy(alpha = 0.78f) else FocusPalette.Border,
-        label = "pill_border"
     )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(13.dp),
-        color = bg,
-        border = BorderStroke(if (selected) 1.4.dp else 1.dp, border)
+        shape = RoundedCornerShape(99.dp),
+        color = bg
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) tint else FocusPalette.TextMuted,
+                tint = if (selected) FocusPalette.Coral else tint,
                 modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
-                color = if (selected) FocusPalette.TextPrimary else FocusPalette.TextSecondary,
-                fontSize = 12.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                color = if (selected) Color.White else FocusPalette.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
             )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(99.dp))
-                    .background(if (selected) tint.copy(alpha = 0.28f) else FocusPalette.Card)
+                    .background(if (selected) Color.White.copy(alpha = 0.16f) else FocusPalette.Card)
                     .padding(horizontal = 6.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = countBadge,
-                    color = if (selected) tint else FocusPalette.TextMuted,
+                    color = if (selected) Color.White else FocusPalette.TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
@@ -1920,9 +1935,9 @@ private fun TimelineTaskRow(
         label = "card_border"
     )
     val cardColor = when {
-        task.done -> FocusPalette.Surface.copy(alpha = 0.65f)
+        task.done -> FocusPalette.Surface.copy(alpha = 0.72f)
         isNextUp -> FocusPalette.Card
-        else -> FocusPalette.Surface
+        else -> FocusPalette.Card
     }
 
     Row(

@@ -139,9 +139,9 @@ internal fun AccessibilityIntroView(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Step 1 · Instant Screen Lock Overlay (1 Tap)",
-                            color = Color.White,
+                            color = FocusPalette.TextPrimary,
                             fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold
                         )
                         Text(
                             text = if (hasOverlayNow) {
@@ -163,8 +163,8 @@ internal fun AccessibilityIntroView(
                             .height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FocusPalette.Cyan,
-                            contentColor = FocusPalette.OnAccent
+                            containerColor = FocusPalette.Coral,
+                            contentColor = FocusPalette.Ink
                         )
                     ) {
                         Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -199,9 +199,9 @@ internal fun AccessibilityIntroView(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "Step 2 · Auto Re-Lock After Slot Apps (1 Tap)",
-                        color = Color.White,
+                        color = FocusPalette.TextPrimary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         text = if (hasUsageNow) {
@@ -236,7 +236,7 @@ internal fun AccessibilityIntroView(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPalette.Emerald,
-                    contentColor = FocusPalette.OnAccent
+                    contentColor = Color.White
                 )
             ) {
                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -264,11 +264,11 @@ internal fun AccessibilityIntroView(
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF0A2530), FocusPalette.Surface)
+                        listOf(FocusPalette.CardSoft, FocusPalette.Surface)
                     ),
-                    RoundedCornerShape(22.dp)
+                    RoundedCornerShape(24.dp)
                 )
-                .border(1.dp, FocusPalette.Cyan.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                .border(1.dp, FocusPalette.Coral.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
                 .padding(18.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -503,7 +503,7 @@ internal fun AccessibilityIntroView(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPalette.Emerald,
-                    contentColor = FocusPalette.OnAccent
+                    contentColor = Color.White
                 )
             ) {
                 Text(
@@ -520,8 +520,8 @@ internal fun AccessibilityIntroView(
                     .height(52.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FocusPalette.Cyan,
-                    contentColor = FocusPalette.OnAccent
+                    containerColor = FocusPalette.Coral,
+                    contentColor = FocusPalette.Ink
                 )
             ) {
                 Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -708,8 +708,8 @@ internal fun AccessibilityPrivacyView(
                 .height(48.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = FocusPalette.Cyan,
-                contentColor = FocusPalette.OnAccent
+                containerColor = FocusPalette.Coral,
+                contentColor = FocusPalette.Ink
             )
         ) {
             Text("Got It", fontWeight = FontWeight.Bold)
@@ -850,8 +850,8 @@ internal fun AccessibilityDisableGuideView(
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FocusPalette.Cyan,
-                        contentColor = FocusPalette.OnAccent
+                        containerColor = FocusPalette.Coral,
+                        contentColor = FocusPalette.Ink
                     )
                 ) {
                     Text("Open Android Accessibility Settings", fontWeight = FontWeight.Bold)

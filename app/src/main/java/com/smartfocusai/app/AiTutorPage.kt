@@ -43,7 +43,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -3360,32 +3359,19 @@ fun AiTutorPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(top = 2.dp, bottom = 22.dp)
                 ) {
-                    // 1) Aurora Hero Command Card with instant keyless status & inline "Ask anything…" bar
+                    // 1) Signature Terracotta-Coral Hero Command Card with instant keyless status & inline "Ask anything…" bar
                     item {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            accent.copy(alpha = 0.28f),
-                                            FocusPalette.Cyan.copy(alpha = 0.11f),
-                                            FocusPalette.Surface
-                                        )
-                                    )
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    brush = FocusPalette.glassBorder(accent = accent, topAlpha = 0.58f, bottomAlpha = 0.12f),
-                                    shape = RoundedCornerShape(24.dp)
-                                )
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(FocusPalette.Coral)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(13.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -3393,12 +3379,9 @@ fun AiTutorPage(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
-                                            .background(
-                                                Brush.linearGradient(listOf(accent, FocusPalette.CyanDeep)),
-                                                RoundedCornerShape(13.dp)
-                                            )
-                                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(13.dp)),
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(FocusPalette.Ink),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -3416,21 +3399,21 @@ fun AiTutorPage(
                                         ) {
                                             Text(
                                                 text = "AI Study Tutor",
-                                                color = Color.White,
-                                                fontSize = 18.sp,
-                                                fontWeight = FontWeight.ExtraBold
+                                                color = FocusPalette.Ink,
+                                                fontSize = 19.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = (-0.4).sp
                                             )
                                             Surface(
-                                                color = FocusPalette.Emerald.copy(alpha = 0.16f),
-                                                shape = RoundedCornerShape(99.dp),
-                                                border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.45f))
+                                                color = FocusPalette.TooltipBg,
+                                                shape = RoundedCornerShape(99.dp)
                                             ) {
                                                 Text(
                                                     text = "FREE",
-                                                    color = FocusPalette.Emerald,
-                                                    fontSize = 9.5.sp,
+                                                    color = FocusPalette.Ink,
+                                                    fontSize = 9.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
@@ -3440,12 +3423,12 @@ fun AiTutorPage(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(7.dp)
-                                                    .background(FocusPalette.Emerald, CircleShape)
+                                                    .size(6.5.dp)
+                                                    .background(FocusPalette.Ink, CircleShape)
                                             )
                                             Text(
                                                 text = activeEngineLabel,
-                                                color = FocusPalette.Emerald,
+                                                color = FocusPalette.CoralMutedText,
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
@@ -3460,13 +3443,14 @@ fun AiTutorPage(
                                             vm.screen = "connectors"
                                         },
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .background(FocusPalette.Card.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(FocusPalette.TooltipBg)
                                     ) {
                                         Icon(
                                             Icons.Default.Extension,
                                             contentDescription = "Connectors",
-                                            tint = if (vm.isGoogleDriveConnected) FocusPalette.Emerald else FocusPalette.Cyan,
+                                            tint = if (vm.isGoogleDriveConnected) FocusPalette.Emerald else FocusPalette.Ink,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -3479,19 +3463,20 @@ fun AiTutorPage(
                                             vm.screen = "settings"
                                         },
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .background(FocusPalette.Card.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(FocusPalette.TooltipBg)
                                     ) {
                                         Icon(
                                             Icons.Default.Settings,
                                             contentDescription = "API Settings",
-                                            tint = FocusPalette.TextPrimary,
+                                            tint = FocusPalette.Ink,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
 
-                                // Inline Genspark-style instant ask bar (jumps straight into chat & answers fast)
+                                // Inline instant ask bar (jumps straight into chat & answers fast)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3502,22 +3487,31 @@ fun AiTutorPage(
                                         onValueChange = { dashboardPrompt = it },
                                         modifier = Modifier.weight(1f),
                                         singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(99.dp),
                                         placeholder = {
                                             Text(
                                                 text = "Ask anything — zero API key...",
                                                 fontSize = 13.sp,
+                                                color = FocusPalette.TextMuted,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                         keyboardActions = KeyboardActions(onSend = { launchDashboardQuestion() }),
-                                        colors = tutorTextFieldColors()
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = FocusPalette.Ink,
+                                            unfocusedTextColor = FocusPalette.Ink,
+                                            focusedContainerColor = FocusPalette.Card,
+                                            unfocusedContainerColor = FocusPalette.Card,
+                                            focusedBorderColor = FocusPalette.Ink,
+                                            unfocusedBorderColor = Color.Transparent,
+                                            cursorColor = FocusPalette.Coral
+                                        )
                                     )
                                     Surface(
-                                        color = accent,
-                                        shape = RoundedCornerShape(14.dp),
+                                        color = FocusPalette.Ink,
+                                        shape = CircleShape,
                                         modifier = Modifier
                                             .size(50.dp)
                                             .clickable { launchDashboardQuestion() }
@@ -3606,9 +3600,9 @@ fun AiTutorPage(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "AI Engine Selector",
-                                            color = Color.White,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            color = FocusPalette.TextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
                                             text = "Pick your AI or race all in parallel (first reply wins)",
@@ -3638,11 +3632,11 @@ fun AiTutorPage(
                                     // Pill 1: Auto Multi-AI Race (DEFAULT fastest in-chat!)
                                     val isAutoRace = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && vm.multiAiRaceEnabled
                                     Surface(
-                                        color = if (isAutoRace) FocusPalette.Cyan.copy(alpha = 0.22f) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isAutoRace) FocusPalette.Ink else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isAutoRace) FocusPalette.Cyan else FocusPalette.BorderStrong
+                                            if (isAutoRace) FocusPalette.Ink else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.updateMultiAiRaceEnabled(true)
@@ -3650,12 +3644,12 @@ fun AiTutorPage(
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             if (isAutoRace) {
-                                                Icon(Icons.Default.Check, null, tint = FocusPalette.Cyan, modifier = Modifier.size(13.dp))
+                                                Icon(Icons.Default.Check, null, tint = FocusPalette.Coral, modifier = Modifier.size(13.dp))
                                             }
                                             Text(
                                                 text = "Multi-AI Race",
@@ -3669,11 +3663,11 @@ fun AiTutorPage(
                                     // Pill 2: Google Direct (single in-chat grounded flow)
                                     val isGoogleDirectOnly = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && !vm.multiAiRaceEnabled
                                     Surface(
-                                        color = if (isGoogleDirectOnly) FocusPalette.Emerald.copy(alpha = 0.20f) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isGoogleDirectOnly) FocusPalette.Ink else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isGoogleDirectOnly) FocusPalette.Emerald else FocusPalette.BorderStrong
+                                            if (isGoogleDirectOnly) FocusPalette.Ink else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.updateMultiAiRaceEnabled(false)
@@ -3681,14 +3675,14 @@ fun AiTutorPage(
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 if (isGoogleDirectOnly) Icons.Default.Check else Icons.Default.Language,
                                                 null,
-                                                tint = FocusPalette.Emerald,
+                                                tint = if (isGoogleDirectOnly) FocusPalette.Coral else FocusPalette.Emerald,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
@@ -3704,25 +3698,25 @@ fun AiTutorPage(
                                     val isGeminiLocked = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
                                         vm.preferredChatAiPkg == InstalledAiAppBridge.GEMINI_PACKAGE
                                     Surface(
-                                        color = if (isGeminiLocked) FocusPalette.Blue.copy(alpha = 0.24f) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isGeminiLocked) FocusPalette.Ink else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isGeminiLocked) FocusPalette.Blue else FocusPalette.BorderStrong
+                                            if (isGeminiLocked) FocusPalette.Ink else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.selectSingleAiChoice(InstalledAiAppBridge.GEMINI_PACKAGE)
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 if (isGeminiLocked) Icons.Default.Check else Icons.Default.AutoAwesome,
                                                 null,
-                                                tint = FocusPalette.Blue,
+                                                tint = if (isGeminiLocked) FocusPalette.Coral else FocusPalette.Blue,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
@@ -3738,25 +3732,25 @@ fun AiTutorPage(
                                     val isChatGptLocked = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
                                         vm.preferredChatAiPkg == InstalledAiAppBridge.CHATGPT_PACKAGE
                                     Surface(
-                                        color = if (isChatGptLocked) accent.copy(alpha = 0.24f) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isChatGptLocked) FocusPalette.Ink else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isChatGptLocked) accent else FocusPalette.BorderStrong
+                                            if (isChatGptLocked) FocusPalette.Ink else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.selectSingleAiChoice(InstalledAiAppBridge.CHATGPT_PACKAGE)
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 if (isChatGptLocked) Icons.Default.Check else Icons.Default.AutoAwesome,
                                                 null,
-                                                tint = accent,
+                                                tint = if (isChatGptLocked) FocusPalette.Coral else FocusPalette.Violet,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
@@ -3779,14 +3773,14 @@ fun AiTutorPage(
                                             val selected = vm.chatRouteMode == AiChatRouteMode.PHONE_AI &&
                                                 vm.preferredChatAiPkg == appInfo.packageName
                                             Surface(
-                                                color = if (selected) accent.copy(alpha = 0.24f) else FocusPalette.Card,
-                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) FocusPalette.Ink else FocusPalette.Card,
+                                                shape = RoundedCornerShape(99.dp),
                                                 border = BorderStroke(
                                                     1.dp,
                                                     when {
-                                                        selected -> accent
+                                                        selected -> FocusPalette.Ink
                                                         appInfo.isLimited -> FocusPalette.Amber.copy(alpha = 0.55f)
-                                                        else -> FocusPalette.BorderStrong
+                                                        else -> FocusPalette.Border
                                                     }
                                                 ),
                                                 modifier = Modifier.clickable {
@@ -3794,14 +3788,14 @@ fun AiTutorPage(
                                                 }
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
                                                     Icon(
                                                         if (selected) Icons.Default.Check else Icons.Default.PhoneAndroid,
                                                         null,
-                                                        tint = if (selected) accent else FocusPalette.TextSecondary,
+                                                        tint = if (selected) FocusPalette.Coral else FocusPalette.TextSecondary,
                                                         modifier = Modifier.size(13.dp)
                                                     )
                                                     Text(
@@ -3818,11 +3812,11 @@ fun AiTutorPage(
                                     val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_WITH_PHONE_FALLBACK ||
                                         vm.chatRouteMode == AiChatRouteMode.API_ONLY
                                     Surface(
-                                        color = if (isApiKey) FocusPalette.Amber.copy(alpha = 0.20f) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isApiKey) FocusPalette.Ink else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isApiKey) FocusPalette.Amber else FocusPalette.BorderStrong
+                                            if (isApiKey) FocusPalette.Ink else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             if (availableProviders.isNotEmpty()) {
@@ -3834,21 +3828,21 @@ fun AiTutorPage(
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 if (isApiKey) Icons.Default.Check else Icons.Default.Key,
                                                 null,
-                                                tint = FocusPalette.Amber,
+                                                tint = if (isApiKey) FocusPalette.Coral else FocusPalette.Amber,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = if (availableProviders.isNotEmpty()) activeProvider.name else "API Key",
                                                 color = if (isApiKey) Color.White else FocusPalette.TextSecondary,
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
@@ -3938,9 +3932,9 @@ fun AiTutorPage(
                                     }
                                     Text(
                                         text = "Google Web Grounding",
-                                        color = Color.White,
+                                        color = FocusPalette.TextPrimary,
                                         fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -4007,9 +4001,9 @@ fun AiTutorPage(
                                     }
                                     Text(
                                         text = "Speed & First-Reply",
-                                        color = Color.White,
+                                        color = FocusPalette.TextPrimary,
                                         fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -4025,7 +4019,7 @@ fun AiTutorPage(
                         }
                     }
 
-                    // 4) Core Workspace 2x2 Grid + Dedicated Connectors Card
+                    // 4) Core Workspace 2x2 Editorial Grid + Dedicated Connectors Card
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -4036,9 +4030,10 @@ fun AiTutorPage(
                                     title = "Chat with AI",
                                     subtitle = "Doubts, PDF, slides & images",
                                     icon = Icons.AutoMirrored.Filled.Send,
-                                    gradientColors = listOf(Color(0xFF3B1D7A), Color(0xFF1D1638)),
-                                    borderColor = accent.copy(alpha = 0.55f),
-                                    iconBg = accent,
+                                    gradientColors = listOf(FocusPalette.Ink, Color(0xFF23201E)),
+                                    borderColor = FocusPalette.Ink,
+                                    iconBg = FocusPalette.Coral,
+                                    isDarkCard = true,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         vm.statusMessage = ""
@@ -4049,9 +4044,9 @@ fun AiTutorPage(
                                     title = "Web Search",
                                     subtitle = "Free Google · No key",
                                     icon = Icons.Default.Search,
-                                    gradientColors = listOf(Color(0xFF15346E), Color(0xFF121D38)),
-                                    borderColor = FocusPalette.Blue.copy(alpha = 0.55f),
-                                    iconBg = FocusPalette.Blue,
+                                    gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                                    borderColor = FocusPalette.Border,
+                                    iconBg = FocusPalette.Violet,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         vm.webError = ""
@@ -4069,9 +4064,9 @@ fun AiTutorPage(
                                     title = "Read Documents",
                                     subtitle = "PDF, DOCX & TXT",
                                     icon = Icons.Default.Description,
-                                    gradientColors = listOf(Color(0xFF561860), Color(0xFF281236)),
-                                    borderColor = FocusPalette.Pink.copy(alpha = 0.55f),
-                                    iconBg = FocusPalette.Pink,
+                                    gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                                    borderColor = FocusPalette.Border,
+                                    iconBg = FocusPalette.Coral,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         vm.statusMessage = ""
@@ -4082,8 +4077,8 @@ fun AiTutorPage(
                                     title = "API Settings",
                                     subtitle = "Optional BYOK keys",
                                     icon = Icons.Default.Settings,
-                                    gradientColors = listOf(Color(0xFF0A4236), Color(0xFF122334)),
-                                    borderColor = FocusPalette.Emerald.copy(alpha = 0.55f),
+                                    gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                                    borderColor = FocusPalette.Border,
                                     iconBg = FocusPalette.Emerald,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
@@ -4102,9 +4097,9 @@ fun AiTutorPage(
                                     "15 GB Google Drive, Keep, Slides & AI Apps"
                                 },
                                 icon = Icons.Default.Extension,
-                                gradientColors = listOf(Color(0xFF0A3A52), Color(0xFF0E1D33)),
-                                borderColor = FocusPalette.Cyan.copy(alpha = 0.6f),
-                                iconBg = FocusPalette.CyanDeep,
+                                gradientColors = listOf(FocusPalette.Card, FocusPalette.Card),
+                                borderColor = FocusPalette.Border,
+                                iconBg = FocusPalette.Coral,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     vm.refreshConnectorState()
@@ -4436,7 +4431,7 @@ fun AiTutorPage(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(itemResult.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp)
+                                Text(itemResult.title, color = FocusPalette.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp)
                                 Text(itemResult.snippet, color = FocusPalette.TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -4676,7 +4671,7 @@ fun AiTutorPage(
                                 ) {
                                     Text(
                                         text = "Suggested: Groq · OpenRouter · Gemini",
-                                        color = Color.White,
+                                        color = FocusPalette.TextPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
@@ -4721,7 +4716,7 @@ fun AiTutorPage(
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = "${availableProviders.size} AI Provider${if (availableProviders.size == 1) "" else "s"} Connected",
-                                        color = Color.White,
+                                        color = FocusPalette.TextPrimary,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -4781,9 +4776,9 @@ fun AiTutorPage(
                                         ) {
                                             Text(
                                                 provider.name,
-                                                color = Color.White,
+                                                color = FocusPalette.TextPrimary,
                                                 fontSize = 15.5.sp,
-                                                fontWeight = FontWeight.Bold
+                                                fontWeight = FontWeight.ExtraBold
                                             )
                                             Surface(
                                                 color = when {
@@ -4913,9 +4908,9 @@ fun AiTutorPage(
                                         )
                                         Text(
                                             text = if (isSelected) "Active Default AI" else "Set as Active AI",
-                                            color = if (isSelected) Color.White else FocusPalette.TextSecondary,
+                                            color = if (isSelected) FocusPalette.TextPrimary else FocusPalette.TextSecondary,
                                             fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (isSelected) {
@@ -5160,9 +5155,9 @@ fun AiTutorPage(
                                     ) {
                                         Text(
                                             "AI Image Generation",
-                                            color = Color.White,
+                                            color = FocusPalette.TextPrimary,
                                             fontSize = 15.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                         Surface(
                                             color = if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
@@ -5477,9 +5472,9 @@ fun AiTutorPage(
                                     ) {
                                         Text(
                                             "Tavily Web Search",
-                                            color = Color.White,
+                                            color = FocusPalette.TextPrimary,
                                             fontSize = 15.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                         Surface(
                                             color = if (hasTavilySaved) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
@@ -5616,8 +5611,8 @@ fun AiTutorPage(
                                             .height(44.dp),
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = FocusPalette.Cyan,
-                                            contentColor = FocusPalette.OnAccent
+                                            containerColor = FocusPalette.Coral,
+                                            contentColor = FocusPalette.Ink
                                         )
                                     ) {
                                         Text("Save Tavily Key", fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -5819,20 +5814,16 @@ fun AiTutorPage(
                                     Box(
                                         modifier = Modifier
                                             .size(54.dp)
-                                            .background(
-                                                Brush.linearGradient(listOf(accent.copy(alpha = 0.35f), FocusPalette.Cyan.copy(alpha = 0.25f))),
-                                                RoundedCornerShape(16.dp)
-                                            )
-                                            .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                                            .background(FocusPalette.Coral, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Ink, modifier = Modifier.size(26.dp))
                                     }
                                     Text(
                                         text = "What are we studying today?",
-                                        color = Color.White,
+                                        color = FocusPalette.TextPrimary,
                                         fontSize = 21.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
                                         text = "Answers, math formulas, real web diagrams, auto image generation (any language) & PDF notes.",
@@ -5868,7 +5859,7 @@ fun AiTutorPage(
                                                         modifier = Modifier.padding(12.dp),
                                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                                     ) {
-                                                        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                        Text(title, color = FocusPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                                         Text(prompt, color = FocusPalette.TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
                                                     }
                                                 }
@@ -6553,7 +6544,7 @@ fun AiTutorPage(
                                 unfocusedTextColor = FocusPalette.TextPrimary,
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent,
-                                cursorColor = Color.White,
+                                cursorColor = FocusPalette.Coral,
                                 focusedPlaceholderColor = FocusPalette.TextMuted,
                                 unfocusedPlaceholderColor = FocusPalette.TextMuted
                             )
@@ -6636,8 +6627,7 @@ private fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 310.dp)
                 .clip(shape)
-                .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.36f), FocusPalette.Indigo.copy(alpha = 0.25f))))
-                .border(1.dp, accent.copy(alpha = 0.55f), shape)
+                .background(FocusPalette.Ink)
                 .padding(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -6680,14 +6670,14 @@ private fun UserMessageBubble(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(FocusPalette.Bg.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                            .border(1.dp, FocusPalette.Pink.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .background(FocusPalette.InkPill, RoundedCornerShape(10.dp))
+                            .border(1.dp, FocusPalette.Coral.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text(docName, color = FocusPalette.TextPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(docName, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (message.text.isNotBlank()) {
@@ -6890,7 +6880,7 @@ private fun AssistantMessageBubble(
                     )
                     DropdownMenuItem(
                         text = { Text("Send to Google Keep", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(17.dp)) },
+                        leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null, tint = FocusPalette.Amber, modifier = Modifier.size(17.dp)) },
                         onClick = {
                             showMoreMenu = false
                             onSendToKeep()
@@ -6969,25 +6959,23 @@ private fun TutorFeatureCard(
     borderColor: Color,
     iconBg: Color,
     modifier: Modifier = Modifier,
+    isDarkCard: Boolean = false,
     onClick: () -> Unit
 ) {
+    val titleCol = if (isDarkCard) Color.White else FocusPalette.TextPrimary
+    val subCol = if (isDarkCard) Color(0xFFD6CEC6) else FocusPalette.TextMuted
     Box(
         modifier = modifier
-            .height(112.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .height(114.dp)
+            .clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(colors = gradientColors))
             .border(
                 width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        borderColor.copy(alpha = 0.85f),
-                        borderColor.copy(alpha = 0.25f)
-                    )
-                ),
-                shape = RoundedCornerShape(20.dp)
+                color = if (isDarkCard) Color.Transparent else borderColor,
+                shape = RoundedCornerShape(24.dp)
             )
             .clickable(onClick = onClick)
-            .padding(14.dp)
+            .padding(15.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(
@@ -6998,38 +6986,46 @@ private fun TutorFeatureCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .background(iconBg.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .background(Color.White.copy(alpha = 0.08f), CircleShape),
+                        .clip(CircleShape)
+                        .background(if (isDarkCard) iconBg else FocusPalette.Border.copy(alpha = 0.72f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
+                        icon,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.80f),
-                        modifier = Modifier.size(13.dp)
+                        tint = if (isDarkCard) FocusPalette.Ink else iconBg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .border(
+                            1.dp,
+                            if (isDarkCard) Color.White.copy(alpha = 0.25f) else FocusPalette.Ink.copy(alpha = 0.22f),
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EditorialDiagonalArrowUpRight(
+                        size = 14.dp,
+                        color = if (isDarkCard) Color.White else FocusPalette.Ink
                     )
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
-                    color = FocusPalette.TextPrimary,
-                    fontSize = 14.5.sp,
+                    color = titleCol,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    color = FocusPalette.TextPrimary.copy(alpha = 0.74f),
+                    color = subCol,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
