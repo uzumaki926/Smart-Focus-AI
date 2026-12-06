@@ -433,6 +433,19 @@ internal object DigitalWellbeingUsage {
         }
     }
 
+    private val eventInstanceIdMethod: java.lang.reflect.Method? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { UsageEvents.Event::class.java.getMethod("getInstanceId") }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    private fun readEventInstanceIdSafe(evt: UsageEvents.Event): Int {
+        val method = eventInstanceIdMethod ?: return 0
+        return runCatching { (method.invoke(evt) as? Int) ?: 0 }.getOrDefault(0)
+    }
+
     private fun eventTypeTieBreakPriority(eventType: Int): Int = when (eventType) {
         EVT_DEVICE_SHUTDOWN -> 0
         EVT_DEVICE_STARTUP -> 1
@@ -462,7 +475,6 @@ internal object DigitalWellbeingUsage {
 
         val out = ArrayList<RawUsageEvent>(1024)
         val evt = UsageEvents.Event()
-        val isApi29Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         var chunkStart = queryStart
         while (chunkStart < queryEnd) {
             val chunkEnd = minOf(chunkStart + QUERY_CHUNK_MS, queryEnd)
@@ -488,7 +500,7 @@ internal object DigitalWellbeingUsage {
                     ) {
                         val ts = evt.timeStamp
                         if (ts in queryStart..queryEnd) {
-                            val instanceId = if (isApi29Plus) evt.instanceId else 0
+                            val instanceId = readEventInstanceIdSafe(evt)
                             out.add(
                                 RawUsageEvent(
                                     packageName = evt.packageName ?: "",

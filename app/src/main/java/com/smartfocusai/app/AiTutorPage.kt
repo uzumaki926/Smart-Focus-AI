@@ -1332,9 +1332,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun importSharedText(rawText: String) {
         val clean = rawText.trim()
         if (clean.isBlank()) return
-        messageInput = if (messageInput.isBlank()) clean else "${messageInput.trim()}
-
-$clean"
+        messageInput = if (messageInput.isBlank()) clean else "${messageInput.trim()}\n\n$clean"
         screen = "chat"
     }
 
