@@ -56,7 +56,7 @@ class FocusTimerService : Service() {
         /**
          * Wipes stale cached foreground-package state (e.g. Home launcher or a previously blocked
          * app) right when the user intentionally taps Phone, SMS, Contacts, a Study Slot app, or
-         * an AI Tutor delegated app so the 220ms watchdog does not slam the lock back shut while
+         * an allowed Study Slot app so the 220ms watchdog does not slam the lock back shut while
          * the target app is cold-starting.
          */
         fun notifyAllowedAppLaunching(packageName: String? = null) {

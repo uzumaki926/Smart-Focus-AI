@@ -727,7 +727,7 @@ object FocusSessionStore {
 
     /**
      * Non-destructive transition grace window while an intentionally launched allowed app
-     * (Phone, SMS, Contacts, Study Slot, or delegated AI app) is cold-starting. Cleared the
+     * (Phone, SMS, Contacts, or Study Slot app) is cold-starting. Cleared the
      * instant the target app arrives via [markAllowedExternalAppArrived] so pressing Home
      * afterwards still re-locks immediately with zero delay.
      */

@@ -1041,7 +1041,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (isExplicitImageGen) {
             val prevPromptSeed = if (isImageRefinement) {
                 lastAssistantMsg?.imagePromptUsed?.takeIf { it.isNotBlank() }
-                    ?: lastChatDelegation?.displayPrompt?.takeIf { it.isNotBlank() }
                     ?: baseMessages.lastOrNull { it.isUser }?.text?.let {
                         GuruIntentRouter.extractImageGenerationPrompt(it)
                     }.orEmpty()

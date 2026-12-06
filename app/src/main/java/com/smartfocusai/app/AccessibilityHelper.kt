@@ -422,7 +422,7 @@ object AccessibilityHelper {
         refreshDynamicCacheIfNeeded(context)
 
         // Allow an intentionally launched external app (Phone, SMS, Contacts, Study Slot, or
-        // delegated AI app) for as long as the user stayed inside that launch without going Home.
+        // allowed study slot app) for as long as the user stayed inside that launch without going Home.
         val intentionalPkg = FocusSessionStore.getAllowedExternalPackageName()
         if (!intentionalPkg.isNullOrBlank() &&
             packageName == intentionalPkg &&
