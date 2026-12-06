@@ -1,6 +1,8 @@
 package com.smartfocusai.app
 
 import android.content.SharedPreferences
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,16 +29,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,6 +58,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,10 +71,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 
 /**
  * First-launch onboarding & consent flags persisted strictly in local SharedPreferences.
@@ -72,6 +87,7 @@ import androidx.compose.ui.unit.sp
 object AppConsentPrefs {
     internal const val KEY_PRIVACY_POLICY_ACCEPTED = "privacy_policy_accepted_v1"
     internal const val KEY_PRIVACY_POLICY_ACCEPTED_AT = "privacy_policy_accepted_at_ms"
+    internal const val KEY_PERMISSIONS_ONBOARDING_SEEN = "permissions_onboarding_seen_v1"
     internal const val KEY_AI_TUTOR_NOTICE_SEEN = "ai_tutor_first_notice_seen_v1"
     internal const val KEY_AI_TUTOR_API_GUIDE_SEEN = "ai_tutor_api_guide_seen_v1"
 
@@ -83,6 +99,29 @@ object AppConsentPrefs {
             .putBoolean(KEY_PRIVACY_POLICY_ACCEPTED, true)
             .putLong(KEY_PRIVACY_POLICY_ACCEPTED_AT, acceptedAtMs)
             .apply()
+    }
+
+    fun hasSeenPermissionsOnboarding(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_PERMISSIONS_ONBOARDING_SEEN, false)
+
+    fun markPermissionsOnboardingSeen(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_PERMISSIONS_ONBOARDING_SEEN, true)
+            .apply()
+    }
+
+    /**
+     * Shows the first-launch Accessibility & Display Over Other Apps permission screen right after
+     * the Privacy Policy gate whenever at least one of the two permissions is still missing and
+     * the user has not completed/dismissed the onboarding step yet.
+     */
+    fun shouldShowPermissionsOnboarding(
+        prefs: SharedPreferences,
+        hasOverlayPermission: Boolean,
+        hasAccessibilityPermission: Boolean
+    ): Boolean {
+        if (hasOverlayPermission && hasAccessibilityPermission) return false
+        return !hasSeenPermissionsOnboarding(prefs)
     }
 
     fun hasSeenAiTutorNotice(prefs: SharedPreferences): Boolean =
@@ -156,7 +195,13 @@ fun PrivacyPolicyConsentGateScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    Spacer(Modifier.height(6.dp))
+                    OnboardingStepIndicator(
+                        currentStep = 1,
+                        totalSteps = 2,
+                        accent = FocusPalette.Cyan
+                    )
+
+                    Spacer(Modifier.height(2.dp))
 
                     // Top emblem & editorial heading
                     Column(
@@ -434,6 +479,542 @@ private fun PolicySection(heading: String, body: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(heading, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
         Text(body, color = FocusPalette.TextSecondary, fontSize = 11.5.sp, lineHeight = 16.5.sp)
+    }
+}
+
+/**
+ * Step 2 of 2 (App Launch Onboarding) — Shown immediately after the user accepts the Privacy
+ * Policy screen. Requests:
+ * 1. **Display over other apps** (`SYSTEM_ALERT_WINDOW`) for the live Focus Timer lock overlay.
+ * 2. **Accessibility Service** (`AppBlockerService`) for blocking distracting apps during focus.
+ *
+ * Refreshes live permission states whenever the user returns from Android Settings (`ON_RESUME`)
+ * and via a lightweight background poll while visible. Includes an Android 13+ sideload
+ * Restricted Settings hint and a subtle skip option so no user is ever locked out.
+ */
+@Composable
+fun AppPermissionsOnboardingScreen(
+    onContinue: () -> Unit,
+    onSkipForNow: () -> Unit,
+    onExitApp: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var hasOverlay by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
+    var hasAccessibility by remember { mutableStateOf(AccessibilityHelper.isEnabled(context)) }
+
+    fun refreshPermissions() {
+        hasOverlay = AccessibilityHelper.hasOverlayPermission(context)
+        hasAccessibility = AccessibilityHelper.isEnabled(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(800L)
+            refreshPermissions()
+        }
+    }
+
+    BackHandler { onExitApp() }
+
+    val grantedCount = (if (hasOverlay) 1 else 0) + (if (hasAccessibility) 1 else 0)
+    val allGranted = hasOverlay && hasAccessibility
+    val showRestrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val headerAccent = when {
+        allGranted -> FocusPalette.Emerald
+        grantedCount == 1 -> FocusPalette.Amber
+        else -> FocusPalette.Cyan
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = FocusPalette.Bg
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            headerAccent.copy(alpha = 0.16f),
+                            FocusPalette.Violet.copy(alpha = 0.07f),
+                            FocusPalette.Bg
+                        ),
+                        center = Offset(520f, 180f),
+                        radius = 1050f
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(13.dp)
+                ) {
+                    OnboardingStepIndicator(
+                        currentStep = 2,
+                        totalSteps = 2,
+                        accent = headerAccent
+                    )
+
+                    Spacer(Modifier.height(2.dp))
+
+                    // Top emblem & editorial heading
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            headerAccent.copy(alpha = 0.30f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .background(
+                                        Brush.linearGradient(
+                                            if (allGranted) {
+                                                listOf(FocusPalette.Emerald, FocusPalette.Cyan)
+                                            } else {
+                                                listOf(FocusPalette.Cyan, FocusPalette.Violet)
+                                            }
+                                        ),
+                                        RoundedCornerShape(19.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        Color.White.copy(alpha = 0.32f),
+                                        RoundedCornerShape(19.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (allGranted) Icons.Default.VerifiedUser else Icons.Default.Shield,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+
+                        StatusBadgePill(
+                            label = when {
+                                allGranted -> "2 / 2 PERMISSIONS READY"
+                                grantedCount == 1 -> "1 / 2 GRANTED · 1 REMAINING"
+                                else -> "0 / 2 · REQUIRED FOR APP LOCK"
+                            },
+                            dotColor = headerAccent,
+                            borderColor = headerAccent.copy(alpha = 0.48f),
+                            textColor = headerAccent
+                        )
+
+                        Text(
+                            text = if (allGranted) "You're All Set!" else "Required Permissions",
+                            color = Color.White,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (allGranted) {
+                                "दोनों परमिशन चालू हो गई हैं · आप ऐप शुरू कर सकते हैं"
+                            } else {
+                                "ऐप शुरू करने से पहले ये 2 परमिशन चालू करें"
+                            },
+                            color = headerAccent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "To lock distracting apps reliably during Focus sessions, please allow Display Over Other Apps and Accessibility Service below.",
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+
+                    // Permission 1: Display Over Other Apps
+                    PermissionOnboardingCard(
+                        stepNumber = "1",
+                        icon = Icons.Default.Layers,
+                        accent = FocusPalette.Cyan,
+                        titleEn = "Display Over Other Apps",
+                        titleHi = "अन्य ऐप्स के ऊपर दिखाएँ (Overlay)",
+                        bodyEn = "Keeps the live Focus Timer lock screen above Home, Back & Recents while a focus session is running so distracting apps cannot bypass your timer.",
+                        bodyHi = "फ़ोकस सेशन के दौरान टाइमर स्क्रीन को Home, Back और दूसरे ऐप्स के ऊपर लॉक रखने के लिए ज़रूरी है।",
+                        buttonLabel = "Allow Display Over Other Apps",
+                        isGranted = hasOverlay,
+                        onGrantClick = { AccessibilityHelper.openOverlaySettings(context) }
+                    )
+
+                    // Permission 2: Accessibility Service
+                    PermissionOnboardingCard(
+                        stepNumber = "2",
+                        icon = Icons.Default.AccessibilityNew,
+                        accent = FocusPalette.Violet,
+                        titleEn = "Accessibility Service",
+                        titleHi = "एक्सेसिबिलिटी सर्विस (App Shield)",
+                        bodyEn = "Automatically blocks distracting apps during active Focus sessions and detects when you leave an allowed study slot. It NEVER reads passwords, PINs, OTPs, or private messages — 100% on-device.",
+                        bodyHi = "फ़ोकस सेशन में डिस्ट्रैक्टिंग ऐप्स को अपने-आप ब्लॉक करने के लिए ज़रूरी है। यह पासवर्ड, OTP या प्राइवेट मैसेज कभी नहीं पढ़ता — सारा डेटा फ़ोन पर ही रहता है।",
+                        buttonLabel = "Enable Accessibility Service",
+                        isGranted = hasAccessibility,
+                        onGrantClick = { AccessibilityHelper.openSettings(context) },
+                        extraFooter = if (!hasAccessibility && showRestrictedHint) {
+                            {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(FocusPalette.Amber.copy(alpha = 0.10f))
+                                        .border(
+                                            1.dp,
+                                            FocusPalette.Amber.copy(alpha = 0.36f),
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = FocusPalette.Amber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Android 13+ tip: Toggle greyed out?",
+                                            color = FocusPalette.Amber,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Tap App Info → ⋮ (3 dots) → Allow restricted settings, then enable Accessibility.",
+                                            color = FocusPalette.TextSecondary,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.5.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = "App Info",
+                                        color = FocusPalette.Amber,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(FocusPalette.Amber.copy(alpha = 0.16f))
+                                            .clickable { AccessibilityHelper.openAppInfoSettings(context) }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    )
+
+                    // On-device privacy reassurance bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(FocusPalette.Surface.copy(alpha = 0.85f))
+                            .border(1.dp, FocusPalette.Border, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = FocusPalette.Emerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Strict local-only permissions · You can revoke either permission anytime in Android Settings.\nआप जब चाहें फोन की Settings से इन्हें बंद कर सकते हैं।",
+                            color = FocusPalette.TextMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.5.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                }
+
+                // Bottom pinned CTA area
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val primaryBg = when {
+                        allGranted -> FocusPalette.Emerald
+                        !hasOverlay -> FocusPalette.Cyan
+                        else -> FocusPalette.Violet
+                    }
+                    val primaryFg = if (!allGranted && hasOverlay && !hasAccessibility) {
+                        Color.White
+                    } else {
+                        Color.Black
+                    }
+
+                    Button(
+                        onClick = {
+                            when {
+                                allGranted -> onContinue()
+                                !hasOverlay -> AccessibilityHelper.openOverlaySettings(context)
+                                else -> AccessibilityHelper.openSettings(context)
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = primaryBg,
+                            contentColor = primaryFg
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (allGranted) Icons.AutoMirrored.Filled.ArrowForward else Icons.Default.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                allGranted -> "Continue to App · ऐप खोलें"
+                                !hasOverlay -> "Allow Display Over Other Apps (1/2)"
+                                else -> "Enable Accessibility Service (2/2)"
+                            },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    if (!allGranted) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    refreshPermissions()
+                                    val nowOverlay = AccessibilityHelper.hasOverlayPermission(context)
+                                    val nowAcc = AccessibilityHelper.isEnabled(context)
+                                    val msg = when {
+                                        nowOverlay && nowAcc -> "Both permissions are now enabled!"
+                                        nowOverlay -> "Overlay allowed ✓ · Please enable Accessibility."
+                                        nowAcc -> "Accessibility allowed ✓ · Please allow Overlay."
+                                        else -> "Permissions not enabled yet."
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = FocusPalette.Cyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Refresh Status",
+                                    color = FocusPalette.Cyan,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            TextButton(
+                                onClick = onSkipForNow,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Skip for now · बाद में",
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionOnboardingCard(
+    stepNumber: String,
+    icon: ImageVector,
+    accent: Color,
+    titleEn: String,
+    titleHi: String,
+    bodyEn: String,
+    bodyHi: String,
+    buttonLabel: String,
+    isGranted: Boolean,
+    onGrantClick: () -> Unit,
+    extraFooter: (@Composable () -> Unit)? = null
+) {
+    val cardAccent = if (isGranted) FocusPalette.Emerald else accent
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        cardAccent.copy(alpha = if (isGranted) 0.16f else 0.13f),
+                        FocusPalette.Surface
+                    )
+                )
+            )
+            .border(
+                width = if (isGranted) 1.5.dp else 1.dp,
+                brush = FocusPalette.glassBorder(
+                    accent = cardAccent,
+                    topAlpha = if (isGranted) 0.65f else 0.50f,
+                    bottomAlpha = 0.12f
+                ),
+                shape = RoundedCornerShape(20.dp)
+            )
+            .padding(15.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(cardAccent.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                        .border(1.dp, cardAccent.copy(alpha = 0.48f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isGranted) Icons.Default.CheckCircle else icon,
+                        contentDescription = null,
+                        tint = cardAccent,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$stepNumber. $titleEn",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = titleHi,
+                        color = cardAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(cardAccent.copy(alpha = 0.16f))
+                        .border(1.dp, cardAccent.copy(alpha = 0.45f), RoundedCornerShape(99.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isGranted) "ALLOWED ✓" else "REQUIRED",
+                        color = cardAccent,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+            }
+
+            Text(
+                text = bodyEn,
+                color = FocusPalette.TextPrimary.copy(alpha = 0.92f),
+                fontSize = 11.8.sp,
+                lineHeight = 16.5.sp
+            )
+            HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.48f))
+            Text(
+                text = bodyHi,
+                color = FocusPalette.TextSecondary,
+                fontSize = 11.8.sp,
+                lineHeight = 17.sp
+            )
+
+            if (!isGranted) {
+                OutlinedButton(
+                    onClick = onGrantClick,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = accent.copy(alpha = 0.14f),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.OpenInNew,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = buttonLabel,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            extraFooter?.invoke()
+        }
     }
 }
 

@@ -569,11 +569,22 @@ fun SmartFocusApp(
 
     var showSplash by remember { mutableStateOf(shouldShowSplash) }
     var privacyAccepted by remember { mutableStateOf(AppConsentPrefs.isPrivacyPolicyAccepted(prefs)) }
+    var permissionsOnboardingDone by remember {
+        val initialOverlay = AccessibilityHelper.hasOverlayPermission(context)
+        val initialAccessibility = AccessibilityHelper.isEnabled(context)
+        mutableStateOf(
+            !AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = initialOverlay,
+                hasAccessibilityPermission = initialAccessibility
+            )
+        )
+    }
     var selectedPage by rememberSaveable { mutableStateOf(requestedTab) }
     var pendingFocusPreset by remember { mutableStateOf<FocusPresetRequest?>(null) }
 
-    LaunchedEffect(privacyAccepted, showSplash) {
-        if (privacyAccepted && !showSplash) {
+    LaunchedEffect(privacyAccepted, permissionsOnboardingDone, showSplash) {
+        if (privacyAccepted && permissionsOnboardingDone && !showSplash) {
             onPrivacyReady()
         }
     }
@@ -710,6 +721,26 @@ fun SmartFocusApp(
                 onAccepted = {
                     AppConsentPrefs.markPrivacyPolicyAccepted(prefs)
                     privacyAccepted = true
+                    val hasOverlayNow = AccessibilityHelper.hasOverlayPermission(context)
+                    val hasAccessibilityNow = AccessibilityHelper.isEnabled(context)
+                    if (hasOverlayNow && hasAccessibilityNow) {
+                        AppConsentPrefs.markPermissionsOnboardingSeen(prefs)
+                        permissionsOnboardingDone = true
+                    } else {
+                        permissionsOnboardingDone = false
+                    }
+                },
+                onExitApp = onExitBeforeConsent
+            )
+        } else if (!permissionsOnboardingDone) {
+            AppPermissionsOnboardingScreen(
+                onContinue = {
+                    AppConsentPrefs.markPermissionsOnboardingSeen(prefs)
+                    permissionsOnboardingDone = true
+                },
+                onSkipForNow = {
+                    AppConsentPrefs.markPermissionsOnboardingSeen(prefs)
+                    permissionsOnboardingDone = true
                 },
                 onExitApp = onExitBeforeConsent
             )

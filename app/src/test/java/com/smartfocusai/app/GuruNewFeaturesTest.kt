@@ -656,6 +656,55 @@ class GuruNewFeaturesTest {
     }
 
     @Test
+    fun permissionsOnboardingRunsAfterPrivacyUntilBothGrantedOrDismissed() {
+        val prefs = InMemorySharedPreferences()
+        assertFalse(AppConsentPrefs.hasSeenPermissionsOnboarding(prefs))
+
+        // Should show right after Privacy Policy if neither or only one permission is granted
+        assertTrue(
+            AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = false,
+                hasAccessibilityPermission = false
+            )
+        )
+        assertTrue(
+            AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = true,
+                hasAccessibilityPermission = false
+            )
+        )
+        assertTrue(
+            AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = false,
+                hasAccessibilityPermission = true
+            )
+        )
+
+        // Skips automatically when BOTH Display Over Other Apps and Accessibility are already granted
+        assertFalse(
+            AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = true,
+                hasAccessibilityPermission = true
+            )
+        )
+
+        // Once user completes or skips the onboarding step, it stays persisted as seen
+        AppConsentPrefs.markPermissionsOnboardingSeen(prefs)
+        assertTrue(AppConsentPrefs.hasSeenPermissionsOnboarding(prefs))
+        assertFalse(
+            AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = false,
+                hasAccessibilityPermission = false
+            )
+        )
+    }
+
+    @Test
     fun strictWebImageGateSkipsCasualAndGeneralChatButAllowsRealVisualTopics() {
         // Must NOT attach web images on everyday chat, greetings, general Q&A, coding, or math
         assertFalse(GuruIntentRouter.shouldAttachRealWebImages("hi"))
