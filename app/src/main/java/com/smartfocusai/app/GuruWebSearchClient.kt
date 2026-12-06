@@ -223,6 +223,8 @@ internal object GuruIntentRouter {
             "nai" to "nahi",
             "ni" to "nahi",
             "hn" to "haan",
+            "hm" to "hum",
+            "mai" to "main",
             "h" to "hai",
             "hu" to "hoon",
             "thk" to "thik",
@@ -270,8 +272,11 @@ internal object GuruIntentRouter {
     fun isLegacyAiArtPrompt(prompt: String): Boolean {
         val clean = prompt.trim()
         if (clean.isEmpty()) return false
+        if (Regex("""\b(mirror|lens|refraction|reflection|optics|how\s+to|kaise\s+banay|python|code|pdf)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+            return false
+        }
         return Regex("""^/(imagine|draw|paint)\s+""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
-            Regex("""\b(generate|create)\s+(?:me\s+)?(?:an?\s+)?ai\s+(image|photo|picture|art|wallpaper|logo|anime|cartoon)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
+            Regex("""\b(generate|create)\s+(?:me\s+)?(?:an?\s+)?(?:realistic\s+|ai\s+)?(image|photo|picture|art|artwork|wallpaper|logo|anime|cartoon)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
             Regex("""\bai\s+(image|photo|picture|art)\s+(generate|banao|bana\s*do|bna\s*do)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean)
     }
 
@@ -441,6 +446,13 @@ internal object GuruIntentRouter {
         if (casualConversationPatterns.any { it.containsMatchIn(clean) || it.containsMatchIn(normalized) }) {
             return true
         }
+        if (Regex(
+                """^(?:main|hum|i\s+am|i'm)\s+(?:bhi\s+)?(?:thik|theek|badhiya|badiya|mast|sahi|fine|good|great|ok|okay)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(normalized)
+        ) {
+            return true
+        }
         return false
     }
 
@@ -536,6 +548,7 @@ internal object GuruIntentRouter {
             return lower.contains("search") || lower.contains("web") || lower.contains("google") || lower.contains("latest")
         }
         if (trivialGreetingRegex.matches(clean)) return false
+        if (isLegacyAiArtPrompt(clean)) return false
         if (isCasualConversation(clean)) return false
         if (looksLikePersonalChitchatWithoutStudyTopic(clean)) return false
         if (pureArithmeticRegex.matches(clean)) return false
