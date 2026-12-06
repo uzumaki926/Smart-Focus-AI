@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -62,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -78,12 +80,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -745,33 +749,54 @@ fun SmartFocusApp(
                 onExitApp = onExitBeforeConsent
             )
         } else {
+            val isFocusEditorial = selectedPage == "Focus"
+            val view = LocalView.current
+            SideEffect {
+                val win = (view.context as? Activity)?.window
+                if (win != null) {
+                    val controller = WindowCompat.getInsetsController(win, view)
+                    controller.isAppearanceLightStatusBars = isFocusEditorial
+                    controller.isAppearanceLightNavigationBars = isFocusEditorial
+                }
+            }
             val ambientAccent by animateColorAsState(
                 targetValue = when (selectedPage) {
                     "AI Tutor" -> FocusPalette.PurpleGlow
                     "Routine" -> FocusPalette.Lime
                     "Usage" -> FocusPalette.Blue
-                    else -> FocusPalette.CyanGlow
+                    else -> Color(0xFFEA643B)
                 },
-                animationSpec = tween(durationMillis = 420),
+                animationSpec = tween(durationMillis = 360),
                 label = "ambient_tab_glow"
+            )
+            val canvasBg by animateColorAsState(
+                targetValue = if (isFocusEditorial) Color(0xFFF4F0EC) else FocusPalette.Bg,
+                animationSpec = tween(durationMillis = 280),
+                label = "canvas_bg"
             )
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = FocusPalette.Bg
+                color = canvasBg
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    ambientAccent.copy(alpha = 0.11f),
-                                    FocusPalette.BgElevated.copy(alpha = 0.65f),
-                                    FocusPalette.Bg
-                                ),
-                                center = Offset(520f, 80f),
-                                radius = 1040f
-                            )
+                        .then(
+                            if (isFocusEditorial) {
+                                Modifier.background(canvasBg)
+                            } else {
+                                Modifier.background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            ambientAccent.copy(alpha = 0.11f),
+                                            FocusPalette.BgElevated.copy(alpha = 0.65f),
+                                            FocusPalette.Bg
+                                        ),
+                                        center = Offset(520f, 80f),
+                                        radius = 1040f
+                                    )
+                                )
+                            }
                         )
                 ) {
                 Column(
@@ -956,21 +981,31 @@ fun SmartFocusApp(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Floating Charcoal-Glass Capsule Navigation Dock
+                    // Floating Capsule Navigation Dock (Jet-Black Editorial on Focus tab, Glass OLED on other tabs)
+                    val focusCoral = Color(0xFFEA643B)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(FocusPalette.DockSurfaceBrush)
-                            .border(
-                                width = 1.dp,
-                                brush = FocusPalette.glassBorder(
-                                    accent = ambientAccent,
-                                    topAlpha = 0.36f,
-                                    bottomAlpha = 0.09f
-                                ),
-                                shape = RoundedCornerShape(99.dp)
+                            .then(
+                                if (isFocusEditorial) {
+                                    Modifier
+                                        .background(Color(0xFF141414))
+                                        .border(1.dp, Color(0xFF2B2826), RoundedCornerShape(99.dp))
+                                } else {
+                                    Modifier
+                                        .background(FocusPalette.DockSurfaceBrush)
+                                        .border(
+                                            width = 1.dp,
+                                            brush = FocusPalette.glassBorder(
+                                                accent = ambientAccent,
+                                                topAlpha = 0.36f,
+                                                bottomAlpha = 0.09f
+                                            ),
+                                            shape = RoundedCornerShape(99.dp)
+                                        )
+                                }
                             )
                             .padding(vertical = 6.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -980,9 +1015,11 @@ fun SmartFocusApp(
                             icon = Icons.Default.Timer,
                             label = "Focus",
                             selected = selectedPage == "Focus",
-                            accent = FocusPalette.CyanGlow,
-                            activeBrush = FocusPalette.StartButtonBrush,
-                            activeContentColor = FocusPalette.OnAccent,
+                            accent = focusCoral,
+                            activeBrush = Brush.horizontalGradient(
+                                listOf(focusCoral, Color(0xFFF0734B))
+                            ),
+                            activeContentColor = Color(0xFF141414),
                             modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "Focus" }
                         )
