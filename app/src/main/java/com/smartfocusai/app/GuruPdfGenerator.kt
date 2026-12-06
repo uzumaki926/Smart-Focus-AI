@@ -63,12 +63,12 @@ object GuruPdfGenerator {
                 val blocks = GuruMathAndMarkdown.parseBlocks(markdownBody)
                 writer.drawBlocks(blocks)
 
-                // Embed any local attached / AI-generated images
+                // Embed any local attached images
                 localImagePaths.take(3).forEach { path ->
                     val bmp = AiTutorStorage.decodeThumbnail(path, 1000)
                     if (bmp != null) {
                         try {
-                            writer.drawBitmap(bmp, "Attached / Generated Image")
+                            writer.drawBitmap(bmp, "Attached Study Image")
                         } finally {
                             bmp.recycle()
                         }
@@ -77,8 +77,8 @@ object GuruPdfGenerator {
 
                 // Embed real web study images (fetched safely)
                 remoteImages.take(2).forEach { webImg ->
-                    val bytes = GuruImageGenerator.fetchImageBytes(webImg.imageUrl, readTimeoutMs = 10_000)
-                    val bmp = bytes?.let { GuruImageGenerator.decodeBoundedBitmap(it, 900) }
+                    val bytes = GuruWebMediaHelper.fetchImageBytes(webImg.imageUrl, readTimeoutMs = 10_000)
+                    val bmp = bytes?.let { GuruWebMediaHelper.decodeBoundedBitmap(it, 900) }
                     if (bmp != null) {
                         try {
                             val caption = buildString {

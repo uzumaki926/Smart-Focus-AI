@@ -10,117 +10,62 @@ import java.util.zip.ZipFile
 class GuruNewFeaturesTest {
 
     @Test
-    fun imageGenIntentOnlyTriggersOnExplicitCreation() {
-        // Explicit generation requests -> TRUE
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("generate an image of a calm study desk"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("/imagine neon library in rain"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ek sunset ki photo banao"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("image bana do mountain ki"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("draw a sketch of an atom"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("एक सुंदर तस्वीर बनाओ"))
-
-        // Concept explanations & real photo requests -> MUST BE FALSE
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("purn antarik parvartan ko samjhaao"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("total internal reflection ka photo dikhao"))
+    fun aiImageGenerationIsDisabledAndLegacyTagsAreStripped() {
+        // Synthetic AI image generation has been completely removed
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("generate an image of a calm study desk"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("/imagine neon library in rain"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("ek sunset ki photo banao"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("draw a cute cat"))
         assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("show me a diagram of human heart"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("photosynthesis kya hota hai explain karo"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("image generate na karo sirf photo dikhao"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("do not generate an image, explain refraction"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("तस्वीर मत बनाओ सिर्फ समझाओ"))
 
-        // Natural English / Hinglish / Hindi phrasings (no manual toggle required!)
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("draw a cute cat"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("hey can you paint a mountain lake at sunrise"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("generate a realistic futuristic city photo"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("make me a cool gaming logo"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ek sher ka phto bna do"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("bna do ek sunset ki photo"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ek mountain wallpaper chahiye"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("एक सुंदर पहाड़ और झील की फोटो बना दीजिए"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("बना दो एक शेर की तस्वीर"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("मुझे एक गेमिंग लोगो चाहिए"))
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("/draw neon cyber owl"))
+        // Legacy [GENERATE_IMAGE: ...] tags are cleanly stripped without crashing
+        val rawReply = "Here is the concept explanation.\n\n[GENERATE_IMAGE: golden lion at sunrise]\n\nCheck real web diagrams above."
+        val stripped = GuruIntentRouter.stripLegacyGenerateImageTags(rawReply)
+        assertFalse(stripped.contains("GENERATE_IMAGE"))
+        assertTrue(stripped.contains("Here is the concept explanation."))
+        assertTrue(stripped.contains("Check real web diagrams above."))
 
-        // Regional Indian & global languages (Layer 1 instant detection)
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("एक सुंदर डोंगराचे चित्र बनवा")) // Marathi
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("একটি বিড়ালের ছবি বানাও")) // Bengali
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("એક બિલાડીનો ફોટો બનાવો")) // Gujarati
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ਇੱਕ ਬਿੱਲੀ ਦੀ ਫੋਟੋ ਬਣਾਓ")) // Punjabi
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ஒரு பூனையின் படம் உருவாக்கு")) // Tamil
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ఒక పిల్లి చిత్రం తయారు చేయి")) // Telugu
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ایک بلی کی تصویر بنائیں")) // Urdu
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("أنشئ صورة لقطة لطيفة")) // Arabic
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("genera una imagen de un gato")) // Spanish
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("génère une image d'un chat")) // French
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("erstelle ein bild von einer katze")) // German
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("gere uma imagem de um gato")) // Portuguese
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("создай изображение кота")) // Russian
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("猫の画像を生成して")) // Japanese
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("生成一张可爱的猫图片")) // Chinese
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("고양이 이미지 만들어줘")) // Korean
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("buat gambar kucing lucu")) // Indonesian
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("sevimli kedi resim çiz")) // Turkish (accented ç)
-        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("bir görsel üret")) // Turkish (accented ü)
-
-        // Study/physics/tutorial/PDF false-positive guards -> MUST BE FALSE
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("When does a concave mirror create a real image?"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("How to create a logo in Canva?"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("Canva me logo kaise banaye"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("लोगो कैसे बनाएं"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("write python code to draw a circle"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("draw a conclusion from this experiment"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("is photo ka pdf bana do"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("convert this image to pdf"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("ek study timetable bana do"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("give me a photo of Taj Mahal"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("ताजमहल की असली फोटो दिखाओ"))
+        // Legacy art prompts are detected cleanly so real web concept images can be used when helpful
+        assertTrue(GuruIntentRouter.isLegacyAiArtPrompt("/imagine solar system"))
+        assertTrue(GuruIntentRouter.isLegacyAiArtPrompt("generate an image of mitochondria"))
+        assertFalse(GuruIntentRouter.isLegacyAiArtPrompt("explain Newton's second law"))
     }
 
     @Test
-    fun extractGenerateImageTagAndTranslationHelpers() {
-        val aiReply = """
-            ये रही आपकी सुंदर तस्वीर!
+    fun wordLimitEnforces2000WordInputCapAndReadingTime() {
+        assertEquals(2_000, GuruWordLimit.MAX_USER_PROMPT_WORDS)
+        assertEquals(5_000, GuruWordLimit.MAX_AI_ANSWER_WORDS)
+        assertEquals(0, GuruWordLimit.countWords("   "))
+        assertEquals(4, GuruWordLimit.countWords("hello   world\nfrom  india"))
 
-            [GENERATE_IMAGE: A majestic golden lion standing on a misty mountain peak at sunrise, photorealistic, warm light]
-        """.trimIndent()
-        val (clean, prompt) = GuruIntentRouter.extractGenerateImageTag(aiReply)
-        assertFalse(clean.contains("GENERATE_IMAGE"))
-        assertTrue(clean.contains("ये रही आपकी सुंदर तस्वीर!"))
-        assertEquals(
-            "A majestic golden lion standing on a misty mountain peak at sunrise, photorealistic, warm light",
-            prompt
-        )
+        val exact2000 = (1..2_000).joinToString(" ") { "word$it" }
+        val (clampedExact, trimmedExact) = GuruWordLimit.clampToMaxWords(exact2000, 2_000)
+        assertFalse(trimmedExact)
+        assertEquals(2_000, GuruWordLimit.countWords(clampedExact))
 
-        val (noTagText, noTagPrompt) = GuruIntentRouter.extractGenerateImageTag("Normal physics explanation.")
-        assertEquals("Normal physics explanation.", noTagText)
-        assertEquals(null, noTagPrompt)
+        val over2050 = (1..2_050).joinToString(" ") { "word$it" }
+        val (clampedOver, trimmedOver) = GuruWordLimit.clampToMaxWords(over2050, 2_000)
+        assertTrue(trimmedOver)
+        assertEquals(2_000, GuruWordLimit.countWords(clampedOver))
+        assertTrue(clampedOver.endsWith("word2000"))
 
-        assertEquals("calm sunset beach", GuruIntentRouter.extractImageGenerationPrompt("generate an image of calm sunset beach"))
-        assertEquals("ek sunset", GuruIntentRouter.extractImageGenerationPrompt("ek sunset ki photo bana do"))
-        assertEquals("एक सुंदर पहाड़", GuruIntentRouter.extractImageGenerationPrompt("एक सुंदर पहाड़ की फोटो बना दीजिए"))
-
-        assertTrue(GuruIntentRouter.shouldTranslateImagePrompt("एक सुंदर पहाड़ की फोटो बनाओ"))
-        assertTrue(GuruIntentRouter.shouldTranslateImagePrompt("ek sundar pahad aur nadi"))
-        assertTrue(GuruIntentRouter.shouldTranslateImagePrompt("猫の画像を生成して"))
-        assertFalse(GuruIntentRouter.shouldTranslateImagePrompt("minimalist snow mountain lake at sunrise"))
+        assertEquals(1, GuruWordLimit.estimateReadingMinutes(120))
+        assertEquals(5, GuruWordLimit.estimateReadingMinutes(1_000))
     }
 
     @Test
-    fun imageUrlPathBoundingAndContentTypeValidation() {
-        val longHindi = "एक सुंदर बर्फीले पहाड़ के पास शांत झील और उगते सूरज का दृश्य ".repeat(10)
-        val encoded = encodeUrlPathBounded(longHindi, maxEncodedChars = 300)
-        assertTrue(encoded.isNotEmpty())
-        assertTrue(encoded.length <= 300)
-        // Must decode cleanly back to valid UTF-8 without broken trailing %XX sequences
-        val decoded = java.net.URLDecoder.decode(encoded, "UTF-8")
-        assertTrue(longHindi.startsWith(decoded))
-
+    fun webMediaHelperValidatesContentTypesAndExportNames() {
         assertTrue(isAcceptableImageContentType("image/jpeg"))
         assertTrue(isAcceptableImageContentType("image/png; charset=binary"))
         assertTrue(isAcceptableImageContentType("image/webp"))
         assertTrue(isAcceptableImageContentType(null))
         assertFalse(isAcceptableImageContentType("text/html; charset=utf-8"))
         assertFalse(isAcceptableImageContentType("application/json"))
+
+        val safe = sanitizeExportFileName("Heart / Diagram: 2026?", "study_img")
+        assertFalse(safe.contains("/"))
+        assertFalse(safe.contains("?"))
+        assertTrue(safe.isNotBlank())
     }
 
     @Test
@@ -353,35 +298,25 @@ class GuruNewFeaturesTest {
     }
 
     @Test
-    fun inAppImageRefinementAndRouteModeDefaultsWorkWithoutPhoneDelegation() {
-        // 1. In-app image refinement detection (English / Hinglish / Hindi)
-        assertTrue(isImageRefinementRequest("nahi aur badhiya banao"))
-        assertTrue(isImageRefinementRequest("achha nahi hai aur acche se banao"))
-        assertTrue(isImageRefinementRequest("make it better and more realistic"))
-        assertTrue(isImageRefinementRequest("नहीं और बढ़िया बनाओ"))
-        assertFalse(isImageRefinementRequest("explain Newton's second law"))
-        assertFalse(isImageRefinementRequest("iska pdf bana do"))
-
-        // 2. Refined prompt enrichment
-        val refined = buildRefinedImagePrompt("golden lion on mountain", "aur realistic banao", 2)
-        assertTrue(refined.contains("golden lion on mountain"))
-        assertTrue(refined.contains("aur realistic banao"))
-
-        // 3. In-app route mode parsing & legacy "phone_ai" migration to GOOGLE_DIRECT
+    fun routeModeAndPersonaMigrationRemoveMultiAiRaceCleanly() {
+        // In-app route mode parsing & legacy "phone_ai" migration to GOOGLE_DIRECT
         assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId(null))
         assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("google_direct"))
         assertEquals(AiChatRouteMode.API_WITH_DIRECT_FALLBACK, AiChatRouteMode.fromId("api_auto"))
         assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("phone_ai"))
         assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("api_only"))
 
-        // 4. ImageGenEngine defaults and migrates legacy "phone_ai" cleanly to AUTO
-        assertEquals(ImageGenEngine.AUTO, ImageGenEngine.fromId(null))
-        assertEquals(ImageGenEngine.AUTO, ImageGenEngine.fromId("phone_ai"))
-        assertEquals(ImageGenEngine.DEDICATED_KEY, ImageGenEngine.fromId("dedicated_key"))
+        // Legacy Multi-AI Race ("auto_balanced") migrates cleanly to SMART_TUTOR
+        assertEquals(AiPersonaStyle.SMART_TUTOR, AiPersonaStyle.fromId(null))
+        assertEquals(AiPersonaStyle.SMART_TUTOR, AiPersonaStyle.fromId("auto_balanced"))
+        assertEquals(AiPersonaStyle.SMART_TUTOR, AiPersonaStyle.fromId("smart_tutor"))
+        assertEquals(AiPersonaStyle.GEMINI, AiPersonaStyle.fromId("gemini"))
+        assertEquals(AiPersonaStyle.CHATGPT, AiPersonaStyle.fromId("chatgpt"))
+        assertEquals(AiPersonaStyle.GOOGLE_DIRECT, AiPersonaStyle.fromId("google_direct"))
     }
 
     @Test
-    fun directGoogleChatParsesRssOpenAiAndGroundedDigestCleanly() {
+    fun directGoogleChatParsesRssOpenAiAndRelevanceFilteredDigestCleanly() {
         val sampleXml = """
             <rss><channel>
               <item>
@@ -411,83 +346,39 @@ class GuruNewFeaturesTest {
         )
         assertEquals("Plain text reply", DirectGoogleChatClient.parseOpenAiContent("Plain text reply"))
 
+        // Relevance filter MUST block unrelated Bollywood song/film dumps on casual Hinglish!
+        val unrelatedSong = GuruWebSource(
+            title = "Kya Kar Rahe Ho (Asha Bhosle song)",
+            snippet = "A 1978 Hindi film song performed by Asha Bhosle from a Bollywood soundtrack.",
+            url = "https://en.wikipedia.org/wiki/Asha_Bhosle"
+        )
+        assertTrue(
+            DirectGoogleChatClient.filterRelevantSources("ky kar rahe ho", listOf(unrelatedSong)).isEmpty()
+        )
+        assertEquals("", DirectGoogleChatClient.buildGroundedWebDigest("ky kar rahe ho", listOf(unrelatedSong)))
+
+        // Genuine study topic Wikipedia entry MUST pass relevance guard cleanly
         val wikiSrc = GuruWebSource(
             title = "Total internal reflection",
             snippet = "Total internal reflection is the complete reflection of a ray of light within a medium such as water or glass from the surrounding surfaces.",
             url = "https://en.wikipedia.org/wiki/Total_internal_reflection"
         )
         val digest = DirectGoogleChatClient.buildGroundedWebDigest(
-            "purn antarik parvartan",
-            listOf(parsed[0], wikiSrc)
+            "total internal reflection",
+            listOf(wikiSrc)
         )
-        assertTrue(digest.contains("### Total internal reflection"))
-        assertTrue(digest.contains("ISRO Gaganyaan & Orbital Update"))
-        assertTrue(digest.contains("Live Google & Web Highlights"))
+        assertTrue(digest.contains("## Total internal reflection"))
+        assertTrue(digest.contains("complete reflection of a ray of light"))
     }
 
     @Test
-    fun parallelMultiAiRacePicksFastestWinnerSkipsFailuresAndRespectsTimeout() {
-        val slowCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-        val start = System.currentTimeMillis()
-        val winner = DirectGoogleChatClient.raceFirstSuccess(
-            tasks = listOf(
-                "Broken AI" to { _ -> Result.failure(IllegalStateException("HTTP 402")) },
-                "Slow AI" to { cancelled ->
-                    var i = 0
-                    while (i < 25 && !cancelled.get() && !Thread.currentThread().isInterrupted) {
-                        try {
-                            Thread.sleep(25L)
-                        } catch (_: InterruptedException) {
-                            slowCancelled.set(true)
-                            break
-                        }
-                        i++
-                    }
-                    if (cancelled.get() || Thread.currentThread().isInterrupted) {
-                        slowCancelled.set(true)
-                        Result.failure(IllegalStateException("cancelled"))
-                    } else {
-                        Result.success("Slow answer that should not win")
-                    }
-                },
-                "Fast AI" to { _ ->
-                    Thread.sleep(40L)
-                    Result.success("Fast parallel answer delivered first!")
-                }
-            ),
-            timeoutMs = 2_000L
-        )
-        val elapsed = System.currentTimeMillis() - start
-        assertTrue(winner.isSuccess)
-        assertEquals("Fast AI", winner.getOrThrow().first)
-        assertEquals("Fast parallel answer delivered first!", winner.getOrThrow().second)
-        assertTrue("Expected fast completion under 450ms, was ${elapsed}ms", elapsed < 450L)
-
-        // All failing returns failure cleanly
-        val allFail = DirectGoogleChatClient.raceFirstSuccess(
-            tasks = listOf(
-                "A" to { _ -> Result.failure(Exception("errA")) },
-                "B" to { _ -> Result.success("   ") }
-            ),
-            timeoutMs = 500L
-        )
-        assertTrue(allFail.isFailure)
-
-        // Timeout returns failure cleanly within budget
-        val timedOut = DirectGoogleChatClient.raceFirstSuccess(
-            tasks = listOf(
-                "Stuck AI" to { cancelled ->
-                    try {
-                        Thread.sleep(600L)
-                    } catch (_: InterruptedException) {
-                        cancelled.set(true)
-                    }
-                    Result.success("Too late")
-                }
-            ),
-            timeoutMs = 120L
-        )
-        assertTrue(timedOut.isFailure)
+    fun adaptiveTokenBudgetMatchesPromptComplexity() {
+        assertEquals(380, DirectGoogleChatClient.computeAdaptiveMaxTokens("ky kar rahe ho", isCasual = true, wantsPdf = false, wantsSlides = false))
+        assertEquals(2_400, DirectGoogleChatClient.computeAdaptiveMaxTokens("explain Newton's first law", isCasual = false, wantsPdf = false, wantsSlides = false))
+        assertEquals(7_200, DirectGoogleChatClient.computeAdaptiveMaxTokens("write a detailed 4000 word complete chapter guide on thermodynamics", isCasual = false, wantsPdf = false, wantsSlides = false))
+        assertEquals(7_200, DirectGoogleChatClient.computeAdaptiveMaxTokens("organic chemistry notes", isCasual = false, wantsPdf = true, wantsSlides = false))
+        assertTrue(GuruIntentRouter.wantsLongDetailedAnswer("Explain complete history of India in 3000 words"))
+        assertFalse(GuruIntentRouter.wantsLongDetailedAnswer("What is the formula for water?"))
     }
 
     @Test
@@ -602,19 +493,28 @@ class GuruNewFeaturesTest {
         assertFalse(GuruIntentRouter.isCasualConversation("latest ISRO Chandrayaan mission updates"))
         assertTrue(GuruIntentRouter.shouldAutoWebSearch("latest ISRO Chandrayaan mission updates", false, false))
 
-        // Persona resolution & warm language-matched fallback replies
-        assertEquals(AiPersonaStyle.GEMINI, DirectGoogleChatClient.resolvePersonaFromPackage("gemini"))
-        assertEquals(AiPersonaStyle.CHATGPT, DirectGoogleChatClient.resolvePersonaFromPackage("chatgpt"))
-        assertEquals(AiPersonaStyle.GOOGLE_DIRECT, DirectGoogleChatClient.resolvePersonaFromPackage("google"))
-        val hinglishReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("kaise ho bhai?", AiPersonaStyle.GEMINI)
+        // Hinglish shorthand chitchat MUST be treated as casual (never triggers unrelated song/wiki dump!)
+        assertTrue(GuruIntentRouter.isCasualConversation("ky kar rahe ho"))
+        assertTrue(GuruIntentRouter.isCasualConversation("kkrh bhai"))
+        assertTrue(GuruIntentRouter.isCasualConversation("khana khaya ky"))
+        assertTrue(GuruIntentRouter.isCasualConversation("hm thik h tm btao"))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("ky kar rahe ho", false, false))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("kkrh", false, false))
+
+        // Warm language-matched persona fallback replies
+        val kkrhReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("ky kar rahe ho", AiPersonaStyle.GEMINI)
+        assertTrue(kkrhReply.contains("free hoon") || kkrhReply.contains("ready hoon") || kkrhReply.contains("kya kar rahe ho"))
+        assertFalse(kkrhReply.contains("Asha Bhosle"))
+        val hinglishReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("kaise ho bhai?", AiPersonaStyle.SMART_TUTOR)
         assertTrue(hinglishReply.isNotBlank())
-        assertFalse(hinglishReply.contains("Live Google & Web Highlights"))
         val hindiReply = DirectGoogleChatClient.buildCasualPersonaFallbackReply("नमस्ते कैसे हो?", AiPersonaStyle.CHATGPT)
         assertTrue(hindiReply.contains("बढ़िया"))
     }
 
     @Test
-    fun sanitizeAiReplyStripsSponsorsAndRejectsErrorOrDeprecationPages() {
+    fun sanitizeAiReplyStripsThinkBlocksSponsorsAndRejectsErrorOrDeprecationPages() {
+        val withThink = "<think>internal chain of thought</think>\nNewton's first law explains inertia."
+        assertEquals("Newton's first law explains inertia.", DirectGoogleChatClient.sanitizeAiReply(withThink))
         val withSponsor = "Newton's first law explains inertia.\n---\n**Support Pollinations.AI:** donate here"
         assertEquals("Newton's first law explains inertia.", DirectGoogleChatClient.sanitizeAiReply(withSponsor))
         assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("<!DOCTYPE html><html>502 Bad Gateway</html>"))
@@ -697,36 +597,61 @@ class GuruNewFeaturesTest {
     }
 
     @Test
-    fun dedicatedImageApiKeyParserAutoDetectsProviderAndBestModels() {
-        assertEquals(null, GuruImageGenerator.parseDedicatedImageApiConfig("   "))
+    fun studyVideoIntentPlatformDetectionParsersAndStorageRoundTripWork() {
+        // 1. Video request intent detection
+        assertTrue(GuruIntentRouter.isStudyVideoRequest("Electrostatics one shot video link do"))
+        assertTrue(GuruIntentRouter.isStudyVideoRequest("best youtube lecture for organic chemistry"))
+        assertTrue(GuruIntentRouter.isStudyVideoRequest("thermodynamics ka one-shot video kaha milega"))
+        assertFalse(GuruIntentRouter.isStudyVideoRequest("what is the SI unit of force"))
 
-        val hf = GuruImageGenerator.parseDedicatedImageApiConfig("hf_abc123xyz")!!
-        assertEquals(DedicatedImageProvider.HUGGINGFACE, hf.provider)
-        assertEquals("hf_abc123xyz", hf.token)
-        assertTrue(hf.isComplete)
-        assertEquals("black-forest-labs/FLUX.1-schnell", hf.provider.autoModels.first())
+        // 2. Video platform detection ("where available")
+        assertEquals("YouTube", detectVideoPlatform("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals("YouTube", detectVideoPlatform("https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals("Khan Academy", detectVideoPlatform("https://www.khanacademy.org/science/physics/forces"))
+        assertEquals("Physics Wallah (PW)", detectVideoPlatform("https://www.pw.live/physics/electrostatics"))
+        assertEquals("NPTEL / SWAYAM", detectVideoPlatform("https://nptel.ac.in/courses/115101001"))
+        assertEquals("MIT OpenCourseWare", detectVideoPlatform("https://ocw.mit.edu/courses/18-01sc"))
+        assertEquals("dQw4w9WgXcQ", extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"))
+        assertEquals("dQw4w9WgXcQ", extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ"))
 
-        val poly = GuruImageGenerator.parseDedicatedImageApiConfig("sk_pollinations_secret")!!
-        assertEquals(DedicatedImageProvider.POLLINATIONS, poly.provider)
-        assertEquals("sk_pollinations_secret", poly.token)
-        assertTrue(poly.isComplete)
-        assertEquals("flux", poly.provider.autoModels.first())
+        // 3. YouTube search HTML parser extracts videoId, title, channel, duration
+        val ytHtml = """
+            "videoRenderer":{"videoId":"AbCdEf12345","title":{"runs":[{"text":"Electrostatics One Shot Class 12"}]},"longBylineText":{"runs":[{"text":"Physics Wallah"}]},"lengthText":{"simpleText":"2:14:30"}}
+        """.trimIndent()
+        val parsedYt = parseYouTubeSearchHtml(ytHtml, maxResults = 3)
+        assertEquals(1, parsedYt.size)
+        assertEquals("https://www.youtube.com/watch?v=AbCdEf12345", parsedYt[0].url)
+        assertEquals("YouTube", parsedYt[0].platform)
+        assertEquals("Electrostatics One Shot Class 12", parsedYt[0].title)
+        assertEquals("Physics Wallah", parsedYt[0].channelOrHost)
+        assertEquals("2:14:30", parsedYt[0].durationOrMeta)
 
-        val cfCombined = GuruImageGenerator.parseDedicatedImageApiConfig("acc123456:cf_tok_987654")!!
-        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfCombined.provider)
-        assertEquals("acc123456", cfCombined.accountId)
-        assertEquals("cf_tok_987654", cfCombined.token)
-        assertTrue(cfCombined.isComplete)
-        assertEquals("@cf/black-forest-labs/flux-1-schnell", cfCombined.provider.autoModels.first())
+        // 4. Prompt context lists exact hosting platform & link
+        val ctx = buildVideoPromptContext(parsedYt)
+        assertTrue(ctx.contains("Platform: YouTube"))
+        assertTrue(ctx.contains("https://www.youtube.com/watch?v=AbCdEf12345"))
 
-        val cfMissingAcc = GuruImageGenerator.parseDedicatedImageApiConfig("cf_raw_token_only")!!
-        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfMissingAcc.provider)
-        assertTrue(cfMissingAcc.needsAccountId)
-        assertFalse(cfMissingAcc.isComplete)
-
-        val cfSeparate = GuruImageGenerator.parseDedicatedImageApiConfig("cf_raw_token_only", "acc999")!!
-        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfSeparate.provider)
-        assertEquals("acc999", cfSeparate.accountId)
-        assertTrue(cfSeparate.isComplete)
+        // 5. AiTutorStorage round-trip serialization preserves webVideos cleanly
+        val chat = GuruChat(
+            id = "vid_chat_1",
+            title = "Electrostatics One Shot",
+            updatedAt = 1_765_000_000_000L,
+            messages = listOf(
+                GuruChatMessage(text = "Electrostatics one shot video do", isUser = true),
+                GuruChatMessage(
+                    text = "Here is a top one-shot lecture on YouTube.",
+                    isUser = false,
+                    webVideos = parsedYt
+                )
+            )
+        )
+        val encoded = AiTutorStorage.serializeChatsJson(listOf(chat))
+        val decoded = AiTutorStorage.parseChatsJson(encoded)
+        assertEquals(1, decoded.size)
+        val restoredVids = decoded[0].messages[1].webVideos
+        assertEquals(1, restoredVids.size)
+        assertEquals("YouTube", restoredVids[0].platform)
+        assertEquals("Physics Wallah", restoredVids[0].channelOrHost)
+        assertEquals("https://www.youtube.com/watch?v=AbCdEf12345", restoredVids[0].url)
     }
 }

@@ -63,7 +63,6 @@ object GoogleCloudConnector {
     private const val KEY_DRIVE_LIMIT = "g_drive_limit_bytes"
     private const val KEY_DRIVE_FOLDER_ID = "g_drive_folder_id"
     private const val KEY_LAST_BACKUP = "g_drive_last_backup_ms"
-    private const val KEY_CONNECTOR_IMAGE_ENGINE = "connector_image_engine"
     private const val KEY_CONNECTOR_AUTO_WEB = "connector_auto_web"
     private const val KEY_CONNECTOR_AUTO_IMAGES = "connector_auto_web_images"
 
@@ -113,13 +112,6 @@ object GoogleCloudConnector {
 
     fun saveClientId(context: Context, clientId: String) {
         SecurePrefs.putString(context, KEY_CLIENT_ID, normalizeSecretKey(clientId))
-    }
-
-    fun getPreferredImageEngine(context: Context): ImageGenEngine =
-        ImageGenEngine.fromId(SecurePrefs.getString(context, KEY_CONNECTOR_IMAGE_ENGINE))
-
-    fun setPreferredImageEngine(context: Context, engine: ImageGenEngine) {
-        SecurePrefs.putString(context, KEY_CONNECTOR_IMAGE_ENGINE, engine.id)
     }
 
     fun isAutoWebSearchEnabled(context: Context): Boolean {

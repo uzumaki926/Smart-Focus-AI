@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -124,8 +125,6 @@ import java.util.UUID
 private const val GURU_PREFS = "smart_focus_ai_tutor"
 private const val GURU_LEGACY_GEMINI_KEY = "gemini_api_key"
 private const val GURU_TAVILY_KEY = "tavily_search_api_key"
-private const val GURU_IMAGE_API_KEY = "dedicated_image_api_key"
-private const val GURU_IMAGE_ACCOUNT_ID = "dedicated_image_account_id"
 private const val GURU_PROVIDERS_KEY = "multi_ai_providers"
 private const val GURU_SELECTED_KEY = "selected_ai_provider"
 internal const val MAX_CHAT_ATTACHED_IMAGES = 6
@@ -144,10 +143,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var savedTavilyKey by mutableStateOf("")
         private set
-    var savedImageApiKey by mutableStateOf("")
-        private set
-    var savedImageAccountId by mutableStateOf("")
-        private set
 
     // Editable draft values in Settings UI
     val draftKeys = mutableStateMapOf<String, String>()
@@ -155,8 +150,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var draftCustomName by mutableStateOf("Custom AI")
     var draftCustomUrl by mutableStateOf("")
     var draftTavilyKey by mutableStateOf("")
-    var draftImageApiKey by mutableStateOf("")
-    var draftImageAccountId by mutableStateOf("")
 
     var selectedProviderId by mutableStateOf(
         metaPrefs.getString(GURU_SELECTED_KEY, "gemini") ?: "gemini"
@@ -183,19 +176,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
         private set
     var createPdfMode by mutableStateOf(false)
-    var imageGenEngine by mutableStateOf(GoogleCloudConnector.getPreferredImageEngine(appCtx))
-        private set
     var chatRouteMode by mutableStateOf(InAppAiPrefs.getChatRouteMode(appCtx))
-        private set
-    var multiAiRaceEnabled by mutableStateOf(InAppAiPrefs.isMultiAiRaceEnabled(appCtx))
         private set
     var selectedPersona by mutableStateOf(InAppAiPrefs.getSelectedPersona(appCtx))
         private set
-    var lastRaceWinnerLabel by mutableStateOf(DirectGoogleChatClient.lastWinnerLabel)
-        private set
-    var lastRaceLatencyMs by mutableStateOf(DirectGoogleChatClient.lastLatencyMs)
-        private set
-    private val lastImageAttemptByChat = HashMap<String, Int>()
     var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
         private set
     var googleAccountEmail by mutableStateOf(GoogleCloudConnector.getState(appCtx).email)
@@ -214,11 +198,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var webProviderLabel by mutableStateOf("")
     var webResults by mutableStateOf<List<GuruWebSource>>(emptyList())
     var webImages by mutableStateOf<List<GuruWebImage>>(emptyList())
+    var webVideos by mutableStateOf<List<GuruVideoResult>>(emptyList())
 
     val providerTestResults = mutableStateMapOf<String, String>()
     val providerTesting = mutableStateMapOf<String, Boolean>()
     var tavilyStatusMessage by mutableStateOf("")
-    var imageApiStatusMessage by mutableStateOf("")
 
     init {
         loadSavedProviderConfigs()
@@ -287,21 +271,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             appCtx,
             GURU_LEGACY_GEMINI_KEY,
             GURU_PROVIDERS_KEY,
-            GURU_TAVILY_KEY,
-            GURU_IMAGE_API_KEY,
-            GURU_IMAGE_ACCOUNT_ID
+            GURU_TAVILY_KEY
         )
 
         val tavily = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_TAVILY_KEY))
         savedTavilyKey = tavily
         draftTavilyKey = tavily
-
-        val imgKey = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_IMAGE_API_KEY))
-        val imgAcc = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_IMAGE_ACCOUNT_ID))
-        savedImageApiKey = imgKey
-        draftImageApiKey = imgKey
-        savedImageAccountId = imgAcc
-        draftImageAccountId = imgAcc
     }
 
     private fun persistEncryptedConfigs() {
@@ -325,8 +300,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         SecurePrefs.putString(appCtx, GURU_PROVIDERS_KEY, json.toString())
         SecurePrefs.putString(appCtx, GURU_TAVILY_KEY, savedTavilyKey)
-        SecurePrefs.putString(appCtx, GURU_IMAGE_API_KEY, savedImageApiKey)
-        SecurePrefs.putString(appCtx, GURU_IMAGE_ACCOUNT_ID, savedImageAccountId)
         metaPrefs.edit().putString(GURU_SELECTED_KEY, selectedProviderId).apply()
     }
 
@@ -417,60 +390,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         tavilyStatusMessage = "Removed Tavily API key."
     }
 
-    fun hasReadyDedicatedImageKey(): Boolean =
-        GuruImageGenerator.parseDedicatedImageApiConfig(savedImageApiKey, savedImageAccountId)?.isComplete == true
-
-    fun saveImageApiKey(showFeedback: Boolean = false): Boolean {
-        val cleanedKey = normalizeSecretKey(draftImageApiKey)
-        val cleanedAcc = normalizeSecretKey(draftImageAccountId)
-        if (cleanedKey.isBlank()) {
-            if (showFeedback) {
-                imageApiStatusMessage = "Please enter or paste an Image Generation API key first."
-            }
-            return false
-        }
-        val parsed = GuruImageGenerator.parseDedicatedImageApiConfig(cleanedKey, cleanedAcc)
-        if (parsed == null) {
-            if (showFeedback) {
-                imageApiStatusMessage = "Please enter a valid API key."
-            }
-            return false
-        }
-        if (parsed.needsAccountId) {
-            if (showFeedback) {
-                imageApiStatusMessage = "Also paste your Cloudflare Account ID below (or paste accountId:apiToken)."
-            }
-            return false
-        }
-        savedImageApiKey = parsed.token
-        draftImageApiKey = parsed.token
-        savedImageAccountId = parsed.accountId
-        draftImageAccountId = parsed.accountId
-        persistEncryptedConfigs()
-        if (showFeedback) {
-            imageApiStatusMessage = "Saved! Auto: ${parsed.provider.displayName} · Best model selected automatically."
-        }
-        return true
-    }
-
-    fun removeImageApiKey() {
-        savedImageApiKey = ""
-        draftImageApiKey = ""
-        savedImageAccountId = ""
-        draftImageAccountId = ""
-        persistEncryptedConfigs()
-        imageApiStatusMessage = "Removed Image Generation API key."
-    }
-
     fun finishSettings(): Boolean {
         saveTavilyKey()
-        if (normalizeSecretKey(draftImageApiKey).isNotBlank()) {
-            val imgChanged = normalizeSecretKey(draftImageApiKey) != savedImageApiKey ||
-                normalizeSecretKey(draftImageAccountId) != savedImageAccountId
-            if (imgChanged) {
-                saveImageApiKey(showFeedback = true)
-            }
-        }
         // Validate and persist any provider where the user entered a draft key
         allProviders().forEach { provider ->
             val draft = normalizeSecretKey(draftKeys[provider.id].orEmpty())
@@ -700,7 +621,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     fun createNewChat(keepDocument: Boolean = false, initialInput: String = "") {
         currentChatId = ""
-        messageInput = initialInput
+        updateMessageInputClamped(initialInput)
         clearPendingImage(deleteIfUnused = true)
         if (!keepDocument) {
             selectedDocumentName = null
@@ -726,7 +647,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (loading || readingDocument || processingImage) return
         clearPendingImage(deleteIfUnused = true)
         editingMessageIndex = index
-        messageInput = message.text
+        updateMessageInputClamped(message.text)
         // Preserve existing photo(s) and document attachments when editing a message!
         selectedImagePaths = message.allImagePaths.take(MAX_CHAT_ATTACHED_IMAGES)
         selectedImageMime = message.imageMimeType
@@ -766,9 +687,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         GoogleCloudConnector.setAutoWebImagesEnabled(appCtx, enabled)
     }
 
-    fun updateImageGenEngine(engine: ImageGenEngine) {
-        imageGenEngine = engine
-        GoogleCloudConnector.setPreferredImageEngine(appCtx, engine)
+    /** Updates chat input while strictly enforcing the 2,000-word maximum limit. Returns true if trimmed. */
+    fun updateMessageInputClamped(raw: String): Boolean {
+        val (clamped, trimmed) = GuruWordLimit.clampToMaxWords(raw, GuruWordLimit.MAX_USER_PROMPT_WORDS)
+        messageInput = clamped
+        return trimmed
+    }
+
+    /** Sends a 1-tap follow-up prompt inside the active chat (e.g. Videos / Simpler / Deep Dive). */
+    fun quickSendFollowUp(prompt: String) {
+        if (loading || readingDocument || processingImage) return
+        updateMessageInputClamped(prompt)
+        sendMessage()
     }
 
     fun refreshConnectorState() {
@@ -801,27 +731,36 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         webError = ""
         webResults = emptyList()
         webImages = emptyList()
+        webVideos = emptyList()
         webProviderLabel = ""
 
         val keyCopy = savedTavilyKey
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6, includeImages = true)
+            val webDeferred = withContext(Dispatchers.IO) {
+                val webRes = searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6, includeImages = true)
+                val vids = if (GuruIntentRouter.isStudyVideoRequest(trimmed)) {
+                    runCatching { searchStudyVideos(keyCopy, trimmed, maxVideos = 4) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                webRes to vids
             }
+            val (result, vids) = webDeferred
             webSearching = false
+            webVideos = vids
             if (result.isSuccess) {
                 val resp = result.getOrThrow()
                 webProviderLabel = resp.providerLabel
                 webResults = resp.sources
                 webImages = resp.images
-                if (resp.sources.isEmpty() && resp.images.isEmpty()) {
+                if (resp.sources.isEmpty() && resp.images.isEmpty() && vids.isEmpty()) {
                     webError = if (keyCopy.isBlank()) {
                         "No instant summary found for this topic. Try broader terms, or add an optional free Tavily key in Settings for full web search."
                     } else {
                         "No results found. Try different search keywords."
                     }
                 }
-            } else {
+            } else if (vids.isEmpty()) {
                 webError = result.exceptionOrNull()?.message ?: "Web search failed."
             }
         }
@@ -840,7 +779,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     fun sendMessage() {
         val editIdx = editingMessageIndex
-        val question = messageInput.trim()
+        val (clampedQuestion, _) = GuruWordLimit.clampToMaxWords(messageInput.trim(), GuruWordLimit.MAX_USER_PROMPT_WORDS)
+        val question = clampedQuestion.trim()
         val imagePaths = selectedImagePaths.toList()
         val imagePath = imagePaths.firstOrNull()
         val hasImages = imagePaths.isNotEmpty()
@@ -871,18 +811,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
             lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
 
-        // Check if user is asking to improve/redo the previous generated image ("nahi aur badhiya banao", "make it realistic")
-        val prevMsgWasGeneratedImg = lastAssistantMsg?.isGeneratedImage == true
-        val isImageRefinement = !hasAttachment && !pdfModeActive && !isWholeChatPdf && !isPrevAnswerPdf &&
-            prevMsgWasGeneratedImg && isImageRefinementRequest(effectiveQuestion)
-
-        // Auto-detect explicit image generation in English, Hindi, Hinglish & 20+ languages (no toggle needed!).
-        val isExplicitImageGen = !hasAttachment && !pdfModeActive && !isWholeChatPdf && !isPrevAnswerPdf &&
-            (isImageRefinement || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
-
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
         val routeMode = chatRouteMode
-        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT && !multiAiRaceEnabled) {
+        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) {
             resolveMatchingConnectedApiProviderId(selectedPersona)
         } else null
         val effectiveProvider = if (lockedPersonaProviderId != null) {
@@ -897,7 +828,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             (routeMode == AiChatRouteMode.GOOGLE_DIRECT && lockedPersonaProviderId == null) ||
                 (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
             )
-        if (!isExplicitImageGen && !isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canUseDirectGoogle) {
+        if (!isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canUseDirectGoogle) {
             statusMessage = if (!imagePath.isNullOrBlank()) {
                 "Image / photo analysis ke liye Settings me API key connect karein (text chat free kaam karta hai)."
             } else {
@@ -911,8 +842,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
         val customEndpoint = savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
-        val geminiKeyCopy = savedKeys["gemini"].orEmpty()
-        val openAiKeyCopy = savedKeys["openai"].orEmpty()
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
             effectiveQuestion,
             hasAttachedDocument = !docText.isNullOrBlank(),
@@ -921,12 +850,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val shouldAttachWebImages = autoWebImagesEnabled
         val wantsPdf = pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)
         val wantsSlides = GuruIntentRouter.isSlidesExportRequest(effectiveQuestion)
-        // Prioritize saved dedicated Image Generation API key inside chat; otherwise honor chosen in-app engine.
-        val selectedEngine = when {
-            hasReadyDedicatedImageKey() && (imageGenEngine == ImageGenEngine.AUTO || imageGenEngine == ImageGenEngine.DEDICATED_KEY) ->
-                if (imageGenEngine == ImageGenEngine.DEDICATED_KEY) ImageGenEngine.DEDICATED_KEY else ImageGenEngine.AUTO
-            else -> imageGenEngine
-        }
+        val wantsVideos = !hasImages && GuruIntentRouter.isStudyVideoRequest(effectiveQuestion)
 
         val chat = existingChat ?: GuruChat(
             id = UUID.randomUUID().toString(),
@@ -1038,95 +962,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        if (isExplicitImageGen) {
-            val prevPromptSeed = if (isImageRefinement) {
-                lastAssistantMsg?.imagePromptUsed?.takeIf { it.isNotBlank() }
-                    ?: baseMessages.lastOrNull { it.isUser }?.text?.let {
-                        GuruIntentRouter.extractImageGenerationPrompt(it)
-                    }.orEmpty()
-            } else {
-                ""
-            }
-            val nextAttempt = if (isImageRefinement) {
-                (lastImageAttemptByChat[targetChatId] ?: 1) + 1
-            } else {
-                1
-            }
-            lastImageAttemptByChat[targetChatId] = nextAttempt
-            loadingStage = if (isImageRefinement) "Refining AI image..." else "Generating AI image..."
-            viewModelScope.launch {
-                val baseDisplay = if (isImageRefinement && prevPromptSeed.isNotBlank()) {
-                    prevPromptSeed
-                } else {
-                    GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
-                }
-                val combinedRaw = if (isImageRefinement && prevPromptSeed.isNotBlank()) {
-                    buildRefinedImagePrompt(prevPromptSeed, effectiveQuestion, nextAttempt)
-                } else {
-                    effectiveQuestion
-                }
-
-                // Translate non-English / Hinglish prompt into crisp English if a provider key is connected
-                var refinedPrompt = if (isImageRefinement && prevPromptSeed.isNotBlank()) {
-                    combinedRaw
-                } else {
-                    baseDisplay
-                }
-                if (providerConnected && apiKey.isNotBlank() &&
-                    (isImageRefinement || GuruIntentRouter.shouldTranslateImagePrompt(combinedRaw))
-                ) {
-                    loadingStage = "Understanding prompt..."
-                    val translated = withContext(Dispatchers.IO) {
-                        translatePromptForImageGen(
-                            providerId = effectiveProvider.id,
-                            apiKey = apiKey,
-                            model = model,
-                            customApiUrl = customEndpoint,
-                            rawPrompt = combinedRaw
-                        )
-                    }
-                    if (!translated.isNullOrBlank()) {
-                        refinedPrompt = translated
-                    }
-                }
-
-                val outcome = generateImageTurn(
-                    rawQuestion = effectiveQuestion,
-                    displayOverride = baseDisplay,
-                    precomputedEnginePrompt = refinedPrompt,
-                    preferredEngine = selectedEngine,
-                    geminiApiKey = geminiKeyCopy,
-                    openAiApiKey = openAiKeyCopy,
-                    canTranslate = false,
-                    providerId = effectiveProvider.id,
-                    providerApiKey = apiKey,
-                    providerModel = model,
-                    customEndpoint = customEndpoint
-                )
-                val latestChat = chats.firstOrNull { it.id == targetChatId }
-                if (outcome.isSuccess && latestChat != null) {
-                    val finalChat = latestChat.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = latestChat.messages + outcome.getOrThrow()
-                    )
-                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                    statusMessage = ""
-                } else if (outcome.isFailure) {
-                    statusMessage = "Image generation failed: ${outcome.exceptionOrNull()?.message ?: "Unknown error"}"
-                }
-                loading = false
-                loadingStage = "Thinking..."
-            }
-            return
-        }
-
-        // Direct Google / Single AI Persona / Parallel Multi-AI In-App route (100% inside chat!)
+        // Built-in Free In-App AI route (zero API key, single clean persona, sequential healthy fallback)
         if (useDirectGoogleChat) {
             val (_, activeStageLabel) = resolveActivePersonaAndLabel()
-            val stageName = activeStageLabel ?: "Google Direct"
+            val stageName = activeStageLabel ?: "Smart Tutor"
             loadingStage = when {
-                routeMode == AiChatRouteMode.GOOGLE_DIRECT && multiAiRaceEnabled && shouldAutoWeb -> "Racing Google + AI..."
-                routeMode == AiChatRouteMode.GOOGLE_DIRECT && multiAiRaceEnabled -> "Multi-AI thinking..."
+                wantsVideos -> "Finding verified study videos..."
                 shouldAutoWeb -> "$stageName · searching web..."
                 else -> "$stageName is thinking..."
             }
@@ -1138,13 +979,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     titleHint = chatTitleHint,
                     runLiveSearch = shouldAutoWeb,
                     fetchRealImages = shouldAttachWebImages,
+                    wantsVideos = wantsVideos,
                     wantsPdf = wantsPdf,
                     wantsSlides = wantsSlides,
                     docName = docName,
                     docText = docText
                 )
 
-                // Always deliver reply STRAIGHT inside AI Tutor chat — zero blocking overlay!
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
                 if (directOutcome.isSuccess && latestChat != null) {
                     val finalChat = latestChat.copy(
@@ -1153,43 +994,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     )
                     updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
                     statusMessage = ""
-                } else if (providerConnected && apiKey.isNotBlank() && multiAiRaceEnabled) {
-                    // Fall back to saved API key when in Multi-AI mode (never mix when locked to a single persona)
-                    loadingStage = "Finishing with ${effectiveProvider.name}..."
-                    val backup = executeEnrichedAiTurn(
-                        targetChatId = targetChatId,
-                        providerId = effectiveProvider.id,
-                        apiKey = apiKey,
-                        model = model,
-                        customEndpoint = customEndpoint,
-                        tavilyKey = tavilyKeyCopy,
-                        geminiApiKey = geminiKeyCopy,
-                        openAiApiKey = openAiKeyCopy,
-                        preferredImageEngine = selectedEngine,
-                        conversation = updatedMessages,
-                        userQuestion = effectiveQuestion,
-                        titleHint = chatTitleHint,
-                        runAutoWeb = shouldAutoWeb,
-                        fetchRealImages = shouldAttachWebImages,
-                        wantsPdf = wantsPdf,
-                        wantsSlides = wantsSlides
-                    )
-                    val freshChat = chats.firstOrNull { it.id == targetChatId }
-                    if (backup.isSuccess && freshChat != null) {
-                        val finalChat = freshChat.copy(
-                            updatedAt = System.currentTimeMillis(),
-                            messages = freshChat.messages + backup.getOrThrow()
-                        )
-                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                        statusMessage = ""
-                    } else {
-                        statusMessage = directOutcome.exceptionOrNull()?.message
-                            ?: backup.exceptionOrNull()?.message
-                            ?: "Could not fetch answer right now. Please retry."
-                    }
                 } else {
                     statusMessage = directOutcome.exceptionOrNull()?.message
-                        ?: "Could not reach Google/Web right now. Internet check karke retry karein."
+                        ?: "Could not reach AI right now. Internet check karke retry karein."
                 }
                 loading = false
                 loadingStage = "Thinking..."
@@ -1197,23 +1004,24 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        loadingStage = if (shouldAutoWeb) "${effectiveProvider.name} · searching web..." else "${effectiveProvider.name} is thinking..."
+        loadingStage = when {
+            wantsVideos -> "Finding verified study videos..."
+            shouldAutoWeb -> "${effectiveProvider.name} · searching web..."
+            else -> "${effectiveProvider.name} is thinking..."
+        }
         viewModelScope.launch {
             val outcome = executeEnrichedAiTurn(
-                targetChatId = targetChatId,
                 providerId = effectiveProvider.id,
                 apiKey = apiKey,
                 model = model,
                 customEndpoint = customEndpoint,
                 tavilyKey = tavilyKeyCopy,
-                geminiApiKey = geminiKeyCopy,
-                openAiApiKey = openAiKeyCopy,
-                preferredImageEngine = selectedEngine,
                 conversation = updatedMessages,
                 userQuestion = effectiveQuestion,
                 titleHint = chatTitleHint,
                 runAutoWeb = shouldAutoWeb,
                 fetchRealImages = shouldAttachWebImages,
+                wantsVideos = wantsVideos,
                 wantsPdf = wantsPdf,
                 wantsSlides = wantsSlides
             )
@@ -1227,7 +1035,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 statusMessage = ""
             } else if (outcome.isFailure) {
                 val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
-                // Automatic silent in-app backup if user's API key failed (quota/invalid/network)
                 val tryAutoBackup = routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && imagePath.isNullOrBlank()
                 var backedUp = false
                 if (tryAutoBackup) {
@@ -1239,6 +1046,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         titleHint = chatTitleHint,
                         runLiveSearch = shouldAutoWeb,
                         fetchRealImages = shouldAttachWebImages,
+                        wantsVideos = wantsVideos,
                         wantsPdf = wantsPdf,
                         wantsSlides = wantsSlides,
                         docName = docName,
@@ -1255,7 +1063,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 statusMessage = if (backedUp) {
-                    "API key limit/error — answered seamlessly via Direct backup."
+                    "API key limit/error — answered seamlessly via Free AI backup."
                 } else {
                     "Failed to get response: $errMsg"
                 }
@@ -1270,15 +1078,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         InAppAiPrefs.setChatRouteMode(appCtx, mode)
     }
 
-    fun updateMultiAiRaceEnabled(enabled: Boolean) {
-        multiAiRaceEnabled = enabled
-        InAppAiPrefs.setMultiAiRaceEnabled(appCtx, enabled)
-    }
-
     /**
-     * When the user locks a single AI style (Gemini or ChatGPT), maps it to the user's saved
-     * official API provider ID if connected — otherwise null (uses keyless in-app engine with
-     * that AI's exact personality, 100% inside chat).
+     * When the user selects Gemini or ChatGPT style, uses their saved official API provider if
+     * connected — otherwise uses the built-in keyless in-app AI engine with that exact personality.
      */
     fun resolveMatchingConnectedApiProviderId(persona: AiPersonaStyle): String? {
         return when (persona) {
@@ -1291,34 +1093,25 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     /** Returns the active in-app AI persona & clean consistent engine label for replies. */
     fun resolveActivePersonaAndLabel(): Pair<AiPersonaStyle, String?> {
         return when (chatRouteMode) {
-            AiChatRouteMode.GOOGLE_DIRECT -> {
-                if (multiAiRaceEnabled) {
-                    AiPersonaStyle.AUTO_BALANCED to "Multi-AI Race"
-                } else {
-                    when (selectedPersona) {
-                        AiPersonaStyle.GEMINI -> AiPersonaStyle.GEMINI to "Gemini"
-                        AiPersonaStyle.CHATGPT -> AiPersonaStyle.CHATGPT to "ChatGPT"
-                        AiPersonaStyle.GOOGLE_DIRECT -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
-                        AiPersonaStyle.AUTO_BALANCED -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
-                    }
-                }
+            AiChatRouteMode.GOOGLE_DIRECT -> when (selectedPersona) {
+                AiPersonaStyle.GEMINI -> AiPersonaStyle.GEMINI to "Gemini Style"
+                AiPersonaStyle.CHATGPT -> AiPersonaStyle.CHATGPT to "ChatGPT Style"
+                AiPersonaStyle.GOOGLE_DIRECT -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
+                AiPersonaStyle.SMART_TUTOR -> AiPersonaStyle.SMART_TUTOR to "Smart Tutor"
             }
             AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
-            AiChatRouteMode.API_ONLY -> {
-                when (selectedProviderId) {
-                    "gemini" -> AiPersonaStyle.GEMINI to "Gemini"
-                    "openai" -> AiPersonaStyle.CHATGPT to "ChatGPT"
-                    else -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
-                }
+            AiChatRouteMode.API_ONLY -> when (selectedProviderId) {
+                "gemini" -> AiPersonaStyle.GEMINI to "Gemini"
+                "openai" -> AiPersonaStyle.CHATGPT to "ChatGPT"
+                else -> AiPersonaStyle.SMART_TUTOR to "Smart Tutor"
             }
         }
     }
 
-    /** Locks chat strictly to a single in-app AI personality (disables Multi-AI mixing). */
+    /** Selects the active in-app AI personality (single clean engine, zero Multi-AI racing). */
     fun selectSinglePersona(persona: AiPersonaStyle) {
         selectedPersona = persona
         InAppAiPrefs.setSelectedPersona(appCtx, persona)
-        updateMultiAiRaceEnabled(persona == AiPersonaStyle.AUTO_BALANCED)
         updateChatRouteMode(AiChatRouteMode.GOOGLE_DIRECT)
     }
 
@@ -1328,109 +1121,43 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         screen = "chat"
     }
 
-    /** Pre-fills text shared into Smart Focus AI from another Android app via ACTION_SEND. */
+    /** Pre-fills text shared into Smart Focus AI from another Android app via ACTION_SEND (clamped to 2,000 words). */
     fun importSharedText(rawText: String) {
         val clean = rawText.trim()
         if (clean.isBlank()) return
-        messageInput = if (messageInput.isBlank()) clean else "${messageInput.trim()}\n\n$clean"
+        val combined = if (messageInput.isBlank()) clean else "${messageInput.trim()}\n\n$clean"
+        updateMessageInputClamped(combined)
         screen = "chat"
     }
 
-    private suspend fun generateImageTurn(
-        rawQuestion: String,
-        preferredEngine: ImageGenEngine,
-        geminiApiKey: String,
-        openAiApiKey: String,
-        canTranslate: Boolean,
-        providerId: String,
-        providerApiKey: String,
-        providerModel: String,
-        customEndpoint: String,
-        displayOverride: String? = null,
-        precomputedEnginePrompt: String? = null
-    ): Result<GuruChatMessage> {
-        val displayPrompt = displayOverride?.takeIf { it.isNotBlank() }
-            ?: GuruIntentRouter.extractImageGenerationPrompt(rawQuestion)
-        var enginePrompt = precomputedEnginePrompt?.takeIf { it.isNotBlank() } ?: displayPrompt
-
-        // Translate Hindi / Hinglish / any non-English prompt into crisp English via the connected LLM
-        // for far more accurate image generation (gracefully falls back to raw prompt on any failure).
-        if (precomputedEnginePrompt.isNullOrBlank() && canTranslate && GuruIntentRouter.shouldTranslateImagePrompt(rawQuestion)) {
-            loadingStage = "Understanding prompt..."
-            val translated = withContext(Dispatchers.IO) {
-                translatePromptForImageGen(
-                    providerId = providerId,
-                    apiKey = providerApiKey,
-                    model = providerModel,
-                    customApiUrl = customEndpoint,
-                    rawPrompt = rawQuestion
-                )
-            }
-            if (!translated.isNullOrBlank()) {
-                enginePrompt = translated
-            }
-        }
-
-        loadingStage = "Generating AI image..."
-        val imgKeyCopy = savedImageApiKey
-        val imgAccCopy = savedImageAccountId
-        val genRes = withContext(Dispatchers.IO) {
-            GuruImageGenerator.generate(
-                context = appCtx,
-                prompt = enginePrompt,
-                preferredEngine = preferredEngine,
-                geminiApiKey = geminiApiKey,
-                openAiApiKey = openAiApiKey,
-                dedicatedImageApiKey = imgKeyCopy,
-                dedicatedImageAccountId = imgAccCopy
-            )
-        }
-        if (genRes.isFailure) return Result.failure(genRes.exceptionOrNull()!!)
-
-        val out = genRes.getOrThrow()
-        val caption = buildString {
-            append("Here is your generated image for **")
-            append(displayPrompt.take(120))
-            append("**.")
-            if (out.revisedPrompt.isNotBlank()) {
-                append("\n\n")
-                append(out.revisedPrompt.take(260))
-            }
-        }
-        return Result.success(
-            GuruChatMessage(
-                text = caption,
-                isUser = false,
-                imagePath = out.localPath,
-                imageMimeType = "image/jpeg",
-                isGeneratedImage = true,
-                imageEngineLabel = out.engineLabel,
-                imagePromptUsed = displayPrompt
-            )
-        )
-    }
-
     private suspend fun executeEnrichedAiTurn(
-        targetChatId: String,
         providerId: String,
         apiKey: String,
         model: String,
         customEndpoint: String,
         tavilyKey: String,
-        geminiApiKey: String,
-        openAiApiKey: String,
-        preferredImageEngine: ImageGenEngine,
         conversation: List<GuruChatMessage>,
         userQuestion: String,
         titleHint: String,
         runAutoWeb: Boolean,
         fetchRealImages: Boolean,
+        wantsVideos: Boolean,
         wantsPdf: Boolean,
         wantsSlides: Boolean
     ): Result<GuruChatMessage> {
         var webContext = ""
         var webSources = emptyList<GuruWebSource>()
         val initialImages = mutableListOf<GuruWebImage>()
+        var fetchedVideos = emptyList<GuruVideoResult>()
+
+        if (wantsVideos) {
+            loadingStage = "Searching study videos..."
+            val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
+            fetchedVideos = withContext(Dispatchers.IO) {
+                runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
+                    .getOrDefault(emptyList())
+            }
+        }
 
         if (runAutoWeb) {
             loadingStage = "Searching the web..."
@@ -1447,13 +1174,21 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
             if (searchRes != null && searchRes.isSuccess) {
                 val r = searchRes.getOrThrow()
-                webContext = r.contextText
-                webSources = r.sources
+                val relevant = DirectGoogleChatClient.filterRelevantSources(userQuestion, r.sources)
+                webSources = relevant
+                if (relevant.isNotEmpty()) {
+                    webContext = r.contextText
+                }
                 initialImages.addAll(r.images)
             }
         }
 
-        loadingStage = "Thinking..."
+        val videoContext = buildVideoPromptContext(fetchedVideos)
+        loadingStage = if (GuruIntentRouter.wantsLongDetailedAnswer(userQuestion)) {
+            "Writing detailed explanation..."
+        } else {
+            "Thinking..."
+        }
         val aiRes = withContext(Dispatchers.IO) {
             requestAiProvider(
                 providerId = providerId,
@@ -1461,72 +1196,28 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 model = model,
                 messages = conversation,
                 customApiUrl = customEndpoint,
-                webSearchContext = webContext
+                webSearchContext = webContext,
+                videoSearchContext = videoContext
             )
         }
         if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
 
-        // Layer 2: Multilingual automatic AI image generation triggered via `[GENERATE_IMAGE: ...]` tag
-        val (withoutGenTag, aiGenImagePrompt) = GuruIntentRouter.extractGenerateImageTag(aiRes.getOrThrow())
-        val (strippedText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutGenTag)
-        var cleanText = strippedText
+        val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(aiRes.getOrThrow())
+        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
 
-        var generatedImagePath: String? = null
-        var generatedEngineLabel: String? = null
-        val promptToGenerate = aiGenImagePrompt?.takeIf {
-            it.isNotBlank() && !GuruIntentRouter.isImageGenerationNegated(userQuestion)
-        }
-
-        if (promptToGenerate != null) {
-            loadingStage = "Generating AI image..."
-            val imgKeyCopy = savedImageApiKey
-            val imgAccCopy = savedImageAccountId
-            val genRes = withContext(Dispatchers.IO) {
-                GuruImageGenerator.generate(
-                    context = appCtx,
-                    prompt = promptToGenerate,
-                    preferredEngine = preferredImageEngine,
-                    geminiApiKey = geminiApiKey,
-                    openAiApiKey = openAiApiKey,
-                    dedicatedImageApiKey = imgKeyCopy,
-                    dedicatedImageAccountId = imgAccCopy
-                )
-            }
-            if (genRes.isSuccess) {
-                val out = genRes.getOrThrow()
-                generatedImagePath = out.localPath
-                generatedEngineLabel = out.engineLabel
-                if (cleanText.isBlank()) {
-                    cleanText = "Here is your generated image."
-                }
-                // Keep generated-artwork replies clean without unrelated search snippets
-                webSources = emptyList()
-            } else {
-                val errMsg = genRes.exceptionOrNull()?.message ?: "Unknown error"
-                cleanText = buildString {
-                    if (cleanText.isNotBlank()) {
-                        append(cleanText)
-                        append("\n\n")
-                    }
-                    append("*Image generation failed: ")
-                    append(errMsg)
-                    append(" — tap Regenerate to try again or switch engine in Connectors.*")
-                }
-            }
-        }
-
-        // Fetch REAL web diagrams/photos ONLY when genuinely needed — NEVER spam on casual/normal chat!
+        // Fetch REAL educational web diagrams/photos when helpful (zero AI image generation!)
         val finalImages = mutableListOf<GuruWebImage>()
         val seenImgUrls = HashSet<String>()
-        if (fetchRealImages && generatedImagePath == null && promptToGenerate == null &&
-            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)
-        ) {
-            loadingStage = "Fetching real web images..."
-            val queries = when {
-                imageTagQueries.isNotEmpty() -> imageTagQueries
-                GuruIntentRouter.isKnownVisualDiagramConcept(userQuestion) ->
-                    listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
-                else -> listOf(userQuestion)
+        val wantsStudyImage = fetchRealImages && (
+            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries) ||
+                GuruIntentRouter.isLegacyAiArtPrompt(userQuestion)
+            )
+        if (wantsStudyImage) {
+            loadingStage = "Fetching web study images..."
+            val queries = if (imageTagQueries.isNotEmpty()) {
+                imageTagQueries
+            } else {
+                listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
             }
             val fetched = withContext(Dispatchers.IO) {
                 queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
@@ -1541,7 +1232,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Optional inline PDF when user explicitly asked for PDF ("iska pdf bana do")
         var pdfPath: String? = null
         var pdfTitle: String? = null
         if (wantsPdf) {
@@ -1552,7 +1242,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     context = appCtx,
                     title = t,
                     markdownBody = cleanText,
-                    localImagePaths = listOfNotNull(generatedImagePath),
+                    localImagePaths = emptyList(),
                     remoteImages = finalImages.take(2),
                     sources = webSources
                 )
@@ -1567,7 +1257,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Optional inline Google Slides (.pptx) when user asked for Slides / PPT
         var slidesPath: String? = null
         if (wantsSlides) {
             loadingStage = "Creating Google Slides deck..."
@@ -1592,25 +1281,38 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             GuruChatMessage(
                 text = cleanText,
                 isUser = false,
-                imagePath = generatedImagePath,
-                imageMimeType = if (generatedImagePath != null) "image/jpeg" else null,
                 webImages = finalImages,
                 webSources = webSources,
+                webVideos = fetchedVideos,
                 pdfFilePath = pdfPath,
                 pdfTitle = pdfTitle,
-                slidesFilePath = slidesPath,
-                isGeneratedImage = generatedImagePath != null,
-                imageEngineLabel = generatedEngineLabel,
-                imagePromptUsed = if (generatedImagePath != null) promptToGenerate else null
+                slidesFilePath = slidesPath
             )
         )
     }
 
     /**
-     * 100% in-app Direct Google & Keyless AI turn — fetches live Google News RSS, Wikipedia,
-     * DuckDuckGo/Tavily facts + real educational web diagrams + optional inline PDF/Slides
-     * without ever opening the Google App, Gemini, or ChatGPT, and without burning API keys.
-     * Returns `(GuruChatMessage, usedWebDigestOnly)`.
+     * Resolves follow-up video prompts like `"iska one shot video do"` or `"video link bhejo"`
+     * by combining with the previous study topic message in this chat thread.
+     */
+    private fun resolveVideoPromptWithHistory(
+        userQuestion: String,
+        conversation: List<GuruChatMessage>
+    ): String {
+        val core = GuruIntentRouter.extractVideoTopicQuery(userQuestion)
+            .replace(Regex("""\b(one\s*shot|lecture|iska|isaka|iski|this|that|topic|same|upar|above)\b""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (core.length >= 4) return userQuestion
+        val prevUserTopic = conversation.dropLast(1)
+            .lastOrNull { it.isUser && GuruIntentRouter.extractSignificantTopicTokens(it.text).isNotEmpty() }
+            ?.text?.take(100)
+        return if (!prevUserTopic.isNullOrBlank()) "$prevUserTopic $userQuestion" else userQuestion
+    }
+
+    /**
+     * 100% in-app Built-in Free AI turn — sequential healthy-first keyless AI endpoints with
+     * live Wikipedia/Tavily grounding, verified study videos, real educational web images,
+     * and optional inline PDF/Slides (zero API key required, zero Multi-AI racing).
      */
     private suspend fun executeDirectGoogleTurn(
         conversation: List<GuruChatMessage>,
@@ -1619,13 +1321,31 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         titleHint: String,
         runLiveSearch: Boolean,
         fetchRealImages: Boolean,
+        wantsVideos: Boolean,
         wantsPdf: Boolean,
         wantsSlides: Boolean,
         docName: String? = null,
         docText: String? = null
     ): Result<Pair<GuruChatMessage, Boolean>> {
         val (activePersona, activeLabel) = resolveActivePersonaAndLabel()
-        val shouldRace = chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && multiAiRaceEnabled
+
+        val fetchedVideos = if (wantsVideos) {
+            loadingStage = "Finding verified study videos..."
+            val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
+            withContext(Dispatchers.IO) {
+                runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
+                    .getOrDefault(emptyList())
+            }
+        } else {
+            emptyList()
+        }
+
+        if (wantsVideos) {
+            loadingStage = "${activeLabel ?: "Smart Tutor"} is organizing videos..."
+        } else if (GuruIntentRouter.wantsLongDetailedAnswer(userQuestion)) {
+            loadingStage = "${activeLabel ?: "Smart Tutor"} is writing detailed notes..."
+        }
+
         val directRes = withContext(Dispatchers.IO) {
             DirectGoogleChatClient.answer(
                 conversation = conversation,
@@ -1633,33 +1353,34 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 tavilyApiKey = tavilyKey,
                 runLiveSearch = runLiveSearch,
                 wantsPdf = wantsPdf,
+                wantsSlides = wantsSlides,
                 documentName = docName,
                 documentText = docText,
-                raceParallel = shouldRace,
                 persona = activePersona,
-                customEngineLabel = activeLabel
+                customEngineLabel = activeLabel,
+                videoResults = fetchedVideos
             )
         }
         if (directRes.isFailure) {
-            return Result.failure(directRes.exceptionOrNull() ?: Exception("Direct Google request failed."))
+            return Result.failure(directRes.exceptionOrNull() ?: Exception("Built-in AI request failed."))
         }
         val payload = directRes.getOrThrow()
-        lastRaceWinnerLabel = payload.engineLabel
-        lastRaceLatencyMs = payload.latencyMs
-        val (withoutGenTag, _) = GuruIntentRouter.extractGenerateImageTag(payload.replyText)
-        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutGenTag)
+        val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(payload.replyText)
+        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
 
-        // Fetch REAL web diagrams/photos ONLY when genuinely needed (explicit request or concrete
-        // visual textbook diagram) — NEVER on casual chat, general Q&A, math, coding, or greetings!
+        // Fetch REAL web educational diagrams/photos when helpful (zero AI image generation!)
         val finalImages = mutableListOf<GuruWebImage>()
         val seenImgUrls = HashSet<String>()
-        if (fetchRealImages && GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)) {
-            loadingStage = "Fetching real diagrams..."
-            val queries = when {
-                imageTagQueries.isNotEmpty() -> imageTagQueries
-                GuruIntentRouter.isKnownVisualDiagramConcept(userQuestion) ->
-                    listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
-                else -> listOf(userQuestion)
+        val wantsStudyImage = fetchRealImages && (
+            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries) ||
+                GuruIntentRouter.isLegacyAiArtPrompt(userQuestion)
+            )
+        if (wantsStudyImage) {
+            loadingStage = "Fetching web diagrams..."
+            val queries = if (imageTagQueries.isNotEmpty()) {
+                imageTagQueries
+            } else {
+                listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
             }
             val fetched = withContext(Dispatchers.IO) {
                 queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
@@ -1719,6 +1440,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             isUser = false,
             webImages = finalImages,
             webSources = payload.sources,
+            webVideos = fetchedVideos,
             pdfFilePath = pdfPath,
             pdfTitle = pdfTitle,
             slidesFilePath = slidesPath
@@ -1819,12 +1541,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val lastQuestion = targetChat.messages[lastUserIdx].text
         val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
         val hasImg = targetChat.messages[lastUserIdx].allImagePaths.isNotEmpty()
-        val isExplicitImageGen = !hasDoc && !hasImg &&
-            GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion)
 
         val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
         val routeMode = chatRouteMode
-        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT && !multiAiRaceEnabled) {
+        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) {
             resolveMatchingConnectedApiProviderId(selectedPersona)
         } else null
         val effectiveProvider = if (lockedPersonaProviderId != null) {
@@ -1833,11 +1553,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val providerConnected = isProviderSavedConnected(effectiveProvider.id)
         val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
         val wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
-        val useDirectGoogleForChat = !isExplicitImageGen && !hasImg && (
+        val wantsVideos = !hasImg && GuruIntentRouter.isStudyVideoRequest(lastQuestion)
+        val useDirectGoogleForChat = !hasImg && (
             (routeMode == AiChatRouteMode.GOOGLE_DIRECT && lockedPersonaProviderId == null) ||
                 (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
             )
-        if (!isExplicitImageGen && !providerConnected && !useDirectGoogleForChat) {
+        if (!providerConnected && !useDirectGoogleForChat) {
             statusMessage = "Please add an API key in Settings (or switch mode to Built-in Free AI)."
             return
         }
@@ -1846,13 +1567,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
         val customEndpoint = savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
-        val geminiKeyCopy = savedKeys["gemini"].orEmpty()
-        val openAiKeyCopy = savedKeys["openai"].orEmpty()
-        val selectedEngine = when {
-            hasReadyDedicatedImageKey() && (imageGenEngine == ImageGenEngine.AUTO || imageGenEngine == ImageGenEngine.DEDICATED_KEY) ->
-                if (imageGenEngine == ImageGenEngine.DEDICATED_KEY) ImageGenEngine.DEDICATED_KEY else ImageGenEngine.AUTO
-            else -> imageGenEngine
-        }
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
         val shouldAttachWebImages = autoWebImagesEnabled
 
@@ -1865,7 +1579,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         loading = true
         loadingStage = when {
-            isExplicitImageGen -> "Generating AI image..."
+            wantsVideos -> "Finding verified study videos..."
             useDirectGoogleForChat -> "Regenerating reply..."
             shouldAutoWeb -> "Searching the web..."
             else -> "Thinking..."
@@ -1883,6 +1597,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     titleHint = targetChat.title,
                     runLiveSearch = shouldAutoWeb,
                     fetchRealImages = shouldAttachWebImages,
+                    wantsVideos = wantsVideos,
                     wantsPdf = wantsPdf,
                     wantsSlides = wantsSlides,
                     docName = lastUserMsg.documentName,
@@ -1906,44 +1621,21 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
             }
-            val outcome = if (isExplicitImageGen) {
-                val nextAttempt = (lastImageAttemptByChat[targetId] ?: 1) + 1
-                lastImageAttemptByChat[targetId] = nextAttempt
-                val display = GuruIntentRouter.extractImageGenerationPrompt(lastQuestion)
-                val upgraded = buildRefinedImagePrompt(display, "", nextAttempt)
-                generateImageTurn(
-                    rawQuestion = lastQuestion,
-                    displayOverride = display,
-                    precomputedEnginePrompt = upgraded,
-                    preferredEngine = selectedEngine,
-                    geminiApiKey = geminiKeyCopy,
-                    openAiApiKey = openAiKeyCopy,
-                    canTranslate = providerConnected && apiKey.isNotBlank(),
-                    providerId = effectiveProvider.id,
-                    providerApiKey = apiKey,
-                    providerModel = model,
-                    customEndpoint = customEndpoint
-                )
-            } else {
-                executeEnrichedAiTurn(
-                    targetChatId = targetId,
-                    providerId = effectiveProvider.id,
-                    apiKey = apiKey,
-                    model = model,
-                    customEndpoint = customEndpoint,
-                    tavilyKey = tavilyKeyCopy,
-                    geminiApiKey = geminiKeyCopy,
-                    openAiApiKey = openAiKeyCopy,
-                    preferredImageEngine = selectedEngine,
-                    conversation = conversation,
-                    userQuestion = lastQuestion,
-                    titleHint = targetChat.title,
-                    runAutoWeb = shouldAutoWeb,
-                    fetchRealImages = shouldAttachWebImages,
-                    wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion),
-                    wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
-                )
-            }
+            val outcome = executeEnrichedAiTurn(
+                providerId = effectiveProvider.id,
+                apiKey = apiKey,
+                model = model,
+                customEndpoint = customEndpoint,
+                tavilyKey = tavilyKeyCopy,
+                conversation = conversation,
+                userQuestion = lastQuestion,
+                titleHint = targetChat.title,
+                runAutoWeb = shouldAutoWeb,
+                fetchRealImages = shouldAttachWebImages,
+                wantsVideos = wantsVideos,
+                wantsPdf = wantsPdf,
+                wantsSlides = wantsSlides
+            )
             val latestChat = chats.firstOrNull { it.id == targetId }
             if (outcome.isSuccess && latestChat != null) {
                 val updated = latestChat.copy(
@@ -1954,7 +1646,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             } else if (outcome.isFailure) {
                 val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
                 var backedUp = false
-                if (!isExplicitImageGen && !hasImg && routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK) {
+                if (!hasImg && routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK) {
                     val lastUserMsg = targetChat.messages[lastUserIdx]
                     val directRes = executeDirectGoogleTurn(
                         conversation = conversation,
@@ -1963,6 +1655,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         titleHint = targetChat.title,
                         runLiveSearch = shouldAutoWeb,
                         fetchRealImages = shouldAttachWebImages,
+                        wantsVideos = wantsVideos,
                         wantsPdf = wantsPdf,
                         wantsSlides = wantsSlides,
                         docName = lastUserMsg.documentName,
@@ -1979,7 +1672,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 statusMessage = if (backedUp) {
-                    "API key error — answered seamlessly via Direct backup."
+                    "API key error — answered seamlessly via Free AI backup."
                 } else {
                     "Regenerate failed: $errMsg"
                 }
@@ -2045,7 +1738,7 @@ fun AiTutorPage(
         uiScope.launch {
             Toast.makeText(context, "Saving image to Google Drive...", Toast.LENGTH_SHORT).show()
             val r = withContext(Dispatchers.IO) {
-                val bytes = GuruImageGenerator.fetchImageBytes(webImg.imageUrl)
+                val bytes = GuruWebMediaHelper.fetchImageBytes(webImg.imageUrl)
                     ?: return@withContext Result.failure<DriveUploadResult>(Exception("Could not download image"))
                 val safe = sanitizeExportFileName(webImg.title, "Study_Diagram")
                 GoogleCloudConnector.uploadBytesToDrive(
@@ -2066,7 +1759,6 @@ fun AiTutorPage(
 
     var showApiKeys by remember { mutableStateOf(false) }
     var showTavilyKey by remember { mutableStateOf(false) }
-    var showImageApiKey by remember { mutableStateOf(false) }
     var expandAllProviders by remember { mutableStateOf(false) }
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
@@ -2253,13 +1945,11 @@ fun AiTutorPage(
             "dashboard" -> {
                 var dashboardPrompt by remember { mutableStateOf("") }
                 val activeEngineLabel = when (vm.chatRouteMode) {
-                    AiChatRouteMode.GOOGLE_DIRECT -> if (vm.multiAiRaceEnabled) {
-                        "Multi-AI Fast Race · In-App"
-                    } else {
+                    AiChatRouteMode.GOOGLE_DIRECT -> {
                         val (persona, label) = vm.resolveActivePersonaAndLabel()
                         val hasOfficialKey = vm.resolveMatchingConnectedApiProviderId(persona) != null
-                        val name = label ?: "Google Direct"
-                        if (hasOfficialKey) "Only $name · Official API" else "Only $name · Free In-App"
+                        val name = label ?: "Smart Tutor"
+                        if (hasOfficialKey) "$name · Official API" else "$name · Free In-App"
                     }
                     AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
                     AiChatRouteMode.API_ONLY -> {
@@ -2271,7 +1961,11 @@ fun AiTutorPage(
                     }
                 }
                 val launchDashboardQuestion: () -> Unit = {
-                    val q = dashboardPrompt.trim()
+                    val (clamped, _) = GuruWordLimit.clampToMaxWords(
+                        dashboardPrompt.trim(),
+                        GuruWordLimit.MAX_USER_PROMPT_WORDS
+                    )
+                    val q = clamped.trim()
                     if (q.isNotEmpty()) {
                         dashboardPrompt = ""
                         vm.createNewChat(initialInput = q)
@@ -2412,13 +2106,26 @@ fun AiTutorPage(
                                 ) {
                                     OutlinedTextField(
                                         value = dashboardPrompt,
-                                        onValueChange = { dashboardPrompt = it },
+                                        onValueChange = { raw ->
+                                            val (clamped, trimmed) = GuruWordLimit.clampToMaxWords(
+                                                raw,
+                                                GuruWordLimit.MAX_USER_PROMPT_WORDS
+                                            )
+                                            dashboardPrompt = clamped
+                                            if (trimmed) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Max 2,000 words reached — extra words trimmed.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
                                         modifier = Modifier.weight(1f),
                                         singleLine = true,
                                         shape = RoundedCornerShape(99.dp),
                                         placeholder = {
                                             Text(
-                                                text = "Ask anything — zero API key...",
+                                                text = "Ask doubt, video link, or study notes...",
                                                 fontSize = 13.sp,
                                                 color = FocusPalette.TextMuted,
                                                 maxLines = 1,
@@ -2527,13 +2234,13 @@ fun AiTutorPage(
                                     Spacer(Modifier.width(6.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "AI Engine Selector",
+                                            text = "AI Style Selector",
                                             color = FocusPalette.TextPrimary,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
-                                            text = "Pick your in-app AI style or race fast free models",
+                                            text = "Clean in-app study AI · works with or without API keys",
                                             color = FocusPalette.TextMuted,
                                             fontSize = 11.sp
                                         )
@@ -2546,17 +2253,18 @@ fun AiTutorPage(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Pill 1: Auto Multi-AI Race (DEFAULT fastest in-chat!)
-                                    val isAutoRace = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT && vm.multiAiRaceEnabled
+                                    // Pill 1: Smart Tutor (DEFAULT balanced single in-app engine!)
+                                    val isSmartTutor = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
+                                        vm.selectedPersona == AiPersonaStyle.SMART_TUTOR
                                     Surface(
-                                        color = if (isAutoRace) FocusPalette.Ink else FocusPalette.Card,
+                                        color = if (isSmartTutor) FocusPalette.Ink else FocusPalette.Card,
                                         shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isAutoRace) FocusPalette.Ink else FocusPalette.Border
+                                            if (isSmartTutor) FocusPalette.Ink else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
-                                            vm.selectSinglePersona(AiPersonaStyle.AUTO_BALANCED)
+                                            vm.selectSinglePersona(AiPersonaStyle.SMART_TUTOR)
                                         }
                                     ) {
                                         Row(
@@ -2564,12 +2272,12 @@ fun AiTutorPage(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            if (isAutoRace) {
+                                            if (isSmartTutor) {
                                                 Icon(Icons.Default.Check, null, tint = FocusPalette.Marigold, modifier = Modifier.size(13.dp))
                                             }
                                             Text(
-                                                text = "Multi-AI Race",
-                                                color = if (isAutoRace) Color.White else FocusPalette.TextPrimary,
+                                                text = "Smart Tutor",
+                                                color = if (isSmartTutor) Color.White else FocusPalette.TextPrimary,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -2578,7 +2286,6 @@ fun AiTutorPage(
 
                                     // Pill 2: Google Direct (single in-chat grounded flow)
                                     val isGoogleDirectOnly = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        !vm.multiAiRaceEnabled &&
                                         vm.selectedPersona == AiPersonaStyle.GOOGLE_DIRECT
                                     Surface(
                                         color = if (isGoogleDirectOnly) FocusPalette.Ink else FocusPalette.Card,
@@ -2613,7 +2320,6 @@ fun AiTutorPage(
 
                                     // Pill 3: Only Gemini (official API if key saved, else Gemini personality in-chat)
                                     val isGeminiLocked = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        !vm.multiAiRaceEnabled &&
                                         vm.selectedPersona == AiPersonaStyle.GEMINI
                                     Surface(
                                         color = if (isGeminiLocked) FocusPalette.Ink else FocusPalette.Card,
@@ -2648,7 +2354,6 @@ fun AiTutorPage(
 
                                     // Pill 4: Only ChatGPT (official API if key saved, else ChatGPT personality in-chat)
                                     val isChatGptLocked = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        !vm.multiAiRaceEnabled &&
                                         vm.selectedPersona == AiPersonaStyle.CHATGPT
                                     Surface(
                                         color = if (isChatGptLocked) FocusPalette.Ink else FocusPalette.Card,
@@ -2722,21 +2427,19 @@ fun AiTutorPage(
                                 }
 
                                 val selectorFootNote = when (vm.chatRouteMode) {
-                                    AiChatRouteMode.GOOGLE_DIRECT -> if (vm.multiAiRaceEnabled) {
-                                        "100% in-app · races parallel free models with live Google grounding for sharp Hinglish/Hindi/English answers."
-                                    } else {
+                                    AiChatRouteMode.GOOGLE_DIRECT -> {
                                         val (p, label) = vm.resolveActivePersonaAndLabel()
                                         val hasKey = vm.resolveMatchingConnectedApiProviderId(p) != null
-                                        val nm = label ?: "Google Direct"
+                                        val nm = label ?: "Smart Tutor"
                                         if (hasKey) {
-                                            "Locked strictly to $nm (Official API connected) — clear, direct answers inside chat."
+                                            "Active: $nm (Official API connected) — adaptive answers up to 5,000 words, web diagrams & video links."
                                         } else {
-                                            "Locked strictly to $nm style inside chat. Add a free Groq / OpenRouter / Gemini key in Settings for photos, PDFs & best depth."
+                                            "Active: $nm (Free in-app AI, zero API key) — smart failover + live web/video search. Add Groq/Gemini key in Settings for photos & max depth."
                                         }
                                     }
                                     AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
                                     AiChatRouteMode.API_ONLY ->
-                                        "Using your encrypted personal API key directly inside chat (best clarity for images, PDFs & study doubts)."
+                                        "Using your encrypted personal API key directly inside chat (up to 5,000-word answers, photo/PDF doubts & verified video links)."
                                 }
                                 Text(
                                     text = selectorFootNote,
@@ -2817,24 +2520,17 @@ fun AiTutorPage(
                                 }
                             }
 
-                            // Box B: Multi-AI Speed Race & Live Latency
-                            val raceOn = vm.multiAiRaceEnabled
-                            val latencySummary = if (vm.lastRaceLatencyMs > 0L) {
-                                val sec = String.format(java.util.Locale.US, "%.1fs", vm.lastRaceLatencyMs / 1000.0)
-                                "Last: $sec · fastest won"
-                            } else {
-                                "No-open · in-chat replies"
-                            }
+                            // Box B: One-Shot Study Videos Shortcut (straight into AI Chat!)
                             Surface(
                                 color = FocusPalette.Surface,
                                 shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (raceOn) FocusPalette.Cyan.copy(alpha = 0.45f) else FocusPalette.Border
-                                ),
+                                border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { vm.updateMultiAiRaceEnabled(!raceOn) }
+                                    .clickable {
+                                        vm.statusMessage = ""
+                                        vm.createNewChat(initialInput = "Best one-shot study video for ")
+                                    }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
@@ -2846,26 +2542,26 @@ fun AiTutorPage(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Icon(
-                                            Icons.Default.AutoAwesome,
+                                            Icons.Default.PlayArrow,
                                             contentDescription = null,
-                                            tint = if (raceOn) FocusPalette.Cyan else FocusPalette.TextMuted,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = FocusPalette.Rose,
+                                            modifier = Modifier.size(19.dp)
                                         )
                                         Surface(
-                                            color = if (raceOn) FocusPalette.Cyan.copy(alpha = 0.18f) else FocusPalette.Card,
+                                            color = FocusPalette.Rose.copy(alpha = 0.14f),
                                             shape = RoundedCornerShape(99.dp)
                                         ) {
                                             Text(
-                                                text = if (raceOn) "RACE" else "SINGLE",
-                                                color = if (raceOn) FocusPalette.Cyan else FocusPalette.TextMuted,
-                                                fontSize = 10.sp,
+                                                text = "IN-CHAT",
+                                                color = FocusPalette.Rose,
+                                                fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                     Text(
-                                        text = "Speed & First-Reply",
+                                        text = "One-Shot Videos",
                                         color = FocusPalette.TextPrimary,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
@@ -2873,7 +2569,7 @@ fun AiTutorPage(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = latencySummary,
+                                        text = "YouTube, PW, Khan · links",
                                         color = FocusPalette.TextMuted,
                                         fontSize = 10.5.sp,
                                         maxLines = 1,
@@ -2893,11 +2589,11 @@ fun AiTutorPage(
                             ) {
                                 TutorFeatureCard(
                                     title = "Chat with AI",
-                                    subtitle = "Doubts, PDF, slides & images",
+                                    subtitle = "Notes, PDFs, videos & diagrams",
                                     icon = Icons.AutoMirrored.Filled.Send,
-                                    gradientColors = listOf(FocusPalette.Ink, Color(0xFF23201E)),
-                                    borderColor = FocusPalette.Ink,
-                                    iconBg = FocusPalette.Coral,
+                                    gradientColors = listOf(FocusPalette.CoralDeep, FocusPalette.Coral),
+                                    borderColor = FocusPalette.CoralDeep,
+                                    iconBg = FocusPalette.Marigold,
                                     isDarkCard = true,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
@@ -2906,8 +2602,8 @@ fun AiTutorPage(
                                     }
                                 )
                                 TutorFeatureCard(
-                                    title = "Web Search",
-                                    subtitle = "Free Google · No key",
+                                    title = "Web & Video Search",
+                                    subtitle = if (vm.savedTavilyKey.isNotBlank()) "Tavily + live videos" else "Free · no key needed",
                                     icon = Icons.Default.Search,
                                     gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
                                     borderColor = FocusPalette.Border,
@@ -2926,8 +2622,8 @@ fun AiTutorPage(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 TutorFeatureCard(
-                                    title = "Read Documents",
-                                    subtitle = "PDF, DOCX & TXT",
+                                    title = "Attach PDF in Chat",
+                                    subtitle = "PDF, DOCX & TXT straight to AI",
                                     icon = Icons.Default.Description,
                                     gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
                                     borderColor = FocusPalette.Border,
@@ -2935,7 +2631,20 @@ fun AiTutorPage(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         vm.statusMessage = ""
-                                        vm.screen = "documents"
+                                        if (vm.currentChatId.isBlank()) {
+                                            vm.createNewChat()
+                                        } else {
+                                            vm.screen = "chat"
+                                        }
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                        FocusSessionStore.markAllowedExternalLaunch()
+                                        documentLauncher.launch(
+                                            arrayOf(
+                                                "application/pdf",
+                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                "text/plain"
+                                            )
+                                        )
                                     }
                                 )
                                 TutorFeatureCard(
@@ -3172,22 +2881,46 @@ fun AiTutorPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
-                                    placeholder = { Text("Search any study topic...") },
+                                    placeholder = { Text("Search topic or one-shot study video...") },
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                     keyboardActions = KeyboardActions(onSearch = { vm.performWebSearch(vm.webQuery) }),
                                     colors = tutorTextFieldColors()
                                 )
 
-                                Button(
-                                    onClick = { vm.performWebSearch(vm.webQuery) },
-                                    enabled = !vm.webSearching && vm.webQuery.isNotBlank(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = FocusPalette.Blue),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (vm.webSearching) "Searching..." else "Search", fontWeight = FontWeight.Bold)
+                                    Button(
+                                        onClick = { vm.performWebSearch(vm.webQuery) },
+                                        enabled = !vm.webSearching && vm.webQuery.isNotBlank(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FocusPalette.Coral,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (vm.webSearching) "Searching..." else "Search Web", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val q = vm.webQuery.trim()
+                                            if (q.isNotBlank()) {
+                                                val vq = if (GuruIntentRouter.isStudyVideoRequest(q)) q else "$q one shot study video"
+                                                vm.performWebSearch(vq)
+                                            }
+                                        },
+                                        enabled = !vm.webSearching && vm.webQuery.isNotBlank(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.55f))
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Videos", color = FocusPalette.Rose, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
                                 }
 
                                 if (vm.savedTavilyKey.isNotBlank()) {
@@ -3263,6 +2996,12 @@ fun AiTutorPage(
 
                     if (vm.webError.isNotBlank()) {
                         item { ErrorBanner(vm.webError) }
+                    }
+
+                    if (vm.webVideos.isNotEmpty()) {
+                        item {
+                            StudyVideoCardsSection(videos = vm.webVideos)
+                        }
                     }
 
                     if (vm.webImages.isNotEmpty()) {
@@ -3373,49 +3112,6 @@ fun AiTutorPage(
             "settings" -> {
                 var providerToRemove by remember { mutableStateOf<GuruProvider?>(null) }
                 var confirmRemoveTavily by remember { mutableStateOf(false) }
-                var confirmRemoveImageApi by remember { mutableStateOf(false) }
-
-                if (confirmRemoveImageApi) {
-                    AlertDialog(
-                        onDismissRequest = { confirmRemoveImageApi = false },
-                        containerColor = FocusPalette.Surface,
-                        title = {
-                            Text(
-                                "Remove Image API Key?",
-                                color = FocusPalette.TextPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = "Image generation will switch back to built-in free keyless engines (and saved Gemini/OpenAI backup if connected).",
-                                color = FocusPalette.TextSecondary,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    vm.removeImageApiKey()
-                                    confirmRemoveImageApi = false
-                                    Toast.makeText(context, "Image API key removed", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FocusPalette.Rose,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Text("Remove", fontWeight = FontWeight.Bold)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { confirmRemoveImageApi = false }) {
-                                Text("Cancel", color = FocusPalette.TextMuted)
-                            }
-                        }
-                    )
-                }
 
                 val pendingProviderRemoval = providerToRemove
                 if (pendingProviderRemoval != null) {
@@ -3985,332 +3681,6 @@ fun AiTutorPage(
                         )
                     }
 
-                    // Dedicated Free Image Generation API Key Box (auto-detects provider & picks best model automatically)
-                    item {
-                        val hasImageKeySaved = vm.hasReadyDedicatedImageKey()
-                        val previewCfg = GuruImageGenerator.parseDedicatedImageApiConfig(
-                            rawKey = vm.draftImageApiKey.ifBlank { vm.savedImageApiKey },
-                            rawAccountId = vm.draftImageAccountId.ifBlank { vm.savedImageAccountId }
-                        )
-                        val showCloudflareAccountField = previewCfg == null || (
-                            previewCfg.provider == DedicatedImageProvider.CLOUDFLARE &&
-                                !vm.draftImageApiKey.contains(":")
-                            )
-                        Surface(
-                            color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Violet.copy(alpha = 0.42f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(11.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            "AI Image Generation",
-                                            color = FocusPalette.TextPrimary,
-                                            fontSize = 15.5.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Surface(
-                                            color = if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
-                                            shape = RoundedCornerShape(99.dp),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.5f) else FocusPalette.Border
-                                            )
-                                        ) {
-                                            Text(
-                                                text = if (hasImageKeySaved) "Saved" else "Best Free",
-                                                color = if (hasImageKeySaved) FocusPalette.Emerald else FocusPalette.Violet,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = "Add a free Cloudflare Workers AI key (~170 free HD FLUX images/day, no credit card, resets daily). You can also paste a Pollinations (sk_...) or Hugging Face (hf_...) key — the app automatically selects the best model for your key!\nसबसे बढ़िया फ़्री इमेज API: Cloudflare Workers AI (~170 HD फ़ोटो/दिन फ़्री, बिना कार्ड)। चाहें तो Pollinations (sk_) या Hugging Face (hf_) की API key भी डाल सकते हैं — बेस्ट मॉडल अपने-आप चुना जाएगा।",
-                                    color = FocusPalette.TextSecondary,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp
-                                )
-
-                                // Primary direct link to get the best free daily Image Generation API key (Cloudflare Workers AI)
-                                OutlinedButton(
-                                    onClick = { openExternalUrl(GuruImageGenerator.RECOMMENDED_FREE_IMAGE_URL) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(42.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = FocusPalette.Violet.copy(alpha = 0.12f)
-                                    ),
-                                    border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.60f))
-                                ) {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(7.dp))
-                                    Text(
-                                        text = "Get Free Cloudflare Workers AI Key",
-                                        color = FocusPalette.Violet,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                // Quick optional single-key alternative links
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { openExternalUrl(GuruImageGenerator.POLLINATIONS_KEY_URL) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong)
-                                    ) {
-                                        Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Pollinations (sk_)", color = FocusPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { openExternalUrl(GuruImageGenerator.HUGGINGFACE_KEY_URL) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong)
-                                    ) {
-                                        Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Hugging Face (hf_)", color = FocusPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-
-                                // Read-only Auto Best Model chip (always selected automatically!)
-                                val autoProvider = previewCfg?.provider ?: DedicatedImageProvider.CLOUDFLARE
-                                Surface(
-                                    color = FocusPalette.Card,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, FocusPalette.Border),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = FocusPalette.Emerald,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Auto Model (${autoProvider.displayName}): ${autoProvider.autoModelSummary}",
-                                            color = FocusPalette.TextSecondary,
-                                            fontSize = 11.sp,
-                                            lineHeight = 15.sp
-                                        )
-                                    }
-                                }
-
-                                if (vm.imageApiStatusMessage.isNotBlank()) {
-                                    val iOk = vm.imageApiStatusMessage.startsWith("Saved")
-                                    val iRem = vm.imageApiStatusMessage.startsWith("Removed")
-                                    val iColor = when {
-                                        iOk -> FocusPalette.Emerald
-                                        iRem -> FocusPalette.Amber
-                                        else -> FocusPalette.Rose
-                                    }
-                                    Surface(
-                                        color = iColor.copy(alpha = 0.13f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, iColor.copy(alpha = 0.35f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = vm.imageApiStatusMessage,
-                                            color = iColor,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(
-                                        "Image API Key (Cloudflare Workers AI / Pollinations / Hugging Face)",
-                                        color = FocusPalette.TextSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    OutlinedTextField(
-                                        value = vm.draftImageApiKey,
-                                        onValueChange = {
-                                            vm.draftImageApiKey = it
-                                            vm.imageApiStatusMessage = ""
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        placeholder = { Text("API Token (or accountId:token / sk_ / hf_)", fontSize = 12.5.sp) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        visualTransformation = if (showImageApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                        trailingIcon = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                IconButton(
-                                                    onClick = {
-                                                        val clip = readClipboardPlainText(context)
-                                                        if (!clip.isNullOrBlank()) {
-                                                            vm.draftImageApiKey = normalizeSecretKey(clip)
-                                                            vm.imageApiStatusMessage = ""
-                                                            Toast.makeText(context, "Pasted from clipboard", Toast.LENGTH_SHORT).show()
-                                                        } else {
-                                                            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(36.dp)
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.ContentPaste,
-                                                        contentDescription = "Paste Image API key",
-                                                        tint = FocusPalette.Violet,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                IconButton(
-                                                    onClick = { showImageApiKey = !showImageApiKey },
-                                                    modifier = Modifier.size(36.dp)
-                                                ) {
-                                                    Icon(
-                                                        if (showImageApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                        contentDescription = "Toggle Image API key visibility",
-                                                        tint = FocusPalette.TextMuted,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        colors = tutorTextFieldColors()
-                                    )
-                                }
-
-                                if (showCloudflareAccountField) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            "Cloudflare Account ID (Workers AI → Use REST API)",
-                                            color = FocusPalette.TextSecondary,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        OutlinedTextField(
-                                            value = vm.draftImageAccountId,
-                                            onValueChange = {
-                                                vm.draftImageAccountId = it
-                                                vm.imageApiStatusMessage = ""
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            placeholder = { Text("Only needed for Cloudflare API Token", fontSize = 12.5.sp) },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(14.dp),
-                                            trailingIcon = {
-                                                IconButton(
-                                                    onClick = {
-                                                        val clip = readClipboardPlainText(context)
-                                                        if (!clip.isNullOrBlank()) {
-                                                            vm.draftImageAccountId = normalizeSecretKey(clip)
-                                                            vm.imageApiStatusMessage = ""
-                                                            Toast.makeText(context, "Pasted Account ID", Toast.LENGTH_SHORT).show()
-                                                        } else {
-                                                            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(36.dp)
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.ContentPaste,
-                                                        contentDescription = "Paste Cloudflare Account ID",
-                                                        tint = FocusPalette.Violet,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            },
-                                            colors = tutorTextFieldColors()
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = { vm.saveImageApiKey(showFeedback = true) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = FocusPalette.Violet,
-                                            contentColor = Color.White
-                                        )
-                                    ) {
-                                        Text("Save Image Key", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    }
-                                    if (hasImageKeySaved || vm.draftImageApiKey.isNotBlank() || vm.draftImageAccountId.isNotBlank()) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (hasImageKeySaved) {
-                                                    confirmRemoveImageApi = true
-                                                } else {
-                                                    vm.draftImageApiKey = ""
-                                                    vm.draftImageAccountId = ""
-                                                    vm.imageApiStatusMessage = ""
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp),
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = FocusPalette.Rose.copy(alpha = 0.08f)
-                                            ),
-                                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.55f))
-                                        ) {
-                                            Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(5.dp))
-                                            Text(
-                                                text = if (hasImageKeySaved) "Remove Key" else "Clear",
-                                                color = FocusPalette.Rose,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     item {
                         val hasTavilySaved = vm.savedTavilyKey.isNotBlank()
                         Surface(
@@ -4477,10 +3847,10 @@ fun AiTutorPage(
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = FocusPalette.Coral,
-                                            contentColor = FocusPalette.Ink
+                                            contentColor = Color.White
                                         )
                                     ) {
-                                        Text("Save Tavily Key", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("Save Tavily Key", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
                                     }
                                     if (hasTavilySaved || vm.draftTavilyKey.isNotBlank()) {
                                         OutlinedButton(
@@ -4679,10 +4049,10 @@ fun AiTutorPage(
                                     Box(
                                         modifier = Modifier
                                             .size(54.dp)
-                                            .background(FocusPalette.Coral, CircleShape),
+                                            .background(FocusPalette.BotanicalHeroBrush, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Ink, modifier = Modifier.size(26.dp))
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Marigold, modifier = Modifier.size(26.dp))
                                     }
                                     Text(
                                         text = "What are we studying today?",
@@ -4691,7 +4061,7 @@ fun AiTutorPage(
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = "Answers, math formulas, real web diagrams, auto image generation (any language) & PDF notes.",
+                                        text = "Adaptive answers (up to 5,000 words), verified one-shot study videos, real web diagrams, math formulas & PDFs.",
                                         color = FocusPalette.TextMuted,
                                         fontSize = 13.5.sp,
                                         lineHeight = 20.sp,
@@ -4699,10 +4069,10 @@ fun AiTutorPage(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     val chatStarters = listOf(
-                                        "Quadratic Formula" to "Explain the quadratic formula step-by-step with an example.",
-                                        "Physics Formulas" to "Give me key Kinematics equations of motion cleanly with units.",
-                                        "Simple Summary" to "Explain photosynthesis in simple bold bullet points.",
-                                        "Quick Revision Quiz" to "Give me 5 practice MCQs with answers on Newton's Laws."
+                                        "One-Shot Video" to "Best one-shot revision video for Organic Chemistry with links and where it is hosted.",
+                                        "Web Diagram" to "Explain human heart structure and blood flow with a clean web diagram.",
+                                        "Deep Dive Notes" to "Write complete exam-ready study notes on Newton's Laws of Motion with derivations and numericals.",
+                                        "Quick Quiz" to "Give me 5 practice MCQs with step-by-step answers on Quadratic Equations."
                                     )
                                     chatStarters.chunked(2).forEach { pair ->
                                         Row(
@@ -4820,7 +4190,8 @@ fun AiTutorPage(
                                         },
                                         onUploadFileToDrive = uploadFileToDriveAction,
                                         onUploadRemoteImageToDrive = uploadRemoteImageToDriveAction,
-                                        onRegenerate = { vm.regenerateLastResponse(currentChat) }
+                                        onRegenerate = { vm.regenerateLastResponse(currentChat) },
+                                        onQuickFollowUp = { followUp -> vm.quickSendFollowUp(followUp) }
                                     )
                                 }
                             }
@@ -5011,8 +4382,7 @@ fun AiTutorPage(
                         }
                         val (_, personaLabel) = vm.resolveActivePersonaAndLabel()
                         val routeChipText = when (routeMode) {
-                            AiChatRouteMode.GOOGLE_DIRECT ->
-                                if (vm.multiAiRaceEnabled) "Free · Auto" else "AI · ${personaLabel ?: "Google"}"
+                            AiChatRouteMode.GOOGLE_DIRECT -> personaLabel ?: "Smart Tutor"
                             AiChatRouteMode.API_WITH_DIRECT_FALLBACK -> "Auto · API+Free"
                             AiChatRouteMode.API_ONLY -> "API Key"
                         }
@@ -5105,14 +4475,13 @@ fun AiTutorPage(
                                 }
                                 HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.6f))
                                 listOf(
-                                    AiPersonaStyle.AUTO_BALANCED to "Multi-AI Fast Race",
+                                    AiPersonaStyle.SMART_TUTOR to "Smart Tutor (Default)",
                                     AiPersonaStyle.GOOGLE_DIRECT to "Google Direct Style",
                                     AiPersonaStyle.GEMINI to "Gemini Style",
                                     AiPersonaStyle.CHATGPT to "ChatGPT Style"
                                 ).forEach { (style, label) ->
                                     val isCur = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        ((style == AiPersonaStyle.AUTO_BALANCED && vm.multiAiRaceEnabled) ||
-                                            (style != AiPersonaStyle.AUTO_BALANCED && !vm.multiAiRaceEnabled && vm.selectedPersona == style))
+                                        vm.selectedPersona == style
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -5177,9 +4546,9 @@ fun AiTutorPage(
 
                         val pdfOn = vm.createPdfMode
                         Surface(
-                            color = if (pdfOn) FocusPalette.Rose.copy(alpha = 0.22f) else FocusPalette.Surface,
+                            color = if (pdfOn) FocusPalette.Rose else FocusPalette.Surface,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (pdfOn) FocusPalette.Rose else FocusPalette.Rose.copy(alpha = 0.4f)),
+                            border = BorderStroke(1.dp, if (pdfOn) FocusPalette.Rose else FocusPalette.Rose.copy(alpha = 0.45f)),
                             modifier = Modifier.clickable { vm.createPdfMode = !pdfOn }
                         ) {
                             Row(
@@ -5282,35 +4651,103 @@ fun AiTutorPage(
                                         )
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Find One-Shot Video",
+                                            color = FocusPalette.TextPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = FocusPalette.Rose,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        val prefix = "Best one-shot study video with links for: "
+                                        if (!vm.messageInput.contains("one-shot", ignoreCase = true)) {
+                                            vm.updateMessageInputClamped(prefix + vm.messageInput.trim())
+                                        }
+                                        Toast.makeText(context, "Enter topic & tap Send for video links", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
                         }
 
-                        OutlinedTextField(
-                            value = vm.messageInput,
-                            onValueChange = { vm.messageInput = it },
-                            modifier = Modifier.weight(1f),
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.5.sp, lineHeight = 22.sp),
-                            placeholder = {
-                                val hint = when {
-                                    vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
-                                    vm.createPdfMode -> "Enter topic for PDF notes..."
-                                    else -> "Ask, create image, or make PDF..."
+                        val inputWordCount = GuruWordLimit.countWords(vm.messageInput)
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (inputWordCount >= 50) {
+                                val countColor = when {
+                                    inputWordCount >= GuruWordLimit.MAX_USER_PROMPT_WORDS -> FocusPalette.Rose
+                                    inputWordCount >= 1_800 -> FocusPalette.Amber
+                                    else -> FocusPalette.TextMuted
                                 }
-                                Text(hint, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            maxLines = 5,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { vm.sendMessage() }),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = FocusPalette.TextPrimary,
-                                unfocusedTextColor = FocusPalette.TextPrimary,
-                                focusedBorderColor = Color.Transparent,
-                                unfocusedBorderColor = Color.Transparent,
-                                cursorColor = FocusPalette.Coral,
-                                focusedPlaceholderColor = FocusPalette.TextMuted,
-                                unfocusedPlaceholderColor = FocusPalette.TextMuted
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 8.dp, top = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (inputWordCount >= GuruWordLimit.MAX_USER_PROMPT_WORDS) {
+                                            "Max 2,000 words reached"
+                                        } else {
+                                            "Prompt length"
+                                        },
+                                        color = countColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "$inputWordCount / ${GuruWordLimit.MAX_USER_PROMPT_WORDS} words",
+                                        color = countColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = vm.messageInput,
+                                onValueChange = { raw ->
+                                    val trimmed = vm.updateMessageInputClamped(raw)
+                                    if (trimmed) {
+                                        Toast.makeText(
+                                            context,
+                                            "Max 2,000 words allowed in chat input — extra words trimmed.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 21.5.sp),
+                                placeholder = {
+                                    val hint = when {
+                                        vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
+                                        vm.createPdfMode -> "Enter topic for PDF notes..."
+                                        else -> "Ask anything, video link, or PDF (max 2,000 words)..."
+                                    }
+                                    Text(hint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
+                                maxLines = 7,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = FocusPalette.TextPrimary,
+                                    unfocusedTextColor = FocusPalette.TextPrimary,
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    cursorColor = FocusPalette.Coral,
+                                    focusedPlaceholderColor = FocusPalette.TextMuted,
+                                    unfocusedPlaceholderColor = FocusPalette.TextMuted
+                                )
                             )
-                        )
+                        }
 
                         Spacer(Modifier.width(4.dp))
 
@@ -5474,7 +4911,8 @@ private fun AssistantMessageBubble(
     onSaveToDrive: () -> Unit,
     onUploadFileToDrive: (File, String, String) -> Unit,
     onUploadRemoteImageToDrive: (GuruWebImage) -> Unit,
-    onRegenerate: () -> Unit
+    onRegenerate: () -> Unit,
+    onQuickFollowUp: (String) -> Unit = {}
 ) {
     // Calm Botanical Studio editorial assistant card with crisp sage hairline, clean Markdown,
     // Unicode math, real web diagrams, generated images, inline PDF/Slides exports & Drive/Keep actions.
@@ -5529,9 +4967,39 @@ private fun AssistantMessageBubble(
                     )
                 }
             }
+            if (message.webVideos.isNotEmpty()) {
+                Surface(
+                    color = FocusPalette.Rose.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "${message.webVideos.size} Videos",
+                        color = FocusPalette.Rose,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    )
+                }
+            }
+            val answerWordCount = remember(message.text) { GuruWordLimit.countWords(message.text) }
+            if (answerWordCount >= 300) {
+                val mins = GuruWordLimit.estimateReadingMinutes(answerWordCount)
+                Surface(
+                    color = FocusPalette.CoralWash,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "$answerWordCount words · ${mins}m read",
+                        color = FocusPalette.Coral,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    )
+                }
+            }
         }
 
-        // 1. Real web educational diagrams/photos (fetched via Tavily / Wikipedia / Wikimedia — NEVER AI-generated)
+        // 1. Real web educational diagrams/photos (fetched via Tavily / Wikipedia / Wikimedia / Openverse)
         if (message.webImages.isNotEmpty()) {
             WebImageCarousel(
                 images = message.webImages,
@@ -5540,8 +5008,8 @@ private fun AssistantMessageBubble(
             )
         }
 
-        // 2. Explicitly generated AI image (when user asked to generate/draw an image)
-        if (message.isGeneratedImage && !message.imagePath.isNullOrBlank()) {
+        // 2. Legacy saved image attachment (read-only backward compatibility; AI image generation is disabled)
+        if (message.isGeneratedImage && !message.imagePath.isNullOrBlank() && File(message.imagePath).exists()) {
             GeneratedLocalImageCard(
                 localPath = message.imagePath,
                 engineLabel = message.imageEngineLabel.orEmpty(),
@@ -5551,13 +5019,18 @@ private fun AssistantMessageBubble(
             )
         }
 
-        // 3. Rich Markdown + Unicode Math / Formula Cards
+        // 3. Rich Markdown + Unicode Math / Formula Cards + Clickable Links
         if (message.text.isNotBlank()) {
             GuruMarkdownText(
                 text = message.text,
                 accent = accent,
                 modifier = Modifier.padding(start = 2.dp, end = 2.dp)
             )
+        }
+
+        // 3b. Verified Study & One-Shot Video Cards (explicitly showing where each video is hosted!)
+        if (message.webVideos.isNotEmpty()) {
+            StudyVideoCardsSection(videos = message.webVideos)
         }
 
         // 4. Web citation source chips (collapsed by default so every reply stays clean)
@@ -5659,6 +5132,70 @@ private fun AssistantMessageBubble(
                             showMoreMenu = false
                             onSaveToDrive()
                         }
+                    )
+                }
+            }
+        }
+
+        // 8. Smart 1-tap study follow-up chips on the latest substantial assistant reply
+        val replyWords = remember(message.text) { GuruWordLimit.countWords(message.text) }
+        if (isLastMessage && !isLoading && replyWords >= 35) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (message.webVideos.isEmpty()) {
+                    Surface(
+                        color = FocusPalette.Rose.copy(alpha = 0.09f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.28f)),
+                        modifier = Modifier.clickable {
+                            onQuickFollowUp("Iska best one-shot study video link do aur batao kis platform par available hai.")
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null, tint = FocusPalette.Rose, modifier = Modifier.size(12.dp))
+                            Text("Find Videos", color = FocusPalette.Rose, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Surface(
+                    color = FocusPalette.CoralWash,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Coral.copy(alpha = 0.28f)),
+                    modifier = Modifier.clickable {
+                        onQuickFollowUp("Isi topic ko aur detail aur examples ke saath deep dive mein samjhao.")
+                    }
+                ) {
+                    Text(
+                        text = "Deep Dive",
+                        color = FocusPalette.Coral,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    color = FocusPalette.Surface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Border),
+                    modifier = Modifier.clickable {
+                        onQuickFollowUp("Isko bahut simple language aur short bullet points mein samjhao.")
+                    }
+                ) {
+                    Text(
+                        text = "Simpler",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -5853,15 +5390,16 @@ private fun readClipboardPlainText(context: Context): String? {
 
 @Composable
 private fun tutorTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color.White,
+    focusedTextColor = FocusPalette.TextPrimary,
     unfocusedTextColor = FocusPalette.TextPrimary,
+    disabledTextColor = FocusPalette.TextMuted,
     focusedContainerColor = FocusPalette.Card,
     unfocusedContainerColor = FocusPalette.BgElevated,
-    focusedBorderColor = FocusPalette.Cyan.copy(alpha = 0.75f),
-    unfocusedBorderColor = FocusPalette.BorderStrong.copy(alpha = 0.8f),
-    focusedLabelColor = FocusPalette.Cyan,
-    unfocusedLabelColor = FocusPalette.TextMuted,
-    cursorColor = FocusPalette.Cyan,
-    focusedPlaceholderColor = FocusPalette.TextMuted.copy(alpha = 0.8f),
-    unfocusedPlaceholderColor = FocusPalette.TextMuted.copy(alpha = 0.7f)
+    focusedBorderColor = FocusPalette.Coral,
+    unfocusedBorderColor = FocusPalette.BorderStrong,
+    focusedLabelColor = FocusPalette.Coral,
+    unfocusedLabelColor = FocusPalette.TextSecondary,
+    cursorColor = FocusPalette.Coral,
+    focusedPlaceholderColor = FocusPalette.TextMuted,
+    unfocusedPlaceholderColor = FocusPalette.TextMuted.copy(alpha = 0.85f)
 )

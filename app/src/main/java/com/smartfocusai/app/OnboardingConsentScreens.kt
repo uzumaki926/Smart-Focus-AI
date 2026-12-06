@@ -454,7 +454,7 @@ private fun FullPrivacyPolicyDialog(onDismiss: () -> Unit) {
                 )
                 PolicySection(
                     "4. AI Tutor & Third-Party Requests",
-                    "Network traffic is triggered only when you send a prompt, image generation request, or search query in AI Tutor. Queries go over HTTPS to either your configured AI provider (BYOK: Gemini, OpenAI, Groq, OpenRouter, Together, custom HTTPS) or free keyless web/AI endpoints (Google News RSS, Wikipedia, DuckDuckGo, Wikimedia, Pollinations, AI Horde). Review the privacy policy of the AI service you choose."
+                    "Network traffic is triggered only when you send a prompt or web/video search query in AI Tutor. Queries go over HTTPS to either your configured AI provider (BYOK: Gemini, OpenAI, Groq, OpenRouter, Together, custom HTTPS), optional Tavily web search, or free keyless web/AI endpoints (LLM7, Pollinations, AI Horde, Google News RSS, Wikipedia, DuckDuckGo, Wikimedia, Openverse). Review the privacy policy of the AI service you choose."
                 )
                 PolicySection(
                     "5. Sensitive Data Safety (सुरक्षा चेतावनी)",

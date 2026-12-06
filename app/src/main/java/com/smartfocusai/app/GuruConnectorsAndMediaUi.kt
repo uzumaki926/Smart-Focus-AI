@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Slideshow
@@ -201,7 +202,7 @@ internal fun WebImageCarousel(
                         scope.launch {
                             Toast.makeText(context, "Downloading image...", Toast.LENGTH_SHORT).show()
                             val res = withContext(Dispatchers.IO) {
-                                GuruImageGenerator.saveRemoteImageToGallery(
+                                GuruWebMediaHelper.saveRemoteImageToGallery(
                                     context,
                                     webImg.imageUrl,
                                     webImg.title.ifBlank { "WebDiagram" }
@@ -229,7 +230,7 @@ internal fun WebImageCarousel(
             onDownload = {
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
-                        GuruImageGenerator.saveRemoteImageToGallery(context, active.imageUrl, active.title)
+                        GuruWebMediaHelper.saveRemoteImageToGallery(context, active.imageUrl, active.title)
                     }
                     Toast.makeText(
                         context,
@@ -264,8 +265,8 @@ private fun WebImageCardItem(
             return@LaunchedEffect
         }
         val bmp = withContext(Dispatchers.IO) {
-            val bytes = GuruImageGenerator.fetchImageBytes(webImg.imageUrl, readTimeoutMs = 12_000)
-            bytes?.let { GuruImageGenerator.decodeBoundedBitmap(it, 820) }
+            val bytes = GuruWebMediaHelper.fetchImageBytes(webImg.imageUrl, readTimeoutMs = 12_000)
+            bytes?.let { GuruWebMediaHelper.decodeBoundedBitmap(it, 820) }
         }
         if (bmp != null) WebImageBitmapCache.put(webImg.imageUrl, bmp)
         loadState = false to bmp
@@ -383,8 +384,8 @@ private fun WebImageZoomDialog(
     LaunchedEffect(webImg.imageUrl) {
         if (bmp == null) {
             bmp = withContext(Dispatchers.IO) {
-                GuruImageGenerator.fetchImageBytes(webImg.imageUrl)?.let {
-                    GuruImageGenerator.decodeBoundedBitmap(it, 1400)
+                GuruWebMediaHelper.fetchImageBytes(webImg.imageUrl)?.let {
+                    GuruWebMediaHelper.decodeBoundedBitmap(it, 1400)
                 }
             }
         }
@@ -563,7 +564,7 @@ internal fun GeneratedLocalImageCard(
                     onClick = {
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
-                                GuruImageGenerator.saveLocalImageToGallery(context, localPath, caption.ifBlank { "AI_Image" })
+                                GuruWebMediaHelper.saveLocalImageToGallery(context, localPath, caption.ifBlank { "AI_Image" })
                             }
                             Toast.makeText(
                                 context,
@@ -624,6 +625,188 @@ internal fun GeneratedLocalImageCard(
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean, Botanical-Studio cards for verified study & one-shot videos fetched from the web.
+ * Explicitly displays WHERE each video is hosted (YouTube, Khan Academy, Physics Wallah,
+ * NPTEL, MIT OCW, Coursera, etc.) along with channel name, duration, and 1-tap Watch action.
+ */
+@Composable
+internal fun StudyVideoCardsSection(videos: List<GuruVideoResult>) {
+    if (videos.isEmpty()) return
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(FocusPalette.Rose.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = FocusPalette.Rose,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = if (videos.all { it.isSearchFallback }) "Direct Video Search Links" else "Verified Study Videos",
+                color = FocusPalette.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Surface(
+                color = FocusPalette.CoralWash,
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text(
+                    text = "${videos.size}",
+                    color = FocusPalette.Coral,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                )
+            }
+        }
+
+        videos.take(5).forEach { video ->
+            val platformColor = when {
+                video.platform.contains("YouTube", ignoreCase = true) -> FocusPalette.Rose
+                video.platform.contains("Khan", ignoreCase = true) -> FocusPalette.Emerald
+                video.platform.contains("Physics Wallah", ignoreCase = true) -> FocusPalette.Coral
+                video.platform.contains("NPTEL", ignoreCase = true) || video.platform.contains("MIT", ignoreCase = true) -> FocusPalette.Blue
+                video.platform.contains("Coursera", ignoreCase = true) || video.platform.contains("Unacademy", ignoreCase = true) -> FocusPalette.Violet
+                else -> FocusPalette.Coral
+            }
+            Surface(
+                color = FocusPalette.BgElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, FocusPalette.Border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { openExternalWebUrlSafe(context, video.url) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(platformColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Watch video",
+                            tint = platformColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = platformColor.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = video.platform,
+                                    color = platformColor,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                )
+                            }
+                            if (video.durationOrMeta.isNotBlank()) {
+                                Text(
+                                    text = video.durationOrMeta,
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (video.isSearchFallback) {
+                                Text(
+                                    text = "Live search",
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = video.title,
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 12.8.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 17.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val locationLine = buildString {
+                            if (video.channelOrHost.isNotBlank() &&
+                                !video.channelOrHost.equals(video.platform, ignoreCase = true)
+                            ) {
+                                append(video.channelOrHost)
+                                append(" · ")
+                            }
+                            append("Available on ${video.platform}")
+                        }
+                        Text(
+                            text = locationLine,
+                            color = FocusPalette.TextSecondary,
+                            fontSize = 10.8.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        color = FocusPalette.Coral,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = if (video.isSearchFallback) "Search" else "Watch",
+                                color = Color.White,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Icon(
+                                Icons.Default.OpenInNew,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1498,50 +1681,11 @@ internal fun GuruConnectorsScreen(
                     )
 
                     Text(
-                        text = "Tip: Connect a free Groq, OpenRouter, or Google Gemini API key in Settings for the fastest, smartest, and most detailed explanations (including Photo & PDF analysis).",
+                        text = "Tip: Connect a free Groq, OpenRouter, or Google Gemini API key in Settings for the fastest, smartest, and most detailed explanations (up to 5,000 words + Photo & PDF analysis).",
                         color = FocusPalette.TextMuted,
                         fontSize = 11.sp,
                         lineHeight = 15.5.sp
                     )
-                }
-            }
-        }
-
-        // 5. BUILT-IN AI IMAGE ENGINE (100% IN-CHAT)
-        item {
-            ConnectorSectionCard(
-                title = "AI Image Engine (In-Chat)",
-                subtitle = "Generates & refines images directly inside chat using your saved free Image API key or keyless backup",
-                icon = Icons.Default.Image,
-                tint = FocusPalette.Violet,
-                badgeText = "BUILT-IN",
-                badgeColor = FocusPalette.Violet
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ImageGenEngine.entries.forEach { engine ->
-                        val selected = vm.imageGenEngine == engine
-                        Surface(
-                            color = if (selected) FocusPalette.Violet.copy(alpha = 0.12f) else FocusPalette.BgElevated,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) FocusPalette.Violet else FocusPalette.Border),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { vm.updateImageGenEngine(engine) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(engine.label, color = FocusPalette.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(engine.subtitle, color = FocusPalette.TextMuted, fontSize = 10.5.sp, lineHeight = 14.sp)
-                                }
-                                if (selected) {
-                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = FocusPalette.Violet, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }

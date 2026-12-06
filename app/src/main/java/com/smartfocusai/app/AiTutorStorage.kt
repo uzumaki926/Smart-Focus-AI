@@ -231,6 +231,27 @@ internal object AiTutorStorage {
                             }
                         }
                     }
+                    val webVideos = mutableListOf<GuruVideoResult>()
+                    val vidArr = msg.optJSONArray("webVideos")
+                    if (vidArr != null) {
+                        for (k in 0 until vidArr.length()) {
+                            val vo = vidArr.optJSONObject(k) ?: continue
+                            val u = vo.optString("url").trim()
+                            if (u.isNotBlank()) {
+                                webVideos.add(
+                                    GuruVideoResult(
+                                        title = vo.optString("title").ifBlank { u },
+                                        url = u,
+                                        platform = vo.optString("platform").ifBlank { detectVideoPlatform(u) },
+                                        channelOrHost = vo.optString("channelOrHost"),
+                                        durationOrMeta = vo.optString("durationOrMeta"),
+                                        snippet = vo.optString("snippet"),
+                                        isSearchFallback = vo.optBoolean("isSearchFallback", false)
+                                    )
+                                )
+                            }
+                        }
+                    }
                     val legacyImgPath = msg.optString("imagePath").takeIf { it.isNotBlank() && it != "null" }
                     val parsedImagePaths = mutableListOf<String>()
                     val imgPathsArr = msg.optJSONArray("imagePaths")
@@ -256,6 +277,7 @@ internal object AiTutorStorage {
                             documentText = msg.optString("documentText").takeIf { it.isNotBlank() && it != "null" },
                             webImages = webImages,
                             webSources = webSources,
+                            webVideos = webVideos,
                             pdfFilePath = msg.optString("pdfFilePath").takeIf { it.isNotBlank() && it != "null" },
                             pdfTitle = msg.optString("pdfTitle").takeIf { it.isNotBlank() && it != "null" },
                             slidesFilePath = msg.optString("slidesFilePath").takeIf { it.isNotBlank() && it != "null" },
@@ -322,6 +344,22 @@ internal object AiTutorStorage {
                         )
                     }
                     obj.put("webSources", srcArr)
+                }
+                if (msg.webVideos.isNotEmpty()) {
+                    val vidArr = JSONArray()
+                    msg.webVideos.forEach { wv ->
+                        vidArr.put(
+                            JSONObject()
+                                .put("title", wv.title)
+                                .put("url", wv.url)
+                                .put("platform", wv.platform)
+                                .put("channelOrHost", wv.channelOrHost)
+                                .put("durationOrMeta", wv.durationOrMeta)
+                                .put("snippet", wv.snippet)
+                                .put("isSearchFallback", wv.isSearchFallback)
+                        )
+                    }
+                    obj.put("webVideos", vidArr)
                 }
                 if (!msg.pdfFilePath.isNullOrBlank()) obj.put("pdfFilePath", msg.pdfFilePath)
                 if (!msg.pdfTitle.isNullOrBlank()) obj.put("pdfTitle", msg.pdfTitle)

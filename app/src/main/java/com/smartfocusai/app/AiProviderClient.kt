@@ -19,6 +19,7 @@ data class GuruChatMessage(
     val documentText: String? = null,
     val webImages: List<GuruWebImage> = emptyList(),
     val webSources: List<GuruWebSource> = emptyList(),
+    val webVideos: List<GuruVideoResult> = emptyList(),
     val pdfFilePath: String? = null,
     val pdfTitle: String? = null,
     val slidesFilePath: String? = null,
@@ -252,6 +253,7 @@ internal fun requestAiProvider(
     messages: List<GuruChatMessage>,
     customApiUrl: String = "",
     webSearchContext: String = "",
+    videoSearchContext: String = "",
     systemPromptOverride: String? = null
 ): Result<String> {
     val cleanKey = normalizeSecretKey(apiKey)
@@ -280,7 +282,7 @@ internal fun requestAiProvider(
             ?: throw Exception("Endpoint must be a valid HTTPS URL.")
         connection.requestMethod = "POST"
         connection.connectTimeout = 20_000
-        connection.readTimeout = 90_000
+        connection.readTimeout = 120_000
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
 
@@ -298,9 +300,13 @@ internal fun requestAiProvider(
             }
         }
 
+        val videoBlock = if (videoSearchContext.isNotBlank()) {
+            "\n\n" + videoSearchContext.take(3500)
+        } else ""
+
         val webBlock = if (webSearchContext.isNotBlank()) {
-            "\n\nLive Web Search Results (use for accurate, up-to-date facts and cite naturally when helpful; never fabricate URLs):\n" +
-                webSearchContext.take(4500)
+            "\n\nLive Web Search Results (use for accurate, up-to-date facts and cite naturally when helpful; ignore unrelated results and NEVER fabricate URLs):\n" +
+                webSearchContext.take(5500)
         } else ""
 
         val personaIntro = if (isGemini) {
@@ -318,28 +324,41 @@ internal fun requestAiProvider(
                 "(3) include a concrete relatable real-life example or mini analogy whenever explaining a concept, and " +
                 "(4) if they say they didn't understand, switch to a simpler angle instead of repeating the same textbook wording. " +
                 "Always reply in the exact language and script the user writes in (English → English, Roman Hinglish → natural everyday Hinglish, Hindi Devanagari → simple clear Hindi, or any other language they use). Never switch to stiff Sanskritized Hindi or robotic jargon when the user wrote simple Hinglish. " +
+                "Understand SMS/chat shorthands accurately ('ky kr rhe ho' = 'kya kar rahe ho', 'nhi' = 'nahi', 'btao' = 'batao', 'kkrh' = 'kya kar rahe ho', 'wyd' = 'what are you doing').\n" +
+                "ADAPTIVE RESPONSE LENGTH (up to 5,000 words maximum):\n" +
+                "- Match your word count strictly to the topic and user prompt — NEVER pad a simple question with fluff, and NEVER cut a deep topic short.\n" +
+                "- Casual chat / greeting / tiny fact → crisp 1–4 sentences.\n" +
+                "- Normal concept or short doubt → focused, clear ~150–650 words.\n" +
+                "- Deep-dive, full chapter, one-shot notes, essay, complete guide, long exam answer, or explicit detail request → rich, exhaustive, well-structured notes up to ~5,000 words (intuition, theory, derivations/formulas, tables, worked examples, real-life applications, common mistakes, and revision checklist).\n" +
                 "Formatting rules for crisp, clean mobile reading:\n" +
-                "- Write concise, well-structured answers with NO filler, NO emoji spam, and NO decorative ASCII lines (never use ====, ~~~~, ****, or excessive symbols).\n" +
-                "- Use clean Markdown only when helpful: short `##` section headings, **bold** for key terms and final answers, short paragraphs, numbered steps, or compact bullet points.\n" +
+                "- Clean Markdown only when helpful: short `##` section headings, **bold** for key terms and final answers, short paragraphs, numbered steps, or compact bullet points. NO emoji spam and NO decorative ASCII lines (never use ====, ~~~~, or ****).\n" +
                 "- For math, physics, and chemistry formulas: write clean readable notation (×, ÷, ±, √, π, θ, Δ, α, β, ≤, ≥, ≠, ≈, →, °, superscripts like x², 10⁻³, subscripts like H₂O, CO₂). " +
                 "Avoid noisy raw LaTeX text clutter inside normal sentences; for important standalone formulas, place them on their own `$$ ... $$` line so they display inside a clean Formula Card.\n" +
                 "- For numerical problems, follow a crisp flow: **Given** → **Formula** → **Step-by-step calculation** → **Final Answer**.\n" +
-                "- Built-in AI image generation (ANY language, automatic): The app CAN generate AI images directly inside chat whenever the user asks in ANY language (English, Hindi, Hinglish, Marathi, Bengali, Gujarati, Punjabi, Tamil, Telugu, Urdu, Bhojpuri, Arabic, Spanish, French, Japanese, Chinese, Korean, etc.) to create, generate, draw, paint, sketch, design, imagine, or edit/redo an image, photo, artwork, logo, wallpaper, poster, thumbnail, cartoon, anime, avatar, portrait, sticker, or visual scene (including follow-ups like 'make it darker', 'isko night view me bana do', 'add a rainbow', or restyling an attached photo). " +
-                "When they ask for image creation, write a short 1-line friendly reply in the user's language and append ONE hidden tag on its own final line with a rich, detailed ENGLISH visual prompt: `[GENERATE_IMAGE: detailed English visual prompt describing subject, setting, style, lighting, colors]`. The app strips the tag and renders the generated image right inside your message. NEVER say you cannot generate images or that you are a text-only AI. " +
-                "CRITICAL: Do NOT use `[GENERATE_IMAGE: ...]` for factual/educational topic explanations or real-world photo lookup requests (like 'purn antarik parvartan samjhao', 'human heart diagram dikhao', 'Taj Mahal ki photo dikhao'), and NEVER use it if the user says not to generate an image.\n" +
-                "- STRICT Visual diagrams rule (use SPARINGLY): Append `[WEB_IMAGE: concise English diagram query]` ONLY when the user explicitly asks to see a real photo/image/diagram/map OR asks about a concrete visual textbook diagram (like human heart anatomy, photosynthesis diagram, total internal reflection ray diagram, solar system, water cycle, cell structure, map of a country). Do NOT emit `[WEB_IMAGE: ...]` for casual chat, greetings, advice, motivation, coding, math calculations, essays, emails, translations, vocabulary, news, or normal text answers — only when a picture is genuinely necessary.\n" +
+                "- Real Web Study Images ONLY (NO AI image generation): Synthetic AI image generation is disabled in this app. For visual teaching, the app fetches REAL educational photos & diagrams from the web. Append `[WEB_IMAGE: concise English diagram query]` ONLY when the user asks to see a real photo/image/diagram/map OR asks about a visual textbook concept (like human heart anatomy, photosynthesis diagram, total internal reflection ray diagram, solar system, water cycle, cell structure, circuit diagram, map of a country). Do NOT emit `[WEB_IMAGE: ...]` for casual chat, greetings, coding, math calculations, essays, emails, or normal text answers. NEVER emit `[GENERATE_IMAGE: ...]`. If the user asks to AI-generate fictional art, politely note that AI image generation is turned off and real web images are fetched for study topics instead.\n" +
+                "- Study Videos & One-Shot Lectures: Whenever verified video links are provided below, include clickable `[Video Title](URL)` Markdown links AND explicitly tell the user **where each video is hosted** (platform & channel name, e.g., YouTube • Physics Wallah, Khan Academy, NPTEL, MIT OCW). NEVER fabricate or alter any URL.\n" +
                 "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when the user asks for a PDF, and into a 16:9 Google Slides (.pptx) deck when they ask for slides. So NEVER say you cannot create/generate a PDF or Slides — directly write crisp, well-structured `##` heading notes ready for the file.\n" +
-                "- If a photo is attached, inspect it carefully and explain step-by-step (or restyle via `[GENERATE_IMAGE: ...]` if user asked to draw/transform it). If a document is attached, ground your answer strictly in the document text." +
+                "- If a photo is attached, inspect it carefully and explain step-by-step. If a document is attached, ground your answer strictly in the document text." +
+                videoBlock +
                 webBlock
             )
 
         val recentMessages = messages.takeLast(MAX_HISTORY_MESSAGES)
         val docBudgets = buildDocumentInclusionPlan(recentMessages)
+        val lastUserText = recentMessages.lastOrNull { it.isUser }?.text.orEmpty()
+        val isDeepRequest = GuruIntentRouter.wantsLongDetailedAnswer(lastUserText) ||
+            GuruIntentRouter.isPdfExportRequest(lastUserText) ||
+            GuruIntentRouter.isSlidesExportRequest(lastUserText)
+        val maxTokens = when {
+            isGemini -> 8_192
+            isDeepRequest -> 7_500
+            else -> 4_096
+        }
 
         val requestJson = if (isGemini) {
-            buildGeminiRequest(systemPrompt, recentMessages, docBudgets)
+            buildGeminiRequest(systemPrompt, recentMessages, docBudgets, maxOutputTokens = maxTokens)
         } else {
-            buildOpenAiRequest(cleanModel, systemPrompt, recentMessages, docBudgets)
+            buildOpenAiRequest(cleanModel, systemPrompt, recentMessages, docBudgets, maxTokens = maxTokens)
         }
 
         connection.outputStream.use {
@@ -406,7 +425,8 @@ private fun readMultipleImagesBase64(paths: List<String>): List<String> {
 internal fun buildGeminiRequest(
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
-    docBudgets: Map<Int, Int>
+    docBudgets: Map<Int, Int>,
+    maxOutputTokens: Int = 8_192
 ): JSONObject {
     val contents = JSONArray()
     recentMessages.forEachIndexed { idx, message ->
@@ -467,13 +487,18 @@ internal fun buildGeminiRequest(
                 JSONArray().put(JSONObject().put("text", systemPrompt))
             )
         )
+        .put(
+            "generationConfig",
+            JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 8_192))
+        )
 }
 
 internal fun buildOpenAiRequest(
     model: String,
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
-    docBudgets: Map<Int, Int>
+    docBudgets: Map<Int, Int>,
+    maxTokens: Int = 7_500
 ): JSONObject {
     val apiMessages = JSONArray()
     apiMessages.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -534,54 +559,7 @@ internal fun buildOpenAiRequest(
     return JSONObject()
         .put("model", model)
         .put("messages", apiMessages)
-        .put("temperature", 0.7)
-}
-
-/**
- * Translates and lightly enriches a non-English / Hinglish image request into a single crisp
- * English visual prompt using the user's connected AI provider so image models render the exact
- * requested scene accurately. Returns null on failure so callers fall back to the raw prompt.
- */
-internal fun translatePromptForImageGen(
-    providerId: String,
-    apiKey: String,
-    model: String,
-    customApiUrl: String,
-    rawPrompt: String
-): String? {
-    val cleanInput = rawPrompt.trim()
-    if (cleanInput.isBlank() || normalizeSecretKey(apiKey).isBlank()) return null
-    val res = runCatching {
-        requestAiProvider(
-            providerId = providerId,
-            apiKey = apiKey,
-            model = model,
-            messages = listOf(GuruChatMessage(text = cleanInput, isUser = true)),
-            customApiUrl = customApiUrl,
-            systemPromptOverride = "You are an image-prompt translator. Convert the user's image request from ANY language (Hindi, Hinglish, Urdu, Bengali, Tamil, Arabic, Spanish, Japanese, Chinese, etc.) into ONE crisp, vivid, faithful English image-generation prompt (max 50 words). Preserve all details, style, colors, and any exact text they want printed inside the image. Output ONLY the plain English prompt — no quotes, no preamble, no markdown, no explanations."
-        ).getOrNull()
-    }.getOrNull() ?: return null
-
-    val (_, tagged) = GuruIntentRouter.extractGenerateImageTag(res)
-    val candidate = (tagged ?: res)
-        .lineSequence()
-        .map { it.trim() }
-        .firstOrNull { it.isNotBlank() }
-        .orEmpty()
-        .removePrefix("Prompt:")
-        .removePrefix("English prompt:")
-        .trim()
-        .removeSurrounding("\"")
-        .removeSurrounding("'")
-        .removeSurrounding("`")
-        .trim()
-        .take(450)
-
-    if (candidate.length < 3) return null
-    val lower = candidate.lowercase()
-    if (lower.startsWith("i cannot") || lower.startsWith("i can't") || lower.startsWith("sorry,")) {
-        return null
-    }
-    return candidate
+        .put("temperature", 0.65)
+        .put("max_tokens", maxTokens.coerceIn(512, 8_192))
 }
 
