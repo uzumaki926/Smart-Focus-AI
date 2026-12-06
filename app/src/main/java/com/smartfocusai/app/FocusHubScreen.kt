@@ -528,29 +528,43 @@ internal fun FocusHubPage(
             .padding(bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top header bar
+        // Top editorial header bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 2.dp),
+                .padding(top = 4.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 painter = painterResource(id = R.drawable.smart_focus_logo),
                 contentDescription = "Smart Focus AI",
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(8.dp)),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .border(
+                        width = 1.dp,
+                        brush = FocusPalette.glassBorder(FocusPalette.Cyan, topAlpha = 0.55f, bottomAlpha = 0.14f),
+                        shape = RoundedCornerShape(11.dp)
+                    ),
                 contentScale = ContentScale.Crop
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Smart Focus",
-                color = FocusPalette.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = if (isRunning) "SESSION LIVE" else "DEEP WORK",
+                    color = if (isRunning) FocusPalette.Emerald else FocusPalette.Cyan,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = "Smart Focus",
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp
+                )
+            }
 
             Spacer(Modifier.weight(1f))
 
@@ -671,23 +685,38 @@ internal fun FocusHubPage(
             }
         }
 
-        // Hero Timer Card
+        // Hero Timer Card (2026 glass-edge depth with ambient radial highlight)
+        val heroBorderAccent = when {
+            isRunning && strictMode -> FocusPalette.Violet
+            isRunning -> FocusPalette.Emerald
+            isPaused -> FocusPalette.Amber
+            else -> FocusPalette.Cyan
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(heroBrush)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            heroBorderAccent.copy(alpha = if (isRunning) 0.14f else 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(480f, 320f),
+                        radius = 680f
+                    )
+                )
                 .border(
                     width = 1.dp,
-                    color = when {
-                        isRunning && strictMode -> FocusPalette.Violet.copy(alpha = 0.55f)
-                        isRunning -> FocusPalette.Cyan.copy(alpha = 0.45f)
-                        isPaused -> FocusPalette.Amber.copy(alpha = 0.45f)
-                        else -> FocusPalette.Border
-                    },
-                    shape = RoundedCornerShape(26.dp)
+                    brush = FocusPalette.glassBorder(
+                        accent = heroBorderAccent,
+                        topAlpha = if (isRunning) 0.62f else 0.36f,
+                        bottomAlpha = 0.08f
+                    ),
+                    shape = RoundedCornerShape(28.dp)
                 )
-                .padding(16.dp)
+                .padding(18.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),

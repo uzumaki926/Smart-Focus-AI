@@ -3090,6 +3090,9 @@ fun AiTutorPage(
     var aiTutorNoticeSeen by remember {
         mutableStateOf(AppConsentPrefs.hasSeenAiTutorNotice(tutorConsentPrefs))
     }
+    var aiTutorApiGuideSeen by remember {
+        mutableStateOf(AppConsentPrefs.hasSeenAiTutorApiGuide(tutorConsentPrefs))
+    }
 
     if (!aiTutorNoticeSeen) {
         AiTutorFirstLaunchNoticeScreen(
@@ -3101,10 +3104,26 @@ fun AiTutorPage(
             onConnectApiKey = {
                 AppConsentPrefs.markAiTutorNoticeSeen(tutorConsentPrefs)
                 aiTutorNoticeSeen = true
-                expandAllProviders = false
+            }
+        )
+        return
+    }
+
+    if (!aiTutorApiGuideSeen) {
+        AiTutorApiRecommendationScreen(
+            accent = accent,
+            onOpenKeyWebsite = { url -> openExternalUrl(url) },
+            onAddKeyInSettings = {
+                AppConsentPrefs.markAiTutorApiGuideSeen(tutorConsentPrefs)
+                aiTutorApiGuideSeen = true
+                expandAllProviders = true
                 vm.statusMessage = ""
                 vm.tavilyStatusMessage = ""
                 vm.screen = "settings"
+            },
+            onContinueWithoutKey = {
+                AppConsentPrefs.markAiTutorApiGuideSeen(tutorConsentPrefs)
+                aiTutorApiGuideSeen = true
             }
         )
         return
@@ -3195,24 +3214,28 @@ fun AiTutorPage(
                 ) {
                     // 1) Aurora Hero Command Card with instant keyless status & inline "Ask anything…" bar
                     item {
-                        Surface(
-                            color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(22.dp),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            accent.copy(alpha = 0.28f),
+                                            FocusPalette.Cyan.copy(alpha = 0.11f),
+                                            FocusPalette.Surface
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = FocusPalette.glassBorder(accent = accent, topAlpha = 0.58f, bottomAlpha = 0.12f),
+                                    shape = RoundedCornerShape(24.dp)
+                                )
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                accent.copy(alpha = 0.24f),
-                                                FocusPalette.Cyan.copy(alpha = 0.09f),
-                                                FocusPalette.Surface
-                                            )
-                                        )
-                                    )
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -4433,6 +4456,57 @@ fun AiTutorPage(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp)
                 ) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            FocusPalette.Cyan.copy(alpha = 0.14f),
+                                            accent.copy(alpha = 0.08f),
+                                            FocusPalette.Surface
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = FocusPalette.glassBorder(FocusPalette.Cyan, topAlpha = 0.45f, bottomAlpha = 0.10f),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                                .padding(14.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Suggested: Groq · OpenRouter · Gemini",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "View Guide",
+                                        color = FocusPalette.Cyan,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { aiTutorApiGuideSeen = false }
+                                    )
+                                }
+                                Text(
+                                    text = "Use any one free API key for fast, accurate answers & image/PDF reading. Without a key, replies may be missing or inaccurate.\nसही और अच्छे जवाब के लिए Groq, OpenRouter या Gemini की API Key लगाएँ।",
+                                    color = FocusPalette.TextSecondary,
+                                    fontSize = 11.2.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+                    }
+
                     item {
                         Surface(
                             color = FocusPalette.Emerald.copy(alpha = 0.10f),
@@ -6292,28 +6366,67 @@ private fun TutorFeatureCard(
 ) {
     Box(
         modifier = modifier
-            .height(108.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(112.dp)
+            .clip(RoundedCornerShape(20.dp))
             .background(Brush.linearGradient(colors = gradientColors))
-            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        borderColor.copy(alpha = 0.85f),
+                        borderColor.copy(alpha = 0.25f)
+                    )
+                ),
+                shape = RoundedCornerShape(20.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(12.dp)
+            .padding(14.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .background(iconBg.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                        .size(38.dp)
+                        .background(iconBg.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                 }
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .background(Color.White.copy(alpha = 0.08f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.80f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, color = FocusPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, color = FocusPalette.TextPrimary.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = title,
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = FocusPalette.TextPrimary.copy(alpha = 0.74f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

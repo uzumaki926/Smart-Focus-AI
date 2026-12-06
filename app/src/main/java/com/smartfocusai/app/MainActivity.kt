@@ -23,6 +23,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import java.lang.ref.WeakReference
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -47,6 +48,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
@@ -69,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -710,10 +714,33 @@ fun SmartFocusApp(
                 onExitApp = onExitBeforeConsent
             )
         } else {
+            val ambientAccent by animateColorAsState(
+                targetValue = when (selectedPage) {
+                    "AI Tutor" -> FocusPalette.Violet
+                    "Routine" -> FocusPalette.Emerald
+                    else -> FocusPalette.Cyan
+                },
+                animationSpec = tween(durationMillis = 420),
+                label = "ambient_tab_glow"
+            )
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = FocusPalette.Bg
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    ambientAccent.copy(alpha = 0.09f),
+                                    FocusPalette.Bg
+                                ),
+                                center = Offset(520f, 90f),
+                                radius = 980f
+                            )
+                        )
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -768,7 +795,7 @@ fun SmartFocusApp(
                                     taskTimeLabel = taskTimeLabel,
                                     taskDurationMin = taskDurationMin,
                                     selectedSection = selectedSection,
-                                    accent = FocusPalette.Cyan,
+                                    accent = FocusPalette.Emerald,
                                     scheduleHour = scheduleHour,
                                     scheduleMinute = scheduleMinute,
                                     scheduleDuration = scheduleDuration,
@@ -894,13 +921,23 @@ fun SmartFocusApp(
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
 
+                    // 2026 Floating Glass Pill Navigation Dock
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(FocusPalette.Surface, RoundedCornerShape(22.dp))
-                            .border(1.dp, FocusPalette.Border, RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(FocusPalette.DockSurfaceBrush)
+                            .border(
+                                width = 1.dp,
+                                brush = FocusPalette.glassBorder(
+                                    accent = ambientAccent,
+                                    topAlpha = 0.34f,
+                                    bottomAlpha = 0.08f
+                                ),
+                                shape = RoundedCornerShape(26.dp)
+                            )
                             .padding(vertical = 6.dp, horizontal = 6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
@@ -916,7 +953,7 @@ fun SmartFocusApp(
                             icon = Icons.Default.Schedule,
                             label = if (isFocusLocked) "Locked" else "Routine",
                             selected = selectedPage == "Routine",
-                            accent = FocusPalette.Cyan,
+                            accent = FocusPalette.Emerald,
                             onClick = {
                                 if (isFocusLocked) {
                                     Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
@@ -946,6 +983,7 @@ fun SmartFocusApp(
                             onClick = { selectedPage = "AI Tutor" }
                         )
                     }
+                }
                 }
             }
         }
@@ -983,26 +1021,50 @@ private fun BottomNavDestination(
     accent: Color,
     onClick: () -> Unit
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.19f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 220),
+        label = "nav_pill_bg"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (selected) accent else FocusPalette.TextMuted,
+        animationSpec = tween(durationMillis = 220),
+        label = "nav_pill_tint"
+    )
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .clip(RoundedCornerShape(18.dp))
+            .background(bgColor)
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(18.dp))
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .width(if (selected) 18.dp else 0.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(if (selected) accent else Color.Transparent)
+        )
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) accent else FocusPalette.TextMuted,
+            tint = tintColor,
             modifier = Modifier.size(20.dp)
         )
         Text(
             text = label,
-            color = if (selected) accent else FocusPalette.TextMuted,
+            color = if (selected) FocusPalette.TextPrimary else FocusPalette.TextMuted,
             fontSize = 10.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
         )
     }
 }
@@ -1062,28 +1124,54 @@ private fun SplashWelcomeBranding() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.smart_focus_logo),
-            contentDescription = "Smart Focus AI Logo",
+        Box(
             modifier = Modifier
-                .size(144.dp)
-                .clip(RoundedCornerShape(32.dp)),
-            contentScale = ContentScale.Fit
-        )
-        Spacer(Modifier.height(18.dp))
+                .size(204.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            FocusPalette.Cyan.copy(alpha = 0.28f),
+                            FocusPalette.Violet.copy(alpha = 0.14f),
+                            Color.Transparent
+                        )
+                    ),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.smart_focus_logo),
+                contentDescription = "Smart Focus AI Logo",
+                modifier = Modifier
+                    .size(144.dp)
+                    .clip(RoundedCornerShape(34.dp))
+                    .border(
+                        width = 1.5.dp,
+                        brush = FocusPalette.glassBorder(
+                            accent = FocusPalette.Cyan,
+                            topAlpha = 0.65f,
+                            bottomAlpha = 0.15f
+                        ),
+                        shape = RoundedCornerShape(34.dp)
+                    ),
+                contentScale = ContentScale.Fit
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
             text = "SMART FOCUS AI",
             color = FocusPalette.TextPrimary,
-            fontSize = 23.sp,
+            fontSize = 25.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 2.5.sp
+            letterSpacing = 3.sp
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Deep Work · App Shield · AI Study Tutor",
-            color = FocusPalette.TextMuted,
-            fontSize = 12.sp,
-            letterSpacing = 0.5.sp
+        Spacer(Modifier.height(10.dp))
+        StatusBadgePill(
+            label = "Deep Work · App Shield · AI Tutor",
+            dotColor = FocusPalette.Cyan,
+            borderColor = FocusPalette.Cyan.copy(alpha = 0.42f),
+            backgroundColor = FocusPalette.Surface.copy(alpha = 0.85f),
+            textColor = FocusPalette.TextSecondary
         )
     }
 }

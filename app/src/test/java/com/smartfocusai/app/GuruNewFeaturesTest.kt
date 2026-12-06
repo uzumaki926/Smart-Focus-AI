@@ -640,13 +640,19 @@ class GuruNewFeaturesTest {
         val prefs = InMemorySharedPreferences()
         assertFalse(AppConsentPrefs.isPrivacyPolicyAccepted(prefs))
         assertFalse(AppConsentPrefs.hasSeenAiTutorNotice(prefs))
+        assertFalse(AppConsentPrefs.hasSeenAiTutorApiGuide(prefs))
 
         AppConsentPrefs.markPrivacyPolicyAccepted(prefs, acceptedAtMs = 1_765_000_000_000L)
         assertTrue(AppConsentPrefs.isPrivacyPolicyAccepted(prefs))
         assertFalse(AppConsentPrefs.hasSeenAiTutorNotice(prefs))
+        assertFalse(AppConsentPrefs.hasSeenAiTutorApiGuide(prefs))
 
         AppConsentPrefs.markAiTutorNoticeSeen(prefs)
         assertTrue(AppConsentPrefs.hasSeenAiTutorNotice(prefs))
+        assertFalse(AppConsentPrefs.hasSeenAiTutorApiGuide(prefs))
+
+        AppConsentPrefs.markAiTutorApiGuideSeen(prefs)
+        assertTrue(AppConsentPrefs.hasSeenAiTutorApiGuide(prefs))
     }
 
     @Test

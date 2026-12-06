@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -947,31 +949,48 @@ fun AppUsagePage(accent: Color) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                color = FocusPalette.Surface,
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, FocusPalette.Border),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(accent.copy(alpha = 0.14f), FocusPalette.Surface)
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = FocusPalette.glassBorder(accent = accent, topAlpha = 0.50f, bottomAlpha = 0.10f),
+                        shape = RoundedCornerShape(26.dp)
+                    )
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
-                            .background(accent.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp)),
+                            .size(62.dp)
+                            .background(
+                                Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), FocusPalette.Violet.copy(alpha = 0.18f))),
+                                RoundedCornerShape(18.dp)
+                            )
+                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Analytics,
                             contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(28.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
+                    StatusBadgePill(
+                        label = "ON-DEVICE ONLY",
+                        dotColor = FocusPalette.Emerald,
+                        textColor = FocusPalette.Emerald
+                    )
                     Text(
                         text = "Usage Access Needed",
                         color = FocusPalette.TextPrimary,
@@ -1023,33 +1042,46 @@ fun AppUsagePage(accent: Color) {
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "DIGITAL WELLBEING",
+                        color = accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.2.sp
+                    )
                     Text(
                         text = "Screen Time",
                         color = FocusPalette.TextPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
                     )
                     Text(
-                        text = "Exact UsageEvents · includes this app, excludes launcher & lock screen",
+                        text = "Exact UsageEvents · includes this app, excludes launcher",
                         color = FocusPalette.TextMuted,
-                        fontSize = 10.5.sp
+                        fontSize = 11.sp
                     )
                 }
                 IconButton(
                     onClick = { refreshTick++ },
                     enabled = !loading,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(38.dp)
+                        .background(FocusPalette.Card, CircleShape)
+                        .border(1.dp, FocusPalette.BorderStrong, CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh usage",
                         tint = if (loading) FocusPalette.TextMuted else accent,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1059,8 +1091,13 @@ fun AppUsagePage(accent: Color) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(FocusPalette.Surface, RoundedCornerShape(14.dp))
-                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(FocusPalette.Surface)
+                    .border(
+                        width = 1.dp,
+                        brush = FocusPalette.glassBorder(accent = accent, topAlpha = 0.30f, bottomAlpha = 0.08f),
+                        shape = RoundedCornerShape(16.dp)
+                    )
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1069,23 +1106,30 @@ fun AppUsagePage(accent: Color) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(
                                 if (isSelected) accent.copy(alpha = 0.22f)
                                 else Color.Transparent
+                            )
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                } else {
+                                    Modifier
+                                }
                             )
                             .clickable {
                                 selectedPeriod = period
                                 showAllApps = false
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = period.label,
-                            color = if (isSelected) accent else FocusPalette.TextMuted,
+                            color = if (isSelected) Color.White else FocusPalette.TextMuted,
                             fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
                         )
                     }
                 }
@@ -1105,14 +1149,27 @@ fun AppUsagePage(accent: Color) {
             }
         } else {
             item {
-                Surface(
-                    color = FocusPalette.Surface,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, FocusPalette.Border),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    accent.copy(alpha = 0.14f),
+                                    FocusPalette.Surface,
+                                    FocusPalette.BgElevated
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = FocusPalette.glassBorder(accent = accent, topAlpha = 0.45f, bottomAlpha = 0.10f),
+                            shape = RoundedCornerShape(24.dp)
+                        )
                 ) {
                     Row(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {

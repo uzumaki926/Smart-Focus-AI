@@ -27,13 +27,14 @@ import java.util.Date
 import java.util.Locale
 
 internal object FocusPalette {
-    val Bg = Color(0xFF060911)
-    val BgElevated = Color(0xFF0B1120)
-    val Surface = Color(0xFF0F1626)
-    val Card = Color(0xFF161F33)
-    val CardSoft = Color(0xFF1B2640)
-    val Border = Color(0xFF24314D)
-    val BorderStrong = Color(0xFF33446A)
+    // 2026 Obsidian-Midnight dark neutral hierarchy (avoids flat #000000 halation on OLED)
+    val Bg = Color(0xFF070A12)
+    val BgElevated = Color(0xFF0C111E)
+    val Surface = Color(0xFF101726)
+    val Card = Color(0xFF162033)
+    val CardSoft = Color(0xFF1C2840)
+    val Border = Color(0xFF23304A)
+    val BorderStrong = Color(0xFF34476B)
 
     val Cyan = Color(0xFF38BDF8)
     val CyanDeep = Color(0xFF0284C7)
@@ -45,31 +46,51 @@ internal object FocusPalette {
     val Amber = Color(0xFFF59E0B)
     val Rose = Color(0xFFF87171)
 
-    val TextPrimary = Color(0xFFF3F6FA)
-    val TextSecondary = Color(0xFFC2CDDF)
-    val TextMuted = Color(0xFF8D9AB0)
-    val OnAccent = Color(0xFF04101A)
+    val TextPrimary = Color(0xFFF4F7FB)
+    val TextSecondary = Color(0xFFC5D0E2)
+    val TextMuted = Color(0xFF8E9BB2)
+    val OnAccent = Color(0xFF031018)
+
+    /** Subtle top-lit specular hairline border for elevated glass / hero surfaces. */
+    fun glassBorder(
+        accent: Color = Color.White,
+        topAlpha: Float = 0.28f,
+        bottomAlpha: Float = 0.06f
+    ): Brush = Brush.verticalGradient(
+        colors = listOf(
+            accent.copy(alpha = topAlpha),
+            Border.copy(alpha = 0.55f),
+            accent.copy(alpha = bottomAlpha)
+        )
+    )
+
+    val DockSurfaceBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color(0xFF151E32),
+            Color(0xFF0D1322)
+        )
+    )
 
     val HeroGradientIdle = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF0A1F24),
-            Color(0xFF0B1424),
+            Color(0xFF0B222D),
+            Color(0xFF0D1628),
             Surface
         )
     )
 
     val HeroGradientRunning = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF082924),
-            Color(0xFF091B2D),
+            Color(0xFF072E28),
+            Color(0xFF0A1D31),
             Surface
         )
     )
 
     val HeroGradientStrict = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF22133B),
-            Color(0xFF0D1429),
+            Color(0xFF271445),
+            Color(0xFF111730),
             Surface
         )
     )
@@ -113,9 +134,16 @@ internal fun StatusBadgePill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
-                    .background(dotColor, CircleShape)
-            )
+                    .size(11.dp)
+                    .background(dotColor.copy(alpha = 0.24f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(dotColor, CircleShape)
+                )
+            }
             Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
