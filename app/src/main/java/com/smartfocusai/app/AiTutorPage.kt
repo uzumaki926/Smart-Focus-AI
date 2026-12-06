@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -127,8 +128,11 @@ import java.util.UUID
 private const val GURU_PREFS = "smart_focus_ai_tutor"
 private const val GURU_LEGACY_GEMINI_KEY = "gemini_api_key"
 private const val GURU_TAVILY_KEY = "tavily_search_api_key"
+private const val GURU_IMAGE_API_KEY = "dedicated_image_api_key"
+private const val GURU_IMAGE_ACCOUNT_ID = "dedicated_image_account_id"
 private const val GURU_PROVIDERS_KEY = "multi_ai_providers"
 private const val GURU_SELECTED_KEY = "selected_ai_provider"
+internal const val MAX_CHAT_ATTACHED_IMAGES = 6
 
 class AiTutorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -144,6 +148,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var savedTavilyKey by mutableStateOf("")
         private set
+    var savedImageApiKey by mutableStateOf("")
+        private set
+    var savedImageAccountId by mutableStateOf("")
+        private set
 
     // Editable draft values in Settings UI
     val draftKeys = mutableStateMapOf<String, String>()
@@ -151,6 +159,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var draftCustomName by mutableStateOf("Custom AI")
     var draftCustomUrl by mutableStateOf("")
     var draftTavilyKey by mutableStateOf("")
+    var draftImageApiKey by mutableStateOf("")
+    var draftImageAccountId by mutableStateOf("")
 
     var selectedProviderId by mutableStateOf(
         metaPrefs.getString(GURU_SELECTED_KEY, "gemini") ?: "gemini"
@@ -212,7 +222,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     var editingMessageIndex by mutableStateOf<Int?>(null)
-    var selectedImagePath by mutableStateOf<String?>(null)
+    var selectedImagePaths by mutableStateOf<List<String>>(emptyList())
     var selectedImageMime by mutableStateOf<String?>(null)
     var selectedDocumentName by mutableStateOf<String?>(null)
     var selectedDocumentText by mutableStateOf<String?>(null)
@@ -228,6 +238,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     val providerTestResults = mutableStateMapOf<String, String>()
     val providerTesting = mutableStateMapOf<String, Boolean>()
     var tavilyStatusMessage by mutableStateOf("")
+    var imageApiStatusMessage by mutableStateOf("")
 
     init {
         loadSavedProviderConfigs()
@@ -292,11 +303,25 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             draftKeys["gemini"] = legacyGemini
             persistEncryptedConfigs()
         }
-        SecurePrefs.scrubLegacyKeys(appCtx, GURU_LEGACY_GEMINI_KEY, GURU_PROVIDERS_KEY, GURU_TAVILY_KEY)
+        SecurePrefs.scrubLegacyKeys(
+            appCtx,
+            GURU_LEGACY_GEMINI_KEY,
+            GURU_PROVIDERS_KEY,
+            GURU_TAVILY_KEY,
+            GURU_IMAGE_API_KEY,
+            GURU_IMAGE_ACCOUNT_ID
+        )
 
         val tavily = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_TAVILY_KEY))
         savedTavilyKey = tavily
         draftTavilyKey = tavily
+
+        val imgKey = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_IMAGE_API_KEY))
+        val imgAcc = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_IMAGE_ACCOUNT_ID))
+        savedImageApiKey = imgKey
+        draftImageApiKey = imgKey
+        savedImageAccountId = imgAcc
+        draftImageAccountId = imgAcc
     }
 
     private fun persistEncryptedConfigs() {
@@ -320,6 +345,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         SecurePrefs.putString(appCtx, GURU_PROVIDERS_KEY, json.toString())
         SecurePrefs.putString(appCtx, GURU_TAVILY_KEY, savedTavilyKey)
+        SecurePrefs.putString(appCtx, GURU_IMAGE_API_KEY, savedImageApiKey)
+        SecurePrefs.putString(appCtx, GURU_IMAGE_ACCOUNT_ID, savedImageAccountId)
         metaPrefs.edit().putString(GURU_SELECTED_KEY, selectedProviderId).apply()
     }
 
@@ -410,8 +437,60 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         tavilyStatusMessage = "Removed Tavily API key."
     }
 
+    fun hasReadyDedicatedImageKey(): Boolean =
+        GuruImageGenerator.parseDedicatedImageApiConfig(savedImageApiKey, savedImageAccountId)?.isComplete == true
+
+    fun saveImageApiKey(showFeedback: Boolean = false): Boolean {
+        val cleanedKey = normalizeSecretKey(draftImageApiKey)
+        val cleanedAcc = normalizeSecretKey(draftImageAccountId)
+        if (cleanedKey.isBlank()) {
+            if (showFeedback) {
+                imageApiStatusMessage = "Please enter or paste an Image Generation API key first."
+            }
+            return false
+        }
+        val parsed = GuruImageGenerator.parseDedicatedImageApiConfig(cleanedKey, cleanedAcc)
+        if (parsed == null) {
+            if (showFeedback) {
+                imageApiStatusMessage = "Please enter a valid API key."
+            }
+            return false
+        }
+        if (parsed.needsAccountId) {
+            if (showFeedback) {
+                imageApiStatusMessage = "Also paste your Cloudflare Account ID below (or paste accountId:apiToken)."
+            }
+            return false
+        }
+        savedImageApiKey = parsed.token
+        draftImageApiKey = parsed.token
+        savedImageAccountId = parsed.accountId
+        draftImageAccountId = parsed.accountId
+        persistEncryptedConfigs()
+        if (showFeedback) {
+            imageApiStatusMessage = "Saved! Auto: ${parsed.provider.displayName} · Best model selected automatically."
+        }
+        return true
+    }
+
+    fun removeImageApiKey() {
+        savedImageApiKey = ""
+        draftImageApiKey = ""
+        savedImageAccountId = ""
+        draftImageAccountId = ""
+        persistEncryptedConfigs()
+        imageApiStatusMessage = "Removed Image Generation API key."
+    }
+
     fun finishSettings(): Boolean {
         saveTavilyKey()
+        if (normalizeSecretKey(draftImageApiKey).isNotBlank()) {
+            val imgChanged = normalizeSecretKey(draftImageApiKey) != savedImageApiKey ||
+                normalizeSecretKey(draftImageAccountId) != savedImageAccountId
+            if (imgChanged) {
+                saveImageApiKey(showFeedback = true)
+            }
+        }
         // Validate and persist any provider where the user entered a draft key
         allProviders().forEach { provider ->
             val draft = normalizeSecretKey(draftKeys[provider.id].orEmpty())
@@ -505,19 +584,40 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun clearPendingImage(deleteIfUnused: Boolean = true) {
-        val oldPath = selectedImagePath
-        selectedImagePath = null
+        val oldPaths = selectedImagePaths
+        selectedImagePaths = emptyList()
         selectedImageMime = null
-        if (deleteIfUnused && !oldPath.isNullOrBlank()) {
+        if (deleteIfUnused && oldPaths.isNotEmpty()) {
             val currentChats = chats
             viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                oldPaths.distinct().forEach { oldPath ->
+                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                }
+            }
+        }
+    }
+
+    fun removePendingImageAt(index: Int, deleteIfUnused: Boolean = true) {
+        val current = selectedImagePaths
+        if (index !in current.indices) return
+        val removed = current[index]
+        val updated = current.toMutableList().apply { removeAt(index) }
+        selectedImagePaths = updated
+        if (updated.isEmpty()) selectedImageMime = null
+        if (deleteIfUnused && removed.isNotBlank() && removed !in updated) {
+            val currentChats = chats
+            viewModelScope.launch(Dispatchers.IO) {
+                AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, removed, currentChats)
             }
         }
     }
 
     fun attachCameraBitmap(bitmap: Bitmap) {
         if (processingImage) return
+        if (selectedImagePaths.size >= MAX_CHAT_ATTACHED_IMAGES) {
+            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
+            return
+        }
         processingImage = true
         statusMessage = ""
         viewModelScope.launch {
@@ -526,8 +626,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
             processingImage = false
             if (result.isSuccess) {
-                clearPendingImage(deleteIfUnused = true)
-                selectedImagePath = result.getOrThrow()
+                selectedImagePaths = (selectedImagePaths + result.getOrThrow()).take(MAX_CHAT_ATTACHED_IMAGES)
                 selectedImageMime = "image/jpeg"
                 selectedDocumentName = null
                 selectedDocumentText = null
@@ -537,27 +636,56 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun attachGalleryUri(uri: Uri) {
-        if (processingImage) return
+    fun attachGalleryUris(uris: List<Uri>) {
+        if (processingImage || uris.isEmpty()) return
+        val remaining = MAX_CHAT_ATTACHED_IMAGES - selectedImagePaths.size
+        if (remaining <= 0) {
+            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
+            return
+        }
+        val toProcess = uris.take(remaining)
+        val skippedByCap = (uris.size - toProcess.size).coerceAtLeast(0)
         processingImage = true
         statusMessage = ""
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { AiTutorStorage.saveCompressedImageFromUri(appCtx, uri) }
+            val (savedPaths, firstMime, failedCount) = withContext(Dispatchers.IO) {
+                val paths = mutableListOf<String>()
+                var mime: String? = null
+                var failed = 0
+                for (uri in toProcess) {
+                    val res = runCatching { AiTutorStorage.saveCompressedImageFromUri(appCtx, uri) }
+                    if (res.isSuccess) {
+                        val (p, m) = res.getOrThrow()
+                        paths.add(p)
+                        if (mime == null) mime = m
+                    } else {
+                        failed++
+                    }
+                }
+                Triple(paths, mime, failed)
             }
             processingImage = false
-            if (result.isSuccess) {
-                val (path, mime) = result.getOrThrow()
-                clearPendingImage(deleteIfUnused = true)
-                selectedImagePath = path
-                selectedImageMime = mime
+            if (savedPaths.isNotEmpty()) {
+                selectedImagePaths = (selectedImagePaths + savedPaths).distinct().take(MAX_CHAT_ATTACHED_IMAGES)
+                selectedImageMime = firstMime ?: selectedImageMime ?: "image/jpeg"
                 selectedDocumentName = null
                 selectedDocumentText = null
+                statusMessage = when {
+                    skippedByCap > 0 && failedCount > 0 ->
+                        "Attached ${savedPaths.size} image(s). Max $MAX_CHAT_ATTACHED_IMAGES allowed; $failedCount could not be loaded."
+                    skippedByCap > 0 ->
+                        "Attached ${savedPaths.size} image(s) (max $MAX_CHAT_ATTACHED_IMAGES images per message)."
+                    failedCount > 0 ->
+                        "Attached ${savedPaths.size} image(s); $failedCount photo(s) could not be loaded."
+                    else -> ""
+                }
             } else {
-                statusMessage = "Could not load photo: ${result.exceptionOrNull()?.message}"
+                statusMessage = "Could not load selected photo(s)."
             }
         }
     }
+
+    fun attachGalleryUri(uri: Uri) = attachGalleryUris(listOf(uri))
 
     fun attachDocumentUri(uri: Uri, mimeType: String) {
         if (readingDocument || loading) return
@@ -619,8 +747,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         clearPendingImage(deleteIfUnused = true)
         editingMessageIndex = index
         messageInput = message.text
-        // Preserve existing photo and document attachments when editing a message!
-        selectedImagePath = message.imagePath
+        // Preserve existing photo(s) and document attachments when editing a message!
+        selectedImagePaths = message.allImagePaths.take(MAX_CHAT_ATTACHED_IMAGES)
         selectedImageMime = message.imageMimeType
         selectedDocumentName = message.documentName
         selectedDocumentText = message.documentText
@@ -719,12 +847,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun buildChatTitle(question: String, imagePath: String?, documentName: String?): String {
+    private fun buildChatTitle(question: String, imagePaths: List<String>, documentName: String?): String {
         val clean = question.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
         return when {
             clean.isNotBlank() -> clean.take(40)
             !documentName.isNullOrBlank() -> documentName.take(40)
-            !imagePath.isNullOrBlank() -> "Photo Question"
+            imagePaths.size > 1 -> "${imagePaths.size} Photos Question"
+            imagePaths.isNotEmpty() -> "Photo Question"
             else -> "Untitled Chat"
         }
     }
@@ -732,12 +861,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun sendMessage() {
         val editIdx = editingMessageIndex
         val question = messageInput.trim()
-        val imagePath = selectedImagePath
+        val imagePaths = selectedImagePaths.toList()
+        val imagePath = imagePaths.firstOrNull()
+        val hasImages = imagePaths.isNotEmpty()
         val imageMime = selectedImageMime
         val docName = selectedDocumentName
         val docText = selectedDocumentText
 
-        val hasAttachment = !imagePath.isNullOrBlank() || !docText.isNullOrBlank()
+        val hasAttachment = hasImages || !docText.isNullOrBlank()
         val existingChat = chats.firstOrNull { it.id == currentChatId }
         val baseMessagesPreview = if (editIdx != null && existingChat != null) {
             existingChat.messages.take(editIdx)
@@ -820,16 +951,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val shouldAttachWebImages = autoWebImagesEnabled
         val wantsPdf = pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)
         val wantsSlides = GuruIntentRouter.isSlidesExportRequest(effectiveQuestion)
-        // When user explicitly selected Phone AI mode in chat box, route images via Phone AI apps too!
-        val selectedEngine = if (routeMode == AiChatRouteMode.PHONE_AI) {
-            ImageGenEngine.PHONE_AI_APPS
-        } else {
-            imageGenEngine
+        // When user explicitly selected a dedicated Image Generation API key, prioritize it inside chat;
+        // otherwise honor Phone AI mode or preferred image engine!
+        val selectedEngine = when {
+            hasReadyDedicatedImageKey() && (imageGenEngine == ImageGenEngine.PHONE_AI_APPS || imageGenEngine == ImageGenEngine.AUTO || imageGenEngine == ImageGenEngine.DEDICATED_KEY) ->
+                if (imageGenEngine == ImageGenEngine.DEDICATED_KEY) ImageGenEngine.DEDICATED_KEY else ImageGenEngine.AUTO
+            routeMode == AiChatRouteMode.PHONE_AI -> ImageGenEngine.PHONE_AI_APPS
+            else -> imageGenEngine
         }
 
         val chat = existingChat ?: GuruChat(
             id = UUID.randomUUID().toString(),
-            title = buildChatTitle(effectiveQuestion, imagePath, docName),
+            title = buildChatTitle(effectiveQuestion, imagePaths, docName),
             updatedAt = System.currentTimeMillis(),
             messages = emptyList()
         ).also { currentChatId = it.id }
@@ -846,13 +979,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             isUser = true,
             imagePath = imagePath,
             imageMimeType = imageMime,
+            imagePaths = if (imagePaths.size > 1) imagePaths else emptyList(),
             documentName = docName,
             documentText = docText
         )
 
         val updatedChat = chat.copy(
             title = if (editIdx == 0 || chat.messages.isEmpty()) {
-                buildChatTitle(effectiveQuestion, imagePath, docName)
+                buildChatTitle(effectiveQuestion, imagePaths, docName)
             } else {
                 chat.title
             },
@@ -866,7 +1000,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         // Clean up any images from truncated/replaced messages
         if (discardedMessages.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                discardedMessages.mapNotNull { it.imagePath }.distinct().forEach { path ->
+                discardedMessages.flatMap { it.allImagePaths }.distinct().forEach { path ->
                     AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, path, newChatList)
                 }
             }
@@ -875,7 +1009,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val targetChatId = updatedChat.id
         val chatTitleHint = updatedChat.title
         messageInput = ""
-        selectedImagePath = null
+        selectedImagePaths = emptyList()
         selectedImageMime = null
         selectedDocumentName = null
         selectedDocumentText = null
@@ -902,7 +1036,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             context = appCtx,
                             title = titleFromPrevUser.ifBlank { "Study Notes" },
                             markdownBody = prevMsg.text,
-                            localImagePaths = listOfNotNull(prevMsg.imagePath),
+                            localImagePaths = prevMsg.allImagePaths,
                             remoteImages = prevMsg.webImages.take(2),
                             sources = prevMsg.webSources
                         )
@@ -2099,6 +2233,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (loading) return
         val geminiKeyCopy = savedKeys["gemini"].orEmpty()
         val openAiKeyCopy = savedKeys["openai"].orEmpty()
+        val imgKeyCopy = savedImageApiKey
+        val imgAccCopy = savedImageAccountId
         loading = true
         loadingStage = "Generating AI image (built-in)..."
         viewModelScope.launch {
@@ -2108,7 +2244,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     prompt = enginePrompt.ifBlank { displayPrompt },
                     preferredEngine = ImageGenEngine.AUTO,
                     geminiApiKey = geminiKeyCopy,
-                    openAiApiKey = openAiKeyCopy
+                    openAiApiKey = openAiKeyCopy,
+                    dedicatedImageApiKey = imgKeyCopy,
+                    dedicatedImageAccountId = imgAccCopy
                 )
             }
             val latestChat = chats.firstOrNull { it.id == targetChatId }
@@ -2181,13 +2319,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         loadingStage = "Generating AI image..."
+        val imgKeyCopy = savedImageApiKey
+        val imgAccCopy = savedImageAccountId
         val genRes = withContext(Dispatchers.IO) {
             GuruImageGenerator.generate(
                 context = appCtx,
                 prompt = enginePrompt,
                 preferredEngine = preferredEngine,
                 geminiApiKey = geminiApiKey,
-                openAiApiKey = openAiApiKey
+                openAiApiKey = openAiApiKey,
+                dedicatedImageApiKey = imgKeyCopy,
+                dedicatedImageAccountId = imgAccCopy
             )
         }
         if (genRes.isFailure) return Result.failure(genRes.exceptionOrNull()!!)
@@ -2303,13 +2445,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 webSources = emptyList()
             } else {
                 loadingStage = "Generating AI image..."
+                val imgKeyCopy = savedImageApiKey
+                val imgAccCopy = savedImageAccountId
                 val genRes = withContext(Dispatchers.IO) {
                     GuruImageGenerator.generate(
                         context = appCtx,
                         prompt = promptToGenerate,
                         preferredEngine = if (preferredImageEngine == ImageGenEngine.PHONE_AI_APPS) ImageGenEngine.AUTO else preferredImageEngine,
                         geminiApiKey = geminiApiKey,
-                        openAiApiKey = openAiApiKey
+                        openAiApiKey = openAiApiKey,
+                        dedicatedImageApiKey = imgKeyCopy,
+                        dedicatedImageAccountId = imgAccCopy
                     )
                 }
                 if (genRes.isSuccess) {
@@ -2556,7 +2702,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     context = appCtx,
                     title = titleHint.ifBlank { chat.title },
                     markdownBody = msg.text,
-                    localImagePaths = listOfNotNull(msg.imagePath),
+                    localImagePaths = msg.allImagePaths,
                     remoteImages = msg.webImages.take(2),
                     sources = msg.webSources
                 )
@@ -2639,7 +2785,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val lastQuestion = targetChat.messages[lastUserIdx].text
         val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
-        val hasImg = !targetChat.messages[lastUserIdx].imagePath.isNullOrBlank()
+        val hasImg = targetChat.messages[lastUserIdx].allImagePaths.isNotEmpty()
         val isExplicitImageGen = !hasDoc && !hasImg &&
             GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion)
 
@@ -2672,10 +2818,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val tavilyKeyCopy = savedTavilyKey
         val geminiKeyCopy = savedKeys["gemini"].orEmpty()
         val openAiKeyCopy = savedKeys["openai"].orEmpty()
-        val selectedEngine = if (routeMode == AiChatRouteMode.PHONE_AI) {
-            ImageGenEngine.PHONE_AI_APPS
-        } else {
-            imageGenEngine
+        val selectedEngine = when {
+            hasReadyDedicatedImageKey() && (imageGenEngine == ImageGenEngine.PHONE_AI_APPS || imageGenEngine == ImageGenEngine.AUTO || imageGenEngine == ImageGenEngine.DEDICATED_KEY) ->
+                if (imageGenEngine == ImageGenEngine.DEDICATED_KEY) ImageGenEngine.DEDICATED_KEY else ImageGenEngine.AUTO
+            routeMode == AiChatRouteMode.PHONE_AI -> ImageGenEngine.PHONE_AI_APPS
+            else -> imageGenEngine
         }
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
         val shouldAttachWebImages = autoWebImagesEnabled
@@ -2956,6 +3103,7 @@ fun AiTutorPage(
 
     var showApiKeys by remember { mutableStateOf(false) }
     var showTavilyKey by remember { mutableStateOf(false) }
+    var showImageApiKey by remember { mutableStateOf(false) }
     var expandAllProviders by remember { mutableStateOf(false) }
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
@@ -2967,9 +3115,9 @@ fun AiTutorPage(
     }
 
     val photoLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) vm.attachGalleryUri(uri)
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHED_IMAGES)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) vm.attachGalleryUris(uris)
     }
 
     val delegatedImagePickerLauncher = rememberLauncherForActivityResult(
@@ -4365,6 +4513,49 @@ fun AiTutorPage(
             "settings" -> {
                 var providerToRemove by remember { mutableStateOf<GuruProvider?>(null) }
                 var confirmRemoveTavily by remember { mutableStateOf(false) }
+                var confirmRemoveImageApi by remember { mutableStateOf(false) }
+
+                if (confirmRemoveImageApi) {
+                    AlertDialog(
+                        onDismissRequest = { confirmRemoveImageApi = false },
+                        containerColor = FocusPalette.Surface,
+                        title = {
+                            Text(
+                                "Remove Image API Key?",
+                                color = FocusPalette.TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Image generation will switch back to built-in free keyless engines (and saved Gemini/OpenAI backup if connected).",
+                                color = FocusPalette.TextSecondary,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    vm.removeImageApiKey()
+                                    confirmRemoveImageApi = false
+                                    Toast.makeText(context, "Image API key removed", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FocusPalette.Rose,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Remove", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmRemoveImageApi = false }) {
+                                Text("Cancel", color = FocusPalette.TextMuted)
+                            }
+                        }
+                    )
+                }
 
                 val pendingProviderRemoval = providerToRemove
                 if (pendingProviderRemoval != null) {
@@ -4934,6 +5125,332 @@ fun AiTutorPage(
                         )
                     }
 
+                    // Dedicated Free Image Generation API Key Box (auto-detects provider & picks best model automatically)
+                    item {
+                        val hasImageKeySaved = vm.hasReadyDedicatedImageKey()
+                        val previewCfg = GuruImageGenerator.parseDedicatedImageApiConfig(
+                            rawKey = vm.draftImageApiKey.ifBlank { vm.savedImageApiKey },
+                            rawAccountId = vm.draftImageAccountId.ifBlank { vm.savedImageAccountId }
+                        )
+                        val showCloudflareAccountField = previewCfg == null || (
+                            previewCfg.provider == DedicatedImageProvider.CLOUDFLARE &&
+                                !vm.draftImageApiKey.contains(":")
+                            )
+                        Surface(
+                            color = FocusPalette.Surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Violet.copy(alpha = 0.42f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            "AI Image Generation",
+                                            color = Color.White,
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Surface(
+                                            color = if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (hasImageKeySaved) FocusPalette.Emerald.copy(alpha = 0.5f) else FocusPalette.Border
+                                            )
+                                        ) {
+                                            Text(
+                                                text = if (hasImageKeySaved) "Saved" else "Best Free",
+                                                color = if (hasImageKeySaved) FocusPalette.Emerald else FocusPalette.Violet,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "Add a free Cloudflare Workers AI key (~170 free HD FLUX images/day, no credit card, resets daily). You can also paste a Pollinations (sk_...) or Hugging Face (hf_...) key — the app automatically selects the best model for your key!\nसबसे बढ़िया फ़्री इमेज API: Cloudflare Workers AI (~170 HD फ़ोटो/दिन फ़्री, बिना कार्ड)। चाहें तो Pollinations (sk_) या Hugging Face (hf_) की API key भी डाल सकते हैं — बेस्ट मॉडल अपने-आप चुना जाएगा।",
+                                    color = FocusPalette.TextSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+
+                                // Primary direct link to get the best free daily Image Generation API key (Cloudflare Workers AI)
+                                OutlinedButton(
+                                    onClick = { openExternalUrl(GuruImageGenerator.RECOMMENDED_FREE_IMAGE_URL) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = FocusPalette.Violet.copy(alpha = 0.12f)
+                                    ),
+                                    border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.60f))
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        text = "Get Free Cloudflare Workers AI Key",
+                                        color = FocusPalette.Violet,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                // Quick optional single-key alternative links
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { openExternalUrl(GuruImageGenerator.POLLINATIONS_KEY_URL) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong)
+                                    ) {
+                                        Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pollinations (sk_)", color = FocusPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { openExternalUrl(GuruImageGenerator.HUGGINGFACE_KEY_URL) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong)
+                                    ) {
+                                        Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Hugging Face (hf_)", color = FocusPalette.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+
+                                // Read-only Auto Best Model chip (always selected automatically!)
+                                val autoProvider = previewCfg?.provider ?: DedicatedImageProvider.CLOUDFLARE
+                                Surface(
+                                    color = FocusPalette.Card,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, FocusPalette.Border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = FocusPalette.Emerald,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Auto Model (${autoProvider.displayName}): ${autoProvider.autoModelSummary}",
+                                            color = FocusPalette.TextSecondary,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+                                }
+
+                                if (vm.imageApiStatusMessage.isNotBlank()) {
+                                    val iOk = vm.imageApiStatusMessage.startsWith("Saved")
+                                    val iRem = vm.imageApiStatusMessage.startsWith("Removed")
+                                    val iColor = when {
+                                        iOk -> FocusPalette.Emerald
+                                        iRem -> FocusPalette.Amber
+                                        else -> FocusPalette.Rose
+                                    }
+                                    Surface(
+                                        color = iColor.copy(alpha = 0.13f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, iColor.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = vm.imageApiStatusMessage,
+                                            color = iColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        "Image API Key (Cloudflare Workers AI / Pollinations / Hugging Face)",
+                                        color = FocusPalette.TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    OutlinedTextField(
+                                        value = vm.draftImageApiKey,
+                                        onValueChange = {
+                                            vm.draftImageApiKey = it
+                                            vm.imageApiStatusMessage = ""
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = { Text("API Token (or accountId:token / sk_ / hf_)", fontSize = 12.5.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        visualTransformation = if (showImageApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = {
+                                                        val clip = readClipboardPlainText(context)
+                                                        if (!clip.isNullOrBlank()) {
+                                                            vm.draftImageApiKey = normalizeSecretKey(clip)
+                                                            vm.imageApiStatusMessage = ""
+                                                            Toast.makeText(context, "Pasted from clipboard", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.ContentPaste,
+                                                        contentDescription = "Paste Image API key",
+                                                        tint = FocusPalette.Violet,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { showImageApiKey = !showImageApiKey },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (showImageApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                        contentDescription = "Toggle Image API key visibility",
+                                                        tint = FocusPalette.TextMuted,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        colors = tutorTextFieldColors()
+                                    )
+                                }
+
+                                if (showCloudflareAccountField) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "Cloudflare Account ID (Workers AI → Use REST API)",
+                                            color = FocusPalette.TextSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        OutlinedTextField(
+                                            value = vm.draftImageAccountId,
+                                            onValueChange = {
+                                                vm.draftImageAccountId = it
+                                                vm.imageApiStatusMessage = ""
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            placeholder = { Text("Only needed for Cloudflare API Token", fontSize = 12.5.sp) },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = {
+                                                        val clip = readClipboardPlainText(context)
+                                                        if (!clip.isNullOrBlank()) {
+                                                            vm.draftImageAccountId = normalizeSecretKey(clip)
+                                                            vm.imageApiStatusMessage = ""
+                                                            Toast.makeText(context, "Pasted Account ID", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.ContentPaste,
+                                                        contentDescription = "Paste Cloudflare Account ID",
+                                                        tint = FocusPalette.Violet,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            },
+                                            colors = tutorTextFieldColors()
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = { vm.saveImageApiKey(showFeedback = true) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FocusPalette.Violet,
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text("Save Image Key", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                    if (hasImageKeySaved || vm.draftImageApiKey.isNotBlank() || vm.draftImageAccountId.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (hasImageKeySaved) {
+                                                    confirmRemoveImageApi = true
+                                                } else {
+                                                    vm.draftImageApiKey = ""
+                                                    vm.draftImageAccountId = ""
+                                                    vm.imageApiStatusMessage = ""
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = FocusPalette.Rose.copy(alpha = 0.08f)
+                                            ),
+                                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.55f))
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = if (hasImageKeySaved) "Remove Key" else "Clear",
+                                                color = FocusPalette.Rose,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         val hasTavilySaved = vm.savedTavilyKey.isNotBlank()
                         Surface(
@@ -5485,28 +6002,95 @@ fun AiTutorPage(
                         }
                     }
 
-                    val pendingImg = vm.selectedImagePath
-                    if (!pendingImg.isNullOrBlank()) {
-                        Row(
+                    val pendingImgs = vm.selectedImagePaths
+                    if (pendingImgs.isNotEmpty()) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
                                 .background(FocusPalette.Card, RoundedCornerShape(14.dp))
                                 .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            AsyncChatThumbnail(
-                                path = pendingImg,
-                                maxDimPx = 180,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (pendingImgs.size == 1) {
+                                        "1 image attached (max $MAX_CHAT_ATTACHED_IMAGES)"
+                                    } else {
+                                        "${pendingImgs.size} images attached (max $MAX_CHAT_ATTACHED_IMAGES)"
+                                    },
+                                    color = FocusPalette.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (pendingImgs.size < MAX_CHAT_ATTACHED_IMAGES) {
+                                    TextButton(
+                                        onClick = {
+                                            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                            FocusSessionStore.markAllowedExternalLaunch()
+                                            photoLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text("+ Add", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { vm.clearPendingImage(deleteIfUnused = true) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(26.dp)
+                                ) {
+                                    Text(
+                                        text = if (pendingImgs.size == 1) "Remove" else "Clear all",
+                                        color = FocusPalette.Rose,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+                            Row(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Image attached", color = FocusPalette.TextPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { vm.clearPendingImage(deleteIfUnused = true) }) {
-                                Text("Remove", color = FocusPalette.Rose, fontSize = 12.sp)
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                pendingImgs.forEachIndexed { idx, imgPath ->
+                                    Box(modifier = Modifier.size(56.dp)) {
+                                        AsyncChatThumbnail(
+                                            path = imgPath,
+                                            maxDimPx = 180,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.78f))
+                                                .clickable { vm.removePendingImageAt(idx, deleteIfUnused = true) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Remove image",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -5545,7 +6129,7 @@ fun AiTutorPage(
                     val hasPrevAiReply = currentChat?.messages?.any { !it.isUser && it.text.isNotBlank() } == true
                     val canSend = !vm.loading && !vm.readingDocument && !vm.processingImage && (
                         vm.messageInput.isNotBlank() ||
-                            !vm.selectedImagePath.isNullOrBlank() ||
+                            vm.selectedImagePaths.isNotEmpty() ||
                             !vm.selectedDocumentText.isNullOrBlank() ||
                             (vm.createPdfMode && hasPrevAiReply)
                         )
@@ -5918,7 +6502,7 @@ fun AiTutorPage(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Photos", color = FocusPalette.TextPrimary) },
+                                    text = { Text("Photos (Multiple)", color = FocusPalette.TextPrimary) },
                                     leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = FocusPalette.Blue) },
                                     onClick = {
                                         showAttachmentMenu = false
@@ -6057,16 +6641,39 @@ private fun UserMessageBubble(
                 .padding(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val imgPath = message.imagePath
-                if (!imgPath.isNullOrBlank()) {
+                val allImgs = message.allImagePaths
+                if (allImgs.size == 1) {
                     AsyncChatThumbnail(
-                        path = imgPath,
+                        path = allImgs.first(),
                         maxDimPx = 640,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 80.dp, max = 220.dp)
                             .clip(RoundedCornerShape(12.dp))
                     )
+                } else if (allImgs.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allImgs.chunked(2).forEach { rowPaths ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowPaths.forEach { path ->
+                                    AsyncChatThumbnail(
+                                        path = path,
+                                        maxDimPx = 420,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(112.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                }
+                                if (rowPaths.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
                 val docName = message.documentName
                 if (!docName.isNullOrBlank()) {

@@ -75,7 +75,7 @@ internal object AiTutorStorage {
         chats: List<GuruChat>
     ) {
         if (path.isNullOrBlank()) return
-        val stillUsed = chats.any { chat -> chat.messages.any { it.imagePath == path } }
+        val stillUsed = chats.any { chat -> chat.messages.any { path in it.allImagePaths } }
         if (!stillUsed) {
             val file = File(path)
             val baseDir = imagesDir(context)
@@ -88,7 +88,7 @@ internal object AiTutorStorage {
     }
 
     fun deleteImagesForChat(context: Context, removedChat: GuruChat, remainingChats: List<GuruChat>) {
-        removedChat.messages.mapNotNull { it.imagePath }.distinct().forEach { path ->
+        removedChat.messages.flatMap { it.allImagePaths }.distinct().forEach { path ->
             deleteImageFileIfUnreferenced(context, path, remainingChats)
         }
     }
@@ -231,12 +231,27 @@ internal object AiTutorStorage {
                             }
                         }
                     }
+                    val legacyImgPath = msg.optString("imagePath").takeIf { it.isNotBlank() && it != "null" }
+                    val parsedImagePaths = mutableListOf<String>()
+                    val imgPathsArr = msg.optJSONArray("imagePaths")
+                    if (imgPathsArr != null) {
+                        for (k in 0 until imgPathsArr.length()) {
+                            val p = imgPathsArr.optString(k).trim()
+                            if (p.isNotBlank() && p != "null" && p !in parsedImagePaths) {
+                                parsedImagePaths.add(p)
+                            }
+                        }
+                    }
+                    if (!legacyImgPath.isNullOrBlank() && legacyImgPath !in parsedImagePaths) {
+                        parsedImagePaths.add(0, legacyImgPath)
+                    }
                     messages.add(
                         GuruChatMessage(
                             text = msg.optString("text"),
                             isUser = msg.optBoolean("isUser"),
-                            imagePath = msg.optString("imagePath").takeIf { it.isNotBlank() && it != "null" },
+                            imagePath = legacyImgPath ?: parsedImagePaths.firstOrNull(),
                             imageMimeType = msg.optString("imageMimeType").takeIf { it.isNotBlank() && it != "null" },
+                            imagePaths = if (parsedImagePaths.size > 1) parsedImagePaths else emptyList(),
                             documentName = msg.optString("documentName").takeIf { it.isNotBlank() && it != "null" },
                             documentText = msg.optString("documentText").takeIf { it.isNotBlank() && it != "null" },
                             webImages = webImages,
@@ -270,13 +285,19 @@ internal object AiTutorStorage {
         chats.forEach { chat ->
             val msgArray = JSONArray()
             chat.messages.forEach { msg ->
+                val allImgs = msg.allImagePaths
                 val obj = JSONObject()
                     .put("text", msg.text)
                     .put("isUser", msg.isUser)
-                    .put("imagePath", msg.imagePath ?: "")
+                    .put("imagePath", allImgs.firstOrNull() ?: "")
                     .put("imageMimeType", msg.imageMimeType ?: "")
                     .put("documentName", msg.documentName ?: "")
                     .put("documentText", msg.documentText ?: "")
+                if (allImgs.size > 1) {
+                    val pathsArr = JSONArray()
+                    allImgs.forEach { pathsArr.put(it) }
+                    obj.put("imagePaths", pathsArr)
+                }
                 if (msg.webImages.isNotEmpty()) {
                     val imgArr = JSONArray()
                     msg.webImages.forEach { wi ->

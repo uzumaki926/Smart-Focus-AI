@@ -1,6 +1,5 @@
 package com.smartfocusai.app
 
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -8,12 +7,14 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Base64
 
 data class GuruChatMessage(
     val text: String,
     val isUser: Boolean,
     val imagePath: String? = null,
     val imageMimeType: String? = null,
+    val imagePaths: List<String> = emptyList(),
     val documentName: String? = null,
     val documentText: String? = null,
     val webImages: List<GuruWebImage> = emptyList(),
@@ -24,7 +25,17 @@ data class GuruChatMessage(
     val isGeneratedImage: Boolean = false,
     val imageEngineLabel: String? = null,
     val imagePromptUsed: String? = null
-)
+) {
+    /** All deduplicated local image paths attached to this message (supports 1 or multiple images). */
+    val allImagePaths: List<String>
+        get() = buildList {
+            if (imagePaths.isNotEmpty()) {
+                imagePaths.forEach { p -> if (p.isNotBlank() && p !in this) add(p) }
+            }
+            val legacy = imagePath
+            if (!legacy.isNullOrBlank() && legacy !in this) add(0, legacy)
+        }
+}
 
 data class GuruChat(
     val id: String,
@@ -363,14 +374,31 @@ internal fun requestAiProvider(
     }
 }
 
-private fun readBoundedImageBase64(imagePath: String): String? {
+private const val MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG = 16L * 1024L * 1024L
+
+private fun readBoundedImageBase64(imagePath: String): Pair<String, Long>? {
     val file = File(imagePath)
     if (!file.exists() || !file.isFile) return null
-    if (file.length() <= 0L || file.length() > MAX_INLINE_IMAGE_BYTES) return null
-    return Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+    val len = file.length()
+    if (len <= 0L || len > MAX_INLINE_IMAGE_BYTES) return null
+    val encoded = Base64.getEncoder().encodeToString(file.readBytes())
+    return encoded to len
 }
 
-private fun buildGeminiRequest(
+private fun readMultipleImagesBase64(paths: List<String>): List<String> {
+    if (paths.isEmpty()) return emptyList()
+    val result = mutableListOf<String>()
+    var totalBytes = 0L
+    for (p in paths) {
+        val pair = readBoundedImageBase64(p) ?: continue
+        if (totalBytes + pair.second > MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG) break
+        totalBytes += pair.second
+        result.add(pair.first)
+    }
+    return result
+}
+
+internal fun buildGeminiRequest(
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
     docBudgets: Map<Int, Int>
@@ -385,24 +413,34 @@ private fun buildGeminiRequest(
             message.text
         }
 
+        val attachedPaths = if (message.isUser) message.allImagePaths else emptyList()
         if (formattedText.isNotBlank()) {
             parts.put(JSONObject().put("text", formattedText))
+        } else if (attachedPaths.size > 1) {
+            parts.put(JSONObject().put("text", "Please analyze these ${attachedPaths.size} attached images together."))
         }
 
-        val imagePath = message.imagePath
-        if (message.isUser && !imagePath.isNullOrBlank()) {
-            val encoded = readBoundedImageBase64(imagePath)
-            if (encoded != null) {
-                parts.put(
-                    JSONObject().put(
-                        "inlineData",
-                        JSONObject()
-                            .put("mimeType", message.imageMimeType ?: "image/jpeg")
-                            .put("data", encoded)
+        if (attachedPaths.isNotEmpty()) {
+            val encodedImages = readMultipleImagesBase64(attachedPaths)
+            if (encodedImages.isNotEmpty()) {
+                val mime = message.imageMimeType ?: "image/jpeg"
+                encodedImages.forEach { encoded ->
+                    parts.put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", mime)
+                                .put("data", encoded)
+                        )
                     )
-                )
+                }
             } else if (formattedText.isBlank()) {
-                parts.put(JSONObject().put("text", "[Previously attached image is no longer on device]"))
+                val missingLabel = if (attachedPaths.size > 1) {
+                    "[Previously attached images are no longer on device]"
+                } else {
+                    "[Previously attached image is no longer on device]"
+                }
+                parts.put(JSONObject().put("text", missingLabel))
             }
         }
 
@@ -426,7 +464,7 @@ private fun buildGeminiRequest(
         )
 }
 
-private fun buildOpenAiRequest(
+internal fun buildOpenAiRequest(
     model: String,
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
@@ -443,28 +481,40 @@ private fun buildOpenAiRequest(
             message.text
         }
 
-        val imagePath = message.imagePath
-        if (message.isUser && !imagePath.isNullOrBlank()) {
-            val encoded = readBoundedImageBase64(imagePath)
-            if (encoded != null) {
+        val attachedPaths = if (message.isUser) message.allImagePaths else emptyList()
+        if (attachedPaths.isNotEmpty()) {
+            val encodedImages = readMultipleImagesBase64(attachedPaths)
+            if (encodedImages.isNotEmpty()) {
                 val mime = message.imageMimeType ?: "image/jpeg"
                 val parts = JSONArray()
+                val defaultPrompt = if (encodedImages.size > 1) {
+                    "Please analyze these ${encodedImages.size} images together."
+                } else {
+                    "Please analyze this image."
+                }
                 parts.put(
                     JSONObject()
                         .put("type", "text")
-                        .put("text", formattedText.ifBlank { "Please analyze this image." })
+                        .put("text", formattedText.ifBlank { defaultPrompt })
                 )
-                parts.put(
-                    JSONObject()
-                        .put("type", "image_url")
-                        .put("image_url", JSONObject().put("url", "data:$mime;base64,$encoded"))
-                )
+                encodedImages.forEach { encoded ->
+                    parts.put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:$mime;base64,$encoded"))
+                    )
+                }
                 apiMessages.put(JSONObject().put("role", "user").put("content", parts))
             } else {
+                val missingLabel = if (attachedPaths.size > 1) {
+                    "[Previously attached images are no longer on device]"
+                } else {
+                    "[Previously attached image is no longer on device]"
+                }
                 apiMessages.put(
                     JSONObject()
                         .put("role", "user")
-                        .put("content", formattedText.ifBlank { "[Previously attached image is no longer on device]" })
+                        .put("content", formattedText.ifBlank { missingLabel })
                 )
             }
         } else if (formattedText.isNotBlank()) {

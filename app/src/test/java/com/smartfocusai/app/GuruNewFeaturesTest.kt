@@ -766,4 +766,111 @@ class GuruNewFeaturesTest {
         assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("{\"error\":\"Unauthorized: missing api key\"}"))
         assertEquals(null, DirectGoogleChatClient.sanitizeAiReply("   "))
     }
+
+    @Test
+    fun multiImageMessagePreservesAllPathsInStorageAndBackwardsCompat() {
+        val singleLegacy = GuruChatMessage(
+            text = "Explain page 1",
+            isUser = true,
+            imagePath = "/tmp/p1.jpg",
+            imageMimeType = "image/jpeg"
+        )
+        assertEquals(listOf("/tmp/p1.jpg"), singleLegacy.allImagePaths)
+
+        val multi = GuruChatMessage(
+            text = "Compare all 3 pages",
+            isUser = true,
+            imagePath = "/tmp/p1.jpg",
+            imageMimeType = "image/jpeg",
+            imagePaths = listOf("/tmp/p1.jpg", "/tmp/p2.jpg", "/tmp/p3.jpg", "/tmp/p2.jpg")
+        )
+        assertEquals(listOf("/tmp/p1.jpg", "/tmp/p2.jpg", "/tmp/p3.jpg"), multi.allImagePaths)
+
+        val chat = GuruChat(
+            id = "c-multi",
+            title = "3 Photos Question",
+            updatedAt = 1_765_000_000_000L,
+            messages = listOf(singleLegacy, multi)
+        )
+        val raw = AiTutorStorage.serializeChatsJson(listOf(chat))
+        val restored = AiTutorStorage.parseChatsJson(raw)
+        assertEquals(1, restored.size)
+        val restoredMsgs = restored.first().messages
+        assertEquals(2, restoredMsgs.size)
+        // Legacy single image stays exact-equal (imagePaths stays emptyList())
+        assertEquals(singleLegacy, restoredMsgs[0])
+        assertEquals(listOf("/tmp/p1.jpg"), restoredMsgs[0].allImagePaths)
+        // Multi-image message preserves all 3 deduplicated paths in order
+        assertEquals("/tmp/p1.jpg", restoredMsgs[1].imagePath)
+        assertEquals(listOf("/tmp/p1.jpg", "/tmp/p2.jpg", "/tmp/p3.jpg"), restoredMsgs[1].allImagePaths)
+    }
+
+    @Test
+    fun multiImageVisionPayloadsIncludeEveryAttachedImageForGeminiAndOpenAi() {
+        val f1 = File.createTempFile("guru_test_img1_", ".jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val f2 = File.createTempFile("guru_test_img2_", ".jpg").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+        val f3 = File.createTempFile("guru_test_img3_", ".jpg").apply { writeBytes(byteArrayOf(9, 10, 11, 12)) }
+        try {
+            val msg = GuruChatMessage(
+                text = "Solve all three notes",
+                isUser = true,
+                imagePath = f1.absolutePath,
+                imageMimeType = "image/jpeg",
+                imagePaths = listOf(f1.absolutePath, f2.absolutePath, f3.absolutePath)
+            )
+            val geminiJson = buildGeminiRequest("Be helpful", listOf(msg), emptyMap())
+            val geminiParts = geminiJson.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+            var inlineCount = 0
+            for (i in 0 until geminiParts.length()) {
+                if (geminiParts.getJSONObject(i).has("inlineData")) inlineCount++
+            }
+            assertEquals(3, inlineCount)
+
+            val openAiJson = buildOpenAiRequest("gpt-4o-mini", "Be helpful", listOf(msg), emptyMap())
+            val openAiParts = openAiJson.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+            var imageUrlCount = 0
+            for (i in 0 until openAiParts.length()) {
+                if (openAiParts.getJSONObject(i).optString("type") == "image_url") imageUrlCount++
+            }
+            assertEquals(3, imageUrlCount)
+        } finally {
+            f1.delete()
+            f2.delete()
+            f3.delete()
+        }
+    }
+
+    @Test
+    fun dedicatedImageApiKeyParserAutoDetectsProviderAndBestModels() {
+        assertEquals(null, GuruImageGenerator.parseDedicatedImageApiConfig("   "))
+
+        val hf = GuruImageGenerator.parseDedicatedImageApiConfig("hf_abc123xyz")!!
+        assertEquals(DedicatedImageProvider.HUGGINGFACE, hf.provider)
+        assertEquals("hf_abc123xyz", hf.token)
+        assertTrue(hf.isComplete)
+        assertEquals("black-forest-labs/FLUX.1-schnell", hf.provider.autoModels.first())
+
+        val poly = GuruImageGenerator.parseDedicatedImageApiConfig("sk_pollinations_secret")!!
+        assertEquals(DedicatedImageProvider.POLLINATIONS, poly.provider)
+        assertEquals("sk_pollinations_secret", poly.token)
+        assertTrue(poly.isComplete)
+        assertEquals("flux", poly.provider.autoModels.first())
+
+        val cfCombined = GuruImageGenerator.parseDedicatedImageApiConfig("acc123456:cf_tok_987654")!!
+        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfCombined.provider)
+        assertEquals("acc123456", cfCombined.accountId)
+        assertEquals("cf_tok_987654", cfCombined.token)
+        assertTrue(cfCombined.isComplete)
+        assertEquals("@cf/black-forest-labs/flux-1-schnell", cfCombined.provider.autoModels.first())
+
+        val cfMissingAcc = GuruImageGenerator.parseDedicatedImageApiConfig("cf_raw_token_only")!!
+        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfMissingAcc.provider)
+        assertTrue(cfMissingAcc.needsAccountId)
+        assertFalse(cfMissingAcc.isComplete)
+
+        val cfSeparate = GuruImageGenerator.parseDedicatedImageApiConfig("cf_raw_token_only", "acc999")!!
+        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfSeparate.provider)
+        assertEquals("acc999", cfSeparate.accountId)
+        assertTrue(cfSeparate.isComplete)
+    }
 }

@@ -23,8 +23,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ImageGenEngine(val id: String, val label: String, val subtitle: String) {
-    PHONE_AI_APPS("phone_ai", "Silent AI Auto (No App Open)", "Uses connected Gemini/ChatGPT behind silent cover when enabled, else generates free inside chat"),
-    AUTO("auto", "Built-in Free Auto (In-App)", "Keyless free cloud first (no API key burn); falls back to saved Gemini/OpenAI key if needed"),
+    PHONE_AI_APPS("phone_ai", "Silent AI Auto (No App Open)", "Uses saved dedicated Image API key first (auto best model), else generates free inside chat"),
+    AUTO("auto", "Built-in Free Auto (In-App)", "Uses saved dedicated Image API key first, else keyless free cloud + Gemini/OpenAI backup"),
+    DEDICATED_KEY("dedicated_key", "Dedicated Image API Key (Auto Best)", "Uses your saved Cloudflare / Pollinations / Hugging Face key with automatic best model"),
     FREE_POLLINATIONS("pollinations", "Built-in Free Only (No Key)", "100% keyless in-app generation (Pollinations + AI Horde backup)"),
     GEMINI("gemini", "Google Gemini API Image", "Uses your saved Google Gemini API key"),
     OPENAI("openai", "OpenAI GPT Image API", "Uses your saved OpenAI API key");
@@ -33,6 +34,56 @@ enum class ImageGenEngine(val id: String, val label: String, val subtitle: Strin
         fun fromId(raw: String?): ImageGenEngine =
             entries.firstOrNull { it.id == raw } ?: PHONE_AI_APPS
     }
+}
+
+enum class DedicatedImageProvider(
+    val id: String,
+    val displayName: String,
+    val signupUrl: String,
+    val autoModels: List<String>,
+    val autoModelSummary: String
+) {
+    CLOUDFLARE(
+        id = "cloudflare",
+        displayName = "Cloudflare Workers AI",
+        signupUrl = "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+        autoModels = listOf(
+            "@cf/black-forest-labs/flux-1-schnell",
+            "@cf/leonardo/lucid-origin",
+            "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+        ),
+        autoModelSummary = "FLUX.1-schnell (auto fallback: Lucid Origin, SDXL)"
+    ),
+    POLLINATIONS(
+        id = "pollinations",
+        displayName = "Pollinations.ai",
+        signupUrl = "https://enter.pollinations.ai",
+        autoModels = listOf("flux", "zimage", "klein"),
+        autoModelSummary = "FLUX (auto fallback: Z-Image, Klein)"
+    ),
+    HUGGINGFACE(
+        id = "huggingface",
+        displayName = "Hugging Face",
+        signupUrl = "https://huggingface.co/settings/tokens",
+        autoModels = listOf(
+            "black-forest-labs/FLUX.1-schnell",
+            "stabilityai/stable-diffusion-xl-base-1.0",
+            "black-forest-labs/FLUX.1-dev"
+        ),
+        autoModelSummary = "FLUX.1-schnell (auto fallback: SDXL, FLUX.1-dev)"
+    )
+}
+
+data class ParsedImageApiConfig(
+    val provider: DedicatedImageProvider,
+    val token: String,
+    val accountId: String = ""
+) {
+    val needsAccountId: Boolean
+        get() = provider == DedicatedImageProvider.CLOUDFLARE && accountId.isBlank()
+
+    val isComplete: Boolean
+        get() = token.isNotBlank() && !needsAccountId
 }
 
 data class GeneratedImageResult(
@@ -44,11 +95,64 @@ data class GeneratedImageResult(
 private const val MAX_REMOTE_IMAGE_BYTES = 10 * 1024 * 1024
 
 /**
- * Real AI Image Generator supporting Google Gemini native image output, OpenAI Images API,
- * and free keyless Pollinations AI — PLUS MediaStore download to Phone Gallery for both
- * generated images and real web search photos.
+ * Real AI Image Generator supporting dedicated free-tier image API keys (Cloudflare Workers AI
+ * FLUX.1-schnell, Pollinations.ai, Hugging Face — with automatic provider detection & best-model
+ * fallback), Google Gemini native image output, OpenAI Images API, and free keyless engines —
+ * PLUS MediaStore download to Phone Gallery for generated images and real web photos.
  */
 object GuruImageGenerator {
+
+    const val RECOMMENDED_FREE_IMAGE_URL = "https://dash.cloudflare.com/?to=/:account/ai/workers-ai"
+    const val POLLINATIONS_KEY_URL = "https://enter.pollinations.ai"
+    const val HUGGINGFACE_KEY_URL = "https://huggingface.co/settings/tokens"
+
+    /**
+     * Auto-detects the free image generation provider from the pasted API key format so the user
+     * only needs one box and never has to manually choose or type a model name:
+     * - `hf_...` -> Hugging Face Inference (FLUX.1-schnell -> SDXL -> FLUX.1-dev)
+     * - `sk_...` / `pk_...` -> Pollinations.ai Unified API (flux -> zimage -> klein)
+     * - `accountId:apiToken` -> Cloudflare Workers AI (splits automatically)
+     * - Any other token -> Cloudflare Workers AI using [rawAccountId]
+     */
+    fun parseDedicatedImageApiConfig(
+        rawKey: String,
+        rawAccountId: String = ""
+    ): ParsedImageApiConfig? {
+        val cleanedKey = normalizeSecretKey(rawKey)
+        val cleanedAcc = normalizeSecretKey(rawAccountId)
+        if (cleanedKey.isBlank()) return null
+
+        val lower = cleanedKey.lowercase()
+        if (lower.startsWith("hf_")) {
+            return ParsedImageApiConfig(
+                provider = DedicatedImageProvider.HUGGINGFACE,
+                token = cleanedKey
+            )
+        }
+        if (lower.startsWith("sk_") || lower.startsWith("pk_")) {
+            return ParsedImageApiConfig(
+                provider = DedicatedImageProvider.POLLINATIONS,
+                token = cleanedKey
+            )
+        }
+        val colonIdx = cleanedKey.indexOf(':')
+        if (colonIdx > 0 && colonIdx < cleanedKey.lastIndex) {
+            val accPart = cleanedKey.substring(0, colonIdx).trim()
+            val tokPart = cleanedKey.substring(colonIdx + 1).trim()
+            if (accPart.isNotBlank() && tokPart.isNotBlank()) {
+                return ParsedImageApiConfig(
+                    provider = DedicatedImageProvider.CLOUDFLARE,
+                    token = tokPart,
+                    accountId = accPart
+                )
+            }
+        }
+        return ParsedImageApiConfig(
+            provider = DedicatedImageProvider.CLOUDFLARE,
+            token = cleanedKey,
+            accountId = cleanedAcc
+        )
+    }
 
     fun generate(
         context: Context,
@@ -56,6 +160,8 @@ object GuruImageGenerator {
         preferredEngine: ImageGenEngine,
         geminiApiKey: String = "",
         openAiApiKey: String = "",
+        dedicatedImageApiKey: String = "",
+        dedicatedImageAccountId: String = "",
         styleHint: String = "",
         width: Int = 1024,
         height: Int = 1024
@@ -72,8 +178,20 @@ object GuruImageGenerator {
 
         val gKey = normalizeSecretKey(geminiApiKey)
         val oKey = normalizeSecretKey(openAiApiKey)
+        val dedicatedCfg = parseDedicatedImageApiConfig(dedicatedImageApiKey, dedicatedImageAccountId)
 
         return when (preferredEngine) {
+            ImageGenEngine.DEDICATED_KEY -> {
+                when {
+                    dedicatedCfg == null -> Result.failure(
+                        Exception("Save a free Image Generation API key (Cloudflare Workers AI, Pollinations, or Hugging Face) in Settings first.")
+                    )
+                    dedicatedCfg.needsAccountId -> Result.failure(
+                        Exception("Please also save your Cloudflare Account ID in the Image Generation API box (or enter accountId:apiToken).")
+                    )
+                    else -> generateViaDedicatedKey(context, dedicatedCfg, finalPrompt, width, height)
+                }
+            }
             ImageGenEngine.GEMINI -> {
                 if (gKey.isBlank()) {
                     Result.failure(Exception("Save a Google Gemini API key in Settings first, or switch Image Engine to Free."))
@@ -91,10 +209,16 @@ object GuruImageGenerator {
             ImageGenEngine.FREE_POLLINATIONS -> {
                 generateFreeKeyless(context, finalPrompt, width, height)
             }
-            ImageGenEngine.PHONE_AI_APPS -> {
-                // Free keyless cloud FIRST so the user's saved API key quota is never wasted;
-                // falls back to saved Gemini/OpenAI API key only if free keyless engines are busy.
+            ImageGenEngine.PHONE_AI_APPS,
+            ImageGenEngine.AUTO -> {
                 val errors = mutableListOf<String>()
+                // If user saved a dedicated free Image Generation API key, prioritize it FIRST
+                // with automatic best-model selection for fast, watermark-free HD images!
+                if (dedicatedCfg != null && dedicatedCfg.isComplete) {
+                    val dedRes = generateViaDedicatedKey(context, dedicatedCfg, finalPrompt, width, height)
+                    if (dedRes.isSuccess) return dedRes
+                    errors.add("${dedicatedCfg.provider.displayName}: ${dedRes.exceptionOrNull()?.message}")
+                }
                 val freeRes = generateFreeKeyless(context, finalPrompt, width, height)
                 if (freeRes.isSuccess) return freeRes
                 errors.add(freeRes.exceptionOrNull()?.message ?: "Free engine busy")
@@ -110,24 +234,253 @@ object GuruImageGenerator {
                 }
                 Result.failure(Exception(errors.firstOrNull() ?: "Image generation failed."))
             }
-            ImageGenEngine.AUTO -> {
-                val errors = mutableListOf<String>()
-                val freeRes = generateFreeKeyless(context, finalPrompt, width, height)
-                if (freeRes.isSuccess) return freeRes
-                errors.add(freeRes.exceptionOrNull()?.message ?: "Free engine busy")
-                if (gKey.isNotBlank()) {
-                    val res = generateViaGemini(context, gKey, finalPrompt)
-                    if (res.isSuccess) return res
-                    errors.add("Gemini: ${res.exceptionOrNull()?.message}")
+        }
+    }
+
+    private fun generateViaDedicatedKey(
+        context: Context,
+        config: ParsedImageApiConfig,
+        prompt: String,
+        width: Int,
+        height: Int
+    ): Result<GeneratedImageResult> = when (config.provider) {
+        DedicatedImageProvider.CLOUDFLARE -> generateViaCloudflare(context, config.accountId, config.token, prompt)
+        DedicatedImageProvider.POLLINATIONS -> generateViaPollinationsKey(context, config.token, prompt, width, height)
+        DedicatedImageProvider.HUGGINGFACE -> generateViaHuggingFace(context, config.token, prompt)
+    }
+
+    /**
+     * Cloudflare Workers AI free tier (10,000 Neurons/day ≈ ~170 HD FLUX.1-schnell images/day).
+     * Automatically picks the best available model and handles both JSON `{result:{image:base64}}`
+     * and raw image byte responses.
+     */
+    private fun generateViaCloudflare(
+        context: Context,
+        accountId: String,
+        apiToken: String,
+        prompt: String
+    ): Result<GeneratedImageResult> {
+        val cleanAcc = accountId.trim()
+        val encodedAcc = URLEncoder.encode(cleanAcc, "UTF-8")
+        val models = listOf(
+            "@cf/black-forest-labs/flux-1-schnell" to "FLUX.1-schnell",
+            "@cf/leonardo/lucid-origin" to "Lucid Origin",
+            "@cf/stabilityai/stable-diffusion-xl-base-1.0" to "SDXL"
+        )
+        var lastError = "Cloudflare Workers AI image model unavailable."
+        for ((modelId, friendlyName) in models) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = "https://api.cloudflare.com/client/v4/accounts/$encodedAcc/ai/run/$modelId"
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20_000
+                    readTimeout = 70_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Authorization", "Bearer $apiToken")
+                    setRequestProperty("User-Agent", "SmartFocusAI/1.3 (Android Study Tutor)")
                 }
-                if (oKey.isNotBlank()) {
-                    val res = generateViaOpenAi(context, oKey, finalPrompt)
-                    if (res.isSuccess) return res
-                    errors.add("OpenAI: ${res.exceptionOrNull()?.message}")
+                val payload = JSONObject().put("prompt", prompt.take(2000))
+                when {
+                    modelId.contains("flux-1-schnell") -> payload.put("steps", 4)
+                    modelId.contains("lucid-origin") -> payload.put("steps", 20)
+                    else -> payload.put("num_steps", 20)
                 }
-                Result.failure(Exception(errors.lastOrNull() ?: "Image generation failed."))
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val contentType = conn.contentType.orEmpty().lowercase()
+                if (code !in 200..299) {
+                    val errText = runCatching {
+                        conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    }.getOrDefault("")
+                    val safeErr = redactSecret(redactSecret("HTTP $code: ${errText.take(180)}", apiToken), cleanAcc)
+                    lastError = safeErr
+                    if (code == 401 || code == 403) break
+                    continue
+                }
+
+                val rawBytes = conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        total += n
+                        if (total > MAX_REMOTE_IMAGE_BYTES) {
+                            throw Exception("Image exceeded size limit.")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+
+                val imgBytes: ByteArray? = if (contentType.contains("json") || rawBytes.firstOrNull() == '{'.code.toByte()) {
+                    val bodyStr = String(rawBytes, Charsets.UTF_8)
+                    val root = JSONObject(bodyStr)
+                    val b64 = root.optJSONObject("result")?.optString("image").orEmpty()
+                        .ifBlank { root.optString("image").orEmpty() }
+                    if (b64.isBlank()) {
+                        lastError = redactSecret("Empty Cloudflare response for $friendlyName.", apiToken)
+                        null
+                    } else {
+                        Base64.decode(b64, Base64.DEFAULT)
+                    }
+                } else {
+                    rawBytes
+                }
+
+                if (imgBytes == null || imgBytes.isEmpty()) continue
+                val bmp = decodeBoundedBitmap(imgBytes, 1280)
+                if (bmp == null || bmp.width < 32 || bmp.height < 32) {
+                    bmp?.recycle()
+                    lastError = "Could not decode Cloudflare image."
+                    continue
+                }
+                return try {
+                    val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                    Result.success(GeneratedImageResult(path, "Cloudflare AI · $friendlyName"))
+                } finally {
+                    bmp.recycle()
+                }
+            } catch (e: Exception) {
+                lastError = redactSecret(redactSecret(e.message ?: "Cloudflare image error.", apiToken), cleanAcc)
+            } finally {
+                conn?.disconnect()
             }
         }
+        return Result.failure(Exception(lastError))
+    }
+
+    /**
+     * Authenticated Pollinations.ai Unified API (`gen.pollinations.ai`, `sk_...` key).
+     * Automatically selects the best working model: `flux` -> `zimage` -> `klein`.
+     */
+    private fun generateViaPollinationsKey(
+        context: Context,
+        apiKey: String,
+        prompt: String,
+        width: Int,
+        height: Int
+    ): Result<GeneratedImageResult> {
+        val encoded = encodeUrlPathBounded(prompt, maxEncodedChars = 900)
+        if (encoded.isBlank()) return Result.failure(Exception("Image prompt is empty."))
+        val w = width.coerceIn(512, 1024)
+        val h = height.coerceIn(512, 1024)
+        val baseSeed = (System.currentTimeMillis() % 999999L).toInt()
+        val models = listOf("flux" to "FLUX", "zimage" to "Z-Image", "klein" to "FLUX Klein")
+        var lastError = "Pollinations API image model unavailable."
+        for ((idx, pair) in models.withIndex()) {
+            val (modelId, label) = pair
+            val url = "https://gen.pollinations.ai/image/$encoded?model=$modelId&width=$w&height=$h&seed=${baseSeed + idx}&nologo=true"
+            val (bytes, statusCode) = fetchImageBytesWithStatus(
+                rawUrl = url,
+                readTimeoutMs = 45_000,
+                authBearer = apiKey
+            )
+            if (bytes != null) {
+                val bmp = decodeBoundedBitmap(bytes, 1280)
+                if (bmp != null && bmp.width >= 32 && bmp.height >= 32) {
+                    return try {
+                        val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                        Result.success(GeneratedImageResult(path, "Pollinations · $label"))
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                bmp?.recycle()
+                lastError = "Invalid image data from Pollinations ($label)."
+            } else {
+                lastError = when (statusCode) {
+                    401, 403 -> "Invalid Pollinations API key (HTTP $statusCode)."
+                    402 -> "Pollinations free Pollen balance exhausted (HTTP 402)."
+                    429 -> "Pollinations rate limit reached (HTTP 429)."
+                    else -> "Pollinations $label returned HTTP $statusCode."
+                }
+                if (statusCode == 401 || statusCode == 402 || statusCode == 403) break
+            }
+        }
+        return Result.failure(Exception(redactSecret(lastError, apiKey)))
+    }
+
+    /**
+     * Hugging Face Inference Providers (`router.huggingface.co`, `hf_...` token).
+     * Automatically selects the best working model: `FLUX.1-schnell` -> `SDXL` -> `FLUX.1-dev`.
+     */
+    private fun generateViaHuggingFace(
+        context: Context,
+        apiKey: String,
+        prompt: String
+    ): Result<GeneratedImageResult> {
+        val models = listOf(
+            "black-forest-labs/FLUX.1-schnell" to "FLUX.1-schnell",
+            "stabilityai/stable-diffusion-xl-base-1.0" to "SDXL",
+            "black-forest-labs/FLUX.1-dev" to "FLUX.1-dev"
+        )
+        var lastError = "Hugging Face image model unavailable."
+        for ((modelId, label) in models) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = "https://router.huggingface.co/hf-inference/models/$modelId"
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20_000
+                    readTimeout = 70_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "image/jpeg, image/png, image/webp")
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    setRequestProperty("User-Agent", "SmartFocusAI/1.3 (Android Study Tutor)")
+                }
+                val payload = JSONObject().put("inputs", prompt.take(1000))
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val cType = conn.contentType.orEmpty().lowercase()
+                if (code !in 200..299) {
+                    val errText = runCatching {
+                        conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    }.getOrDefault("")
+                    lastError = redactSecret("HTTP $code: ${errText.take(180)}", apiKey)
+                    if (code == 401 || code == 403 || code == 402) break
+                    continue
+                }
+                if (cType.contains("json") || !isAcceptableImageContentType(conn.contentType)) {
+                    lastError = "Hugging Face $label is loading or returned non-image data."
+                    continue
+                }
+                val bytes = conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        total += n
+                        if (total > MAX_REMOTE_IMAGE_BYTES) throw Exception("Image exceeded size limit.")
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+                val bmp = decodeBoundedBitmap(bytes, 1280)
+                if (bmp == null || bmp.width < 32 || bmp.height < 32) {
+                    bmp?.recycle()
+                    lastError = "Could not decode Hugging Face image."
+                    continue
+                }
+                return try {
+                    val path = AiTutorStorage.saveCompressedBitmap(context, bmp)
+                    Result.success(GeneratedImageResult(path, "Hugging Face · $label"))
+                } finally {
+                    bmp.recycle()
+                }
+            } catch (e: Exception) {
+                lastError = redactSecret(e.message ?: "Hugging Face image error.", apiKey)
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return Result.failure(Exception(lastError))
     }
 
     private fun generateFreeKeyless(
@@ -525,7 +878,11 @@ object GuruImageGenerator {
     fun fetchImageBytes(rawUrl: String, readTimeoutMs: Int = 18_000): ByteArray? =
         fetchImageBytesWithStatus(rawUrl, readTimeoutMs).first
 
-    private fun fetchImageBytesWithStatus(rawUrl: String, readTimeoutMs: Int = 18_000): Pair<ByteArray?, Int> {
+    private fun fetchImageBytesWithStatus(
+        rawUrl: String,
+        readTimeoutMs: Int = 18_000,
+        authBearer: String? = null
+    ): Pair<ByteArray?, Int> {
         if (!isSafeExternalWebUrl(rawUrl)) return null to -1
         var conn: HttpURLConnection? = null
         return try {
@@ -535,6 +892,9 @@ object GuruImageGenerator {
             conn.readTimeout = readTimeoutMs
             conn.setRequestProperty("User-Agent", "SmartFocusAI/1.3 (Android Study Tutor)")
             conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
+            if (!authBearer.isNullOrBlank()) {
+                conn.setRequestProperty("Authorization", "Bearer $authBearer")
+            }
             val code = conn.responseCode
             if (code !in 200..299) return null to code
             if (!isAcceptableImageContentType(conn.contentType)) return null to code

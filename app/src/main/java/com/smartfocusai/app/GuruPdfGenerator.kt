@@ -131,8 +131,8 @@ object GuruPdfGenerator {
                 sb.append("*Attached document: ${msg.documentName}*\n\n")
             }
             sb.append(msg.text.trim())
-            if (!msg.imagePath.isNullOrBlank() && localImgs.size < 3) {
-                localImgs.add(msg.imagePath)
+            msg.allImagePaths.forEach { p ->
+                if (localImgs.size < 6) localImgs.add(p)
             }
             msg.webImages.forEach { if (webImgs.size < 2) webImgs.add(it) }
             msg.webSources.forEach { if (seenSrc.add(it.url)) allSources.add(it) }
