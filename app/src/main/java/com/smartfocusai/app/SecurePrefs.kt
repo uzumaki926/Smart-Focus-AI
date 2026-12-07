@@ -99,7 +99,17 @@ internal object SecurePrefs {
         val securePrefs = appCtx.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
         val encrypted = securePrefs.getString(key, null)
         if (encrypted != null) {
-            return decrypt(encrypted).orEmpty()
+            val decoded = decrypt(encrypted).orEmpty()
+            // Opportunistically upgrade legacy/fallback p0: secrets back to Keystore AES-GCM if healthy now
+            if (encrypted.startsWith(FALLBACK_PREFIX) && decoded.isNotEmpty()) {
+                runCatching {
+                    val upgraded = encrypt(decoded)
+                    if (upgraded.startsWith(VERSION_PREFIX)) {
+                        securePrefs.edit().putString(key, upgraded).apply()
+                    }
+                }
+            }
+            return decoded
         }
 
         // One-time migration from legacy plaintext SharedPreferences
@@ -119,4 +129,15 @@ internal object SecurePrefs {
         keys.forEach { editor.remove(it) }
         editor.apply()
     }
+
+    /** Returns count of stored secrets currently using device-fallback (non-Keystore) encoding (`p0:`). */
+    fun plaintextFallbackKeyCount(context: Context): Int = try {
+        val sp = context.applicationContext.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+        sp.all.values.count { it is String && it.startsWith(FALLBACK_PREFIX) && it.length > FALLBACK_PREFIX.length }
+    } catch (_: Exception) {
+        0
+    }
+
+    /** True if any saved API key fell back to non-Keystore encoding (`p0:`) due to an OEM Keystore error. */
+    fun isUsingPlaintextFallback(context: Context): Boolean = plaintextFallbackKeyCount(context) > 0
 }

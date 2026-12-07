@@ -49,6 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -164,7 +167,7 @@ internal fun AccessibilityIntroView(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FocusPalette.Coral,
-                            contentColor = FocusPalette.Ink
+                            contentColor = Color.White
                         )
                     ) {
                         Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -249,13 +252,72 @@ internal fun AccessibilityIntroView(
             }
         }
 
+        val setupContext = LocalContext.current
+        val serviceHealth = remember(isAlreadyEnabled, AppBlockerService.isLiveConnected) {
+            AccessibilityHelper.getServiceHealth(setupContext)
+        }
+        val batteryUnrestricted = remember(isAlreadyEnabled) {
+            AccessibilityHelper.isIgnoringBatteryOptimizations(setupContext)
+        }
+
+        if (serviceHealth == AccessibilityHealth.KILLED_BY_SYSTEM) {
+            Surface(
+                color = FocusPalette.Amber.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(13.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = "Warning", tint = FocusPalette.Amber, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "App Shield was paused by battery saver",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Text(
+                        text = "Android still shows Accessibility ON, but your phone's battery manager stopped the background shield. Toggle Smart Focus AI OFF → ON in Accessibility Settings and set Battery to Unrestricted below.",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 11.8.sp,
+                        lineHeight = 16.5.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onContinueToSettings,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Amber)
+                        ) {
+                            Text("Re-Toggle Shield", color = FocusPalette.Amber, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { AccessibilityHelper.openBatteryOptimizationSettings(setupContext) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Coral)
+                        ) {
+                            Text("Fix Battery", color = FocusPalette.Coral, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         Text(
             text = "STEP 3 · EXTRA FAST ACCESSIBILITY SHIELD (OPTIONAL)",
             color = FocusPalette.TextMuted,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.9.sp,
-            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+            modifier = Modifier
+                .padding(start = 4.dp, top = 4.dp)
+                .semantics { heading() }
         )
 
         // Prominent disclosure hero card
@@ -521,7 +583,7 @@ internal fun AccessibilityIntroView(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPalette.Coral,
-                    contentColor = FocusPalette.Ink
+                    contentColor = Color.White
                 )
             ) {
                 Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -564,6 +626,88 @@ internal fun AccessibilityIntroView(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+            }
+        }
+
+        // STEP 4 · OEM Battery & Auto-Start Reliability Card (prevents background shield kills)
+        Text(
+            text = "STEP 4 · KEEP SHIELD ALIVE (BATTERY & AUTO-START)",
+            color = FocusPalette.TextMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.9.sp,
+            modifier = Modifier
+                .padding(start = 4.dp, top = 6.dp)
+                .semantics { heading() }
+        )
+        Surface(
+            color = FocusPalette.Surface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(
+                1.dp,
+                if (batteryUnrestricted) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Border
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Background Reliability",
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Surface(
+                        color = if (batteryUnrestricted) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Amber.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (batteryUnrestricted) "UNRESTRICTED" else "RECOMMENDED",
+                            color = if (batteryUnrestricted) FocusPalette.Emerald else FocusPalette.Amber,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = AccessibilityHelper.getOemManufacturerTip(),
+                    color = FocusPalette.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { AccessibilityHelper.openBatteryOptimizationSettings(setupContext) },
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Coral.copy(alpha = 0.6f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Battery Setup", color = FocusPalette.Coral, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { AccessibilityHelper.openOemAutoStartSettings(setupContext) },
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, FocusPalette.BorderStrong),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.TextPrimary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Auto-Start", color = FocusPalette.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -709,7 +853,7 @@ internal fun AccessibilityPrivacyView(
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = FocusPalette.Coral,
-                contentColor = FocusPalette.Ink
+                contentColor = Color.White
             )
         ) {
             Text("Got It", fontWeight = FontWeight.Bold)
@@ -851,7 +995,7 @@ internal fun AccessibilityDisableGuideView(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FocusPalette.Coral,
-                        contentColor = FocusPalette.Ink
+                        contentColor = Color.White
                     )
                 ) {
                     Text("Open Android Accessibility Settings", fontWeight = FontWeight.Bold)

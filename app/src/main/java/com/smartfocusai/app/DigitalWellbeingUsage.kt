@@ -1298,7 +1298,7 @@ fun AppUsagePage(accent: Color) {
                     shape = RoundedCornerShape(99.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FocusPalette.Coral,
-                        contentColor = FocusPalette.Ink
+                        contentColor = Color.White
                     )
                 ) {
                     Text("Open Usage Access Settings", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)

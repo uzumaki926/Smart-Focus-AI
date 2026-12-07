@@ -645,7 +645,7 @@ private fun FocusBlockScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FocusPalette.Coral,
-                        contentColor = FocusPalette.Ink
+                        contentColor = Color.White
                     )
                 ) {
                     Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(18.dp))

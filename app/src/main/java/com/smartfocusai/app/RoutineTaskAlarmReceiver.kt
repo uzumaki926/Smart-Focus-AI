@@ -1,0 +1,256 @@
+package com.smartfocusai.app
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import java.util.Calendar
+import java.util.Locale
+
+/**
+ * Fires individual daily notifications for Routine tasks that have per-task reminders enabled,
+ * with a direct 1-tap "Open Routine / Start Focus" action and automatic next-day rescheduling.
+ */
+class RoutineTaskAlarmReceiver : BroadcastReceiver() {
+
+    companion object {
+        const val CHANNEL_ID = "routine_task_reminders_channel"
+        const val EXTRA_TASK_ID = "routine_task_id"
+        const val EXTRA_TASK_TITLE = "routine_task_title"
+        const val EXTRA_TASK_SECTION = "routine_task_section"
+        const val EXTRA_TASK_TIME = "routine_task_time"
+        const val EXTRA_TASK_MINUTES = "routine_task_minutes"
+        private const val REQUEST_CODE_BASE = 71_000
+
+        internal fun requestCodeForTask(taskId: String): Int =
+            REQUEST_CODE_BASE + (taskId.hashCode() and 0x7FFF) % 18_000
+
+        /** Parses common 12h ("06:30 AM", "7:00 PM") or 24h ("14:15") time strings into (hour24, minute). */
+        internal fun parseTaskStartTime(raw: String): Pair<Int, Int>? {
+            val startPart = raw
+                .split(Regex("""\s*[-–—]\s*|\s+to\s+""", RegexOption.IGNORE_CASE), limit = 2)
+                .firstOrNull()
+                .orEmpty()
+                .trim()
+                .uppercase(Locale.US)
+            if (startPart.isEmpty()) return null
+            val m12 = Regex("""^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$""").find(startPart)
+            if (m12 != null) {
+                val hRaw = m12.groupValues[1].toIntOrNull() ?: return null
+                val min = (m12.groupValues[2].toIntOrNull() ?: 0).coerceIn(0, 59)
+                val amPm = m12.groupValues[3]
+                if (hRaw !in 1..12) return null
+                val h24 = when {
+                    amPm == "AM" && hRaw == 12 -> 0
+                    amPm == "PM" && hRaw == 12 -> 12
+                    amPm == "PM" -> hRaw + 12
+                    else -> hRaw
+                }
+                return h24 to min
+            }
+            val m24 = Regex("""^(\d{1,2}):(\d{2})$""").find(startPart)
+            if (m24 != null) {
+                val h = m24.groupValues[1].toIntOrNull() ?: return null
+                val min = m24.groupValues[2].toIntOrNull() ?: return null
+                if (h in 0..23 && min in 0..59) return h to min
+            }
+            return null
+        }
+
+        fun scheduleTaskReminder(context: Context, task: RoutineTask): Boolean {
+            if (!task.reminderEnabled) {
+                cancelTaskReminder(context, task.id)
+                return false
+            }
+            val parsed = parseTaskStartTime(task.timeLabel) ?: return false
+            val (hour24, minute) = parsed
+            scheduleAtTime(
+                context = context,
+                taskId = task.id,
+                title = task.title,
+                section = task.section,
+                timeLabel = task.timeLabel,
+                durationMinutes = task.durationMinutes,
+                hour24 = hour24,
+                minute = minute
+            )
+            return true
+        }
+
+        private fun scheduleAtTime(
+            context: Context,
+            taskId: String,
+            title: String,
+            section: String,
+            timeLabel: String,
+            durationMinutes: Int,
+            hour24: Int,
+            minute: Int
+        ) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = buildPendingIntent(
+                context = context,
+                taskId = taskId,
+                title = title,
+                section = section,
+                timeLabel = timeLabel,
+                durationMinutes = durationMinutes
+            )
+            val trigger = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hour24.coerceIn(0, 23))
+                set(Calendar.MINUTE, minute.coerceIn(0, 59))
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis() + 5_000L) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }.timeInMillis
+
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
+            runCatching {
+                if (canExact) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi)
+                } else {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi)
+                }
+            }.onFailure {
+                runCatching { alarmManager.set(AlarmManager.RTC_WAKEUP, trigger, pi) }
+            }
+        }
+
+        fun cancelTaskReminder(context: Context, taskId: String) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, RoutineTaskAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                requestCodeForTask(taskId),
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            runCatching { alarmManager.cancel(pi) }
+            pi.cancel()
+        }
+
+        fun syncAllTaskReminders(context: Context, tasks: List<RoutineTask>) {
+            tasks.forEach { task ->
+                if (task.reminderEnabled) {
+                    scheduleTaskReminder(context, task)
+                } else {
+                    cancelTaskReminder(context, task.id)
+                }
+            }
+        }
+
+        private fun buildPendingIntent(
+            context: Context,
+            taskId: String,
+            title: String,
+            section: String,
+            timeLabel: String,
+            durationMinutes: Int
+        ): PendingIntent {
+            val intent = Intent(context, RoutineTaskAlarmReceiver::class.java).apply {
+                putExtra(EXTRA_TASK_ID, taskId)
+                putExtra(EXTRA_TASK_TITLE, title)
+                putExtra(EXTRA_TASK_SECTION, section)
+                putExtra(EXTRA_TASK_TIME, timeLabel)
+                putExtra(EXTRA_TASK_MINUTES, durationMinutes)
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                requestCodeForTask(taskId),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        val taskId = intent?.getStringExtra(EXTRA_TASK_ID)?.takeIf { it.isNotBlank() } ?: return
+        val title = intent.getStringExtra(EXTRA_TASK_TITLE).orEmpty().ifBlank { "Study Task" }
+        val section = intent.getStringExtra(EXTRA_TASK_SECTION).orEmpty().ifBlank { "Routine" }
+        val timeLabel = intent.getStringExtra(EXTRA_TASK_TIME).orEmpty()
+        val duration = intent.getIntExtra(EXTRA_TASK_MINUTES, 25).coerceIn(5, 360)
+
+        val savedTasks = loadSavedRoutineTasks(context)
+        val liveTask = savedTasks.firstOrNull { it.id == taskId }
+        if (liveTask != null && !liveTask.reminderEnabled) return
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Routine Task Reminders",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Scheduled reminders for individual daily study routine tasks"
+            enableVibration(true)
+        }
+        manager.createNotificationChannel(channel)
+
+        if (FocusTimerService.canPostNotifications(context)) {
+            val notifId = requestCodeForTask(taskId)
+            val openFocus = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("open_tab", "Focus")
+                putExtra("preset_duration", duration)
+                putExtra("preset_label", title)
+            }
+            val startFocusPi = PendingIntent.getActivity(
+                context,
+                notifId + 1,
+                openFocus,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val openRoutine = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("open_tab", "Routine")
+            }
+            val contentPi = PendingIntent.getActivity(
+                context,
+                notifId,
+                openRoutine,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val body = buildString {
+                append(section)
+                if (timeLabel.isNotBlank()) append(" · $timeLabel")
+                append(" · ${duration}m focus block")
+            }
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_focus)
+                .setColor(0xFF1B6B5C.toInt())
+                .setContentTitle("Time for: $title")
+                .setContentText(body)
+                .setContentIntent(contentPi)
+                .addAction(0, "Start ${duration}m Focus", startFocusPi)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .build()
+
+            manager.notify(notifId, notification)
+        }
+
+        // Re-schedule for tomorrow if still enabled
+        val effectiveTime = liveTask?.timeLabel ?: timeLabel
+        val parsed = parseTaskStartTime(effectiveTime) ?: return
+        scheduleAtTime(
+            context = context,
+            taskId = taskId,
+            title = liveTask?.title ?: title,
+            section = liveTask?.section ?: section,
+            timeLabel = effectiveTime,
+            durationMinutes = liveTask?.durationMinutes ?: duration,
+            hour24 = parsed.first,
+            minute = parsed.second
+        )
+    }
+}

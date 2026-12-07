@@ -42,7 +42,9 @@ data class GuruChat(
     val id: String,
     val title: String,
     val updatedAt: Long,
-    val messages: List<GuruChatMessage>
+    val messages: List<GuruChatMessage>,
+    val isPinned: Boolean = false,
+    val subjectTag: String = ""
 )
 
 data class GuruProvider(
@@ -61,24 +63,104 @@ internal val GURU_PROVIDERS = listOf(
         website = "https://aistudio.google.com/apikey"
     ),
     GuruProvider(
-        id = "openai",
-        name = "OpenAI / ChatGPT",
-        defaultModel = "gpt-4o-mini",
-        website = "https://platform.openai.com/api-keys"
-    ),
-    GuruProvider(
         id = "groq",
-        name = "Groq",
+        name = "Groq (Fast Free)",
         defaultModel = "llama-3.3-70b-versatile",
         website = "https://console.groq.com/keys"
     ),
     GuruProvider(
+        id = "cerebras",
+        name = "Cerebras (Ultra Fast)",
+        defaultModel = "llama-3.3-70b",
+        website = "https://cloud.cerebras.ai/"
+    ),
+    GuruProvider(
+        id = "mistral",
+        name = "Mistral AI",
+        defaultModel = "mistral-small-latest",
+        website = "https://console.mistral.ai/api-keys"
+    ),
+    GuruProvider(
+        id = "cloudflare",
+        name = "Cloudflare Workers AI",
+        defaultModel = "@cf/openai/gpt-oss-20b",
+        website = "https://dash.cloudflare.com/",
+        defaultUrl = "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1/chat/completions"
+    ),
+    GuruProvider(
         id = "openrouter",
         name = "OpenRouter",
-        defaultModel = "openai/gpt-4o-mini",
+        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
         website = "https://openrouter.ai/settings/keys"
+    ),
+    GuruProvider(
+        id = "openai",
+        name = "OpenAI / ChatGPT",
+        defaultModel = "gpt-4o-mini",
+        website = "https://platform.openai.com/api-keys"
     )
 )
+
+/** Builds a safe Cloudflare Workers AI OpenAI-compatible URL from either a bare Account ID or full HTTPS URL. */
+internal fun resolveCloudflareWorkersAiUrl(accountIdOrUrl: String): Result<String> {
+    val clean = accountIdOrUrl.trim()
+    if (clean.isEmpty() || clean.contains("YOUR_ACCOUNT_ID", ignoreCase = true)) {
+        return Result.failure(
+            Exception("Enter your Cloudflare Account ID (32-char hex) or full Workers AI endpoint URL in Settings.")
+        )
+    }
+    if (clean.startsWith("https://", ignoreCase = true)) {
+        return validateCustomApiEndpoint(clean)
+    }
+    val hexOnly = clean.matches(Regex("^[a-zA-Z0-9_-]{12,64}$"))
+    if (!hexOnly) {
+        return Result.failure(Exception("Invalid Cloudflare Account ID format."))
+    }
+    return Result.success("https://api.cloudflare.com/client/v4/accounts/$clean/ai/v1/chat/completions")
+}
+
+/** Extracts text chunk from one OpenAI-compatible SSE `data: {...}` line (returns null for heartbeat/`[DONE]`). */
+internal fun parseOpenAiSseDelta(dataPayload: String): String? {
+    val trimmed = dataPayload.trim()
+    if (trimmed.isEmpty() || trimmed == "[DONE]") return null
+    return try {
+        val obj = JSONObject(trimmed)
+        val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return null
+        val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return null
+        val content = delta.opt("content")
+        when (content) {
+            is String -> content.takeIf { it.isNotEmpty() }
+            is JSONArray -> buildString {
+                for (i in 0 until content.length()) {
+                    append(content.optJSONObject(i)?.optString("text", "").orEmpty())
+                }
+            }.takeIf { it.isNotEmpty() }
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** Extracts text chunk from one Gemini `streamGenerateContent?alt=sse` `data: {...}` line. */
+internal fun parseGeminiSseChunk(dataPayload: String): String? {
+    val trimmed = dataPayload.trim()
+    if (trimmed.isEmpty() || trimmed == "[DONE]") return null
+    return try {
+        val obj = JSONObject(trimmed)
+        val parts = obj.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts") ?: return null
+        buildString {
+            for (i in 0 until parts.length()) {
+                append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+            }
+        }.takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private const val MAX_HISTORY_MESSAGES = 24
 private const val MAX_TOTAL_DOC_CONTEXT_CHARS = 65_000
@@ -254,7 +336,9 @@ internal fun requestAiProvider(
     customApiUrl: String = "",
     webSearchContext: String = "",
     videoSearchContext: String = "",
-    systemPromptOverride: String? = null
+    systemPromptOverride: String? = null,
+    onPartialText: ((String) -> Unit)? = null,
+    isCancelled: (() -> Boolean)? = null
 ): Result<String> {
     val cleanKey = normalizeSecretKey(apiKey)
     val cleanModel = model.trim()
@@ -265,13 +349,22 @@ internal fun requestAiProvider(
         if (cleanModel.isBlank()) throw Exception("Model ID is empty.")
 
         val isGemini = providerId == "gemini"
+        val wantsStream = onPartialText != null &&
+            providerId in setOf("gemini", "openai", "groq", "cerebras", "mistral", "openrouter", "cloudflare")
         val requestUrl = when (providerId) {
             "gemini" -> {
                 val encodedModel = URLEncoder.encode(cleanModel, "UTF-8")
-                "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent"
+                if (wantsStream) {
+                    "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:streamGenerateContent?alt=sse"
+                } else {
+                    "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent"
+                }
             }
             "openai" -> "https://api.openai.com/v1/chat/completions"
             "groq" -> "https://api.groq.com/openai/v1/chat/completions"
+            "cerebras" -> "https://api.cerebras.ai/v1/chat/completions"
+            "mistral" -> "https://api.mistral.ai/v1/chat/completions"
+            "cloudflare" -> resolveCloudflareWorkersAiUrl(customApiUrl).getOrThrow()
             "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
             "custom" -> validateCustomApiEndpoint(customApiUrl).getOrThrow()
             else -> throw Exception("Unsupported AI provider: $providerId")
@@ -285,6 +378,9 @@ internal fun requestAiProvider(
         connection.readTimeout = 120_000
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        if (wantsStream) {
+            connection.setRequestProperty("Accept", "text/event-stream, application/json")
+        }
 
         if (isGemini) {
             // Send Gemini API key via HTTP header rather than query string.
@@ -358,7 +454,9 @@ internal fun requestAiProvider(
         val requestJson = if (isGemini) {
             buildGeminiRequest(systemPrompt, recentMessages, docBudgets, maxOutputTokens = maxTokens)
         } else {
-            buildOpenAiRequest(cleanModel, systemPrompt, recentMessages, docBudgets, maxTokens = maxTokens)
+            buildOpenAiRequest(cleanModel, systemPrompt, recentMessages, docBudgets, maxTokens = maxTokens).apply {
+                if (wantsStream) put("stream", true)
+            }
         }
 
         connection.outputStream.use {
@@ -366,11 +464,77 @@ internal fun requestAiProvider(
         }
 
         val responseCode = connection.responseCode
+        val contentType = connection.contentType.orEmpty().lowercase()
+        if (responseCode in 200..299 && wantsStream && (contentType.contains("event-stream") || contentType.contains("text/plain"))) {
+            val acc = StringBuilder()
+            var lastEmitMs = 0L
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    if (isCancelled?.invoke() == true || Thread.currentThread().isInterrupted) {
+                        runCatching { connection.disconnect() }
+                        break
+                    }
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val payload = line.removePrefix("data:").trim()
+                    if (payload == "[DONE]") break
+                    val chunk = if (isGemini) parseGeminiSseChunk(payload) else parseOpenAiSseDelta(payload)
+                    if (!chunk.isNullOrEmpty()) {
+                        acc.append(chunk)
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 55L || chunk.contains('\n')) {
+                            lastEmitMs = now
+                            onPartialText?.invoke(acc.toString())
+                        }
+                    }
+                }
+            }
+            val streamed = acc.toString().trim()
+            if (streamed.isNotEmpty()) {
+                onPartialText?.invoke(streamed)
+                return Result.success(streamed)
+            }
+            if (isCancelled?.invoke() == true) {
+                return Result.failure(Exception("Generation stopped."))
+            }
+            // Fall through to clean non-streaming retry if SSE produced empty output
+            runCatching { connection.disconnect() }
+            return requestAiProvider(
+                providerId = providerId,
+                apiKey = apiKey,
+                model = model,
+                messages = messages,
+                customApiUrl = customApiUrl,
+                webSearchContext = webSearchContext,
+                videoSearchContext = videoSearchContext,
+                systemPromptOverride = systemPromptOverride,
+                onPartialText = null,
+                isCancelled = isCancelled
+            )
+        }
+
         val responseText = if (responseCode in 200..299) {
             connection.inputStream.bufferedReader().use { it.readText() }
         } else {
             connection.errorStream?.bufferedReader()?.use { it.readText() }
                 ?: "HTTP Error $responseCode"
+        }
+
+        // If provider rejected streaming explicitly (400/404/422), retry once cleanly without SSE
+        if (wantsStream && responseCode in setOf(400, 404, 406, 422) && isCancelled?.invoke() != true) {
+            runCatching { connection.disconnect() }
+            return requestAiProvider(
+                providerId = providerId,
+                apiKey = apiKey,
+                model = model,
+                messages = messages,
+                customApiUrl = customApiUrl,
+                webSearchContext = webSearchContext,
+                videoSearchContext = videoSearchContext,
+                systemPromptOverride = systemPromptOverride,
+                onPartialText = null,
+                isCancelled = isCancelled
+            )
         }
 
         if (responseCode !in 200..299) {

@@ -654,4 +654,105 @@ class GuruNewFeaturesTest {
         assertEquals("Physics Wallah", restoredVids[0].channelOrHost)
         assertEquals("https://www.youtube.com/watch?v=AbCdEf12345", restoredVids[0].url)
     }
+
+    @Test
+    fun sseParsersAndNewFreeProviderPresetsWorkCorrectly() {
+        val openAiLine = """{"choices":[{"delta":{"content":"Newton's "}}]}"""
+        assertEquals("Newton's ", parseOpenAiSseDelta(openAiLine))
+        assertEquals(null, parseOpenAiSseDelta("[DONE]"))
+        assertEquals(null, parseOpenAiSseDelta("""{"choices":[{"delta":{}}]}"""))
+
+        val geminiLine = """{"candidates":[{"content":{"parts":[{"text":"Second law: F = ma"}]}}]}"""
+        assertEquals("Second law: F = ma", parseGeminiSseChunk(geminiLine))
+        assertEquals(null, parseGeminiSseChunk(""))
+
+        val ids = GURU_PROVIDERS.map { it.id }
+        assertTrue("cloudflare" in ids)
+        assertTrue("cerebras" in ids)
+        assertTrue("mistral" in ids)
+        val openRouter = GURU_PROVIDERS.first { it.id == "openrouter" }
+        assertTrue(openRouter.defaultModel.endsWith(":free"))
+
+        val cfFromId = resolveCloudflareWorkersAiUrl("0123456789abcdef0123456789abcdef")
+        assertTrue(cfFromId.isSuccess)
+        assertEquals(
+            "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1/chat/completions",
+            cfFromId.getOrThrow()
+        )
+        assertTrue(resolveCloudflareWorkersAiUrl("YOUR_ACCOUNT_ID").isFailure)
+        assertTrue(resolveCloudflareWorkersAiUrl("http://evil.com/v1").isFailure)
+    }
+
+    @Test
+    fun routineTimeParserBackupRoundTripAndStudyDeckParserWork() {
+        assertEquals(7 to 30, RoutineTaskAlarmReceiver.parseTaskStartTime("07:30 AM"))
+        assertEquals(18 to 45, RoutineTaskAlarmReceiver.parseTaskStartTime("6:45 PM - 7:30 PM"))
+        assertEquals(0 to 15, RoutineTaskAlarmReceiver.parseTaskStartTime("12:15 AM"))
+        assertEquals(21 to 0, RoutineTaskAlarmReceiver.parseTaskStartTime("21:00"))
+        assertEquals(null, RoutineTaskAlarmReceiver.parseTaskStartTime(""))
+
+        val chat = GuruChat(
+            id = "c-pin-1",
+            title = "Optics Notes",
+            updatedAt = 1_750_000_000_000L,
+            messages = listOf(GuruChatMessage(text = "Snell's law", isUser = true)),
+            isPinned = true,
+            subjectTag = "Physics"
+        )
+        val task = RoutineTask(
+            id = "t-1",
+            section = "Morning",
+            title = "Physics PYQs",
+            done = false,
+            timeLabel = "06:30 AM",
+            durationMinutes = 45,
+            reminderEnabled = true
+        )
+        val backupJson = SmartFocusLocalBackup.buildBackupJson(listOf(chat), listOf(task))
+        assertFalse(backupJson.contains("AIza"))
+        val parsed = SmartFocusLocalBackup.parseBackupJson(backupJson).getOrThrow()
+        assertEquals(1, parsed.chats.size)
+        assertTrue(parsed.chats[0].isPinned)
+        assertEquals("Physics", parsed.chats[0].subjectTag)
+        assertEquals(1, parsed.routineTasks.size)
+        assertTrue(parsed.routineTasks[0].reminderEnabled)
+        assertEquals(45, parsed.routineTasks[0].durationMinutes)
+
+        val studyMd = """
+            1. What is the SI unit of force?
+            A) Joule
+            B) Newton
+            C) Watt
+            D) Pascal
+            Answer: B
+
+            - **Inertia**: The tendency of a body to resist changes in its state of motion.
+            - **Momentum**: Product of mass and velocity (p = mv).
+        """.trimIndent()
+        val mcqs = GuruStudyDeckParser.parseMcqs(studyMd)
+        assertEquals(1, mcqs.size)
+        assertEquals(1, mcqs[0].correctIndex)
+        val cards = GuruStudyDeckParser.parseFlashcards(studyMd)
+        assertTrue(cards.size >= 2)
+    }
+
+    @Test
+    fun scannedPdfHeuristicAndWeeklyStudyReportWork() {
+        assertTrue(isLikelyScannedPdfText("", 1))
+        assertTrue(isLikelyScannedPdfText("   12  ", 3))
+        assertFalse(isLikelyScannedPdfText("Newton's laws of motion describe the physical relationship between force and acceleration across inertial reference frames in classical mechanics.", 1))
+
+        val now = 1_796_460_000_000L
+        val logs = listOf(
+            FocusSessionRecord(minutes = 45, status = "Completed", timestamp = now - 60_000L, blockedAppsCount = 3, blockedAttempts = 2),
+            FocusSessionRecord(minutes = 30, status = "Completed", timestamp = now - 86_400_000L, blockedAppsCount = 2, blockedAttempts = 1),
+            FocusSessionRecord(minutes = 90, status = "Completed", timestamp = now - 10 * 86_400_000L, blockedAppsCount = 2, blockedAttempts = 4)
+        )
+        val report = computeWeeklyStudyReport(logs, nowMs = now)
+        assertEquals(7, report.days.size)
+        assertEquals(75, report.totalMinutes)
+        assertEquals(2, report.activeDaysCount)
+        assertEquals(3, report.totalBlockedAttempts)
+        assertEquals(45, report.bestDayMinutes)
+    }
 }

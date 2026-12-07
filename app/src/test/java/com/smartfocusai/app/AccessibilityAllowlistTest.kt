@@ -197,4 +197,55 @@ class AccessibilityAllowlistTest {
             )
         }
     }
+
+    @Test
+    fun strictOfficialSettingsAllowlistRejectsSpoofedPackages() {
+        org.junit.Assert.assertTrue(PackageAllowlistPolicy.isOfficialSettingsPackage("com.android.settings"))
+        org.junit.Assert.assertTrue(PackageAllowlistPolicy.isOfficialSettingsPackage("com.samsung.android.settings"))
+        org.junit.Assert.assertTrue(PackageAllowlistPolicy.isOfficialSettingsPackage("com.miui.securitycenter"))
+        org.junit.Assert.assertTrue(PackageAllowlistPolicy.isOfficialSettingsPackage("com.coloros.safecenter"))
+        org.junit.Assert.assertFalse(PackageAllowlistPolicy.isOfficialSettingsPackage("com.fake.settings.game"))
+        org.junit.Assert.assertFalse(PackageAllowlistPolicy.isOfficialSettingsPackage("com.instagram.settings"))
+        org.junit.Assert.assertFalse(PackageAllowlistPolicy.isOfficialSettingsPackage("com.mysettingsapp.browser"))
+    }
+
+    @Test
+    fun androidPhotoPickerTtsAllowedAndSiblingPrefixSpoofingBlocked() {
+        listOf(
+            "com.android.photopicker",
+            "com.google.android.photopicker",
+            "com.google.android.tts"
+        ).forEach { pkg ->
+            assertEquals(
+                PackageLockAction.ALLOW,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = pkg,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.DEEP_LOCK,
+                    slotPackages = emptySet(),
+                    dynamicEssentialPackages = emptySet(),
+                    launcherPackages = dynamicLaunchers
+                )
+            )
+        }
+
+        // Sibling package without dot boundary must be blocked!
+        listOf(
+            "com.android.dialerfake",
+            "com.google.android.dialerclone",
+            "com.google.android.inputmethodgame"
+        ).forEach { spoof ->
+            assertEquals(
+                PackageLockAction.BLOCK_WITH_SHIELD,
+                PackageAllowlistPolicy.evaluate(
+                    packageName = spoof,
+                    selfPackage = selfPkg,
+                    blockMode = FocusBlockMode.DEEP_LOCK,
+                    slotPackages = emptySet(),
+                    dynamicEssentialPackages = emptySet(),
+                    launcherPackages = dynamicLaunchers
+                )
+            )
+        }
+    }
 }

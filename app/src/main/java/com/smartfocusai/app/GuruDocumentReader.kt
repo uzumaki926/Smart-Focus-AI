@@ -1,7 +1,12 @@
 package com.smartfocusai.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Xml
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -337,3 +342,66 @@ internal fun extractDocxTextFromStream(
         throw Exception(e.message ?: "Failed to read DOCX document.")
     }
 }
+
+/**
+ * Heuristic check for scanned / handwritten image-only PDFs where text extraction yields
+ * fewer than ~25 readable alphanumeric characters per page.
+ */
+internal fun isLikelyScannedPdfText(extractedText: String, pageCount: Int): Boolean {
+    val cleanAlnum = extractedText.count { it.isLetterOrDigit() }
+    if (cleanAlnum == 0) return true
+    val safePages = pageCount.coerceAtLeast(1)
+    return (cleanAlnum / safePages) < 25 && cleanAlnum < 120
+}
+
+/**
+ * Uses Android's built-in `PdfRenderer` (zero extra dependencies) to rasterize up to [maxPages]
+ * of a scanned or handwritten PDF into compressed JPEG images inside app-private storage,
+ * allowing Vision AI models to read notes, diagrams, and equations directly!
+ */
+internal fun renderPdfPagesToVisionImages(
+    context: Context,
+    pdfFile: File,
+    maxPages: Int = 3,
+    maxDimensionPx: Int = 1280
+): List<Pair<String, String>> {
+    if (!pdfFile.exists() || !pdfFile.isFile) return emptyList()
+    val results = mutableListOf<Pair<String, String>>()
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    try {
+        pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(pfd)
+        val total = renderer.pageCount.coerceAtMost(maxPages.coerceIn(1, 5))
+        val outDir = File(context.filesDir, "guru_images").apply { mkdirs() }
+        val stamp = System.currentTimeMillis()
+        for (i in 0 until total) {
+            val page = renderer.openPage(i)
+            var bmp: Bitmap? = null
+            try {
+                val srcW = page.width.coerceAtLeast(1)
+                val srcH = page.height.coerceAtLeast(1)
+                val scale = (maxDimensionPx.toFloat() / maxOf(srcW, srcH).toFloat()).coerceIn(0.4f, 2.2f)
+                val dstW = (srcW * scale).toInt().coerceIn(320, maxDimensionPx)
+                val dstH = (srcH * scale).toInt().coerceIn(320, maxDimensionPx)
+                bmp = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+                Canvas(bmp).drawColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val outFile = File(outDir, "pdf_scan_${stamp}_p${i + 1}.jpg")
+                outFile.outputStream().use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 84, fos)
+                }
+                results.add(outFile.absolutePath to "image/jpeg")
+            } finally {
+                bmp?.recycle()
+                page.close()
+            }
+        }
+    } catch (_: Exception) {
+    } finally {
+        runCatching { renderer?.close() }
+        runCatching { pfd?.close() }
+    }
+    return results
+}
+

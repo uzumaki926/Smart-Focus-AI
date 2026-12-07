@@ -1,5 +1,6 @@
 package com.smartfocusai.app
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -7,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,23 +58,32 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +102,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -165,6 +178,19 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var loadingStage by mutableStateOf("Thinking...")
         private set
+    var streamingReplyText by mutableStateOf("")
+        private set
+    private var activeGenerationJob: kotlinx.coroutines.Job? = null
+    private var activeCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var activeGenerationChatId: String = ""
+
+    var savedCloudflareAccountId by mutableStateOf("")
+        private set
+    var draftCloudflareAccountId by mutableStateOf("")
+
+    var recentWebSearches by mutableStateOf<List<String>>(emptyList())
+        private set
+
     var readingDocument by mutableStateOf(false)
         private set
     var processingImage by mutableStateOf(false)
@@ -208,8 +234,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         loadSavedProviderConfigs()
         viewModelScope.launch(Dispatchers.IO) {
             val loaded = AiTutorStorage.loadChats(appCtx)
+            val savedRecent = runCatching {
+                val arr = org.json.JSONArray(metaPrefs.getString("guru_recent_web_searches", "[]"))
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
+            }.getOrDefault(emptyList())
             withContext(Dispatchers.Main) {
                 chats = loaded
+                recentWebSearches = savedRecent.take(8)
             }
         }
     }
@@ -238,6 +269,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     savedModels[provider.id] = model
                     draftKeys[provider.id] = key
                     draftModels[provider.id] = model
+                    if (provider.id == "cloudflare") {
+                        val cfAcc = obj?.optString("accountId", "").orEmpty().trim()
+                        savedCloudflareAccountId = cfAcc
+                        draftCloudflareAccountId = cfAcc
+                    }
                 }
                 val customObj = root.optJSONObject("custom")
                 if (customObj != null) {
@@ -282,12 +318,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     private fun persistEncryptedConfigs() {
         val json = JSONObject()
         GURU_PROVIDERS.forEach { provider ->
-            json.put(
-                provider.id,
-                JSONObject()
-                    .put("key", savedKeys[provider.id].orEmpty())
-                    .put("model", savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel })
-            )
+            val pObj = JSONObject()
+                .put("key", savedKeys[provider.id].orEmpty())
+                .put("model", savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel })
+            if (provider.id == "cloudflare") {
+                pObj.put("accountId", savedCloudflareAccountId.trim())
+            }
+            json.put(provider.id, pObj)
         }
         json.put(
             "custom",
@@ -315,10 +352,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun isProviderSavedConnected(providerId: String): Boolean {
         val hasKey = !savedKeys[providerId].isNullOrBlank()
         if (!hasKey) return false
-        return if (providerId == "custom") {
-            savedCustomUrl.isNotBlank() && !savedModels["custom"].isNullOrBlank()
-        } else {
-            true
+        return when (providerId) {
+            "custom" -> savedCustomUrl.isNotBlank() && !savedModels["custom"].isNullOrBlank()
+            "cloudflare" -> savedCloudflareAccountId.isNotBlank()
+            else -> true
         }
     }
 
@@ -354,6 +391,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             savedCustomUrl = urlValidation.getOrThrow()
             draftCustomName = savedCustomName
             draftCustomUrl = savedCustomUrl
+        }
+        if (provider.id == "cloudflare") {
+            val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
+            if (cfCheck.isFailure) {
+                providerTestResults["cloudflare"] =
+                    cfCheck.exceptionOrNull()?.message ?: "Enter your Cloudflare Account ID."
+                return false
+            }
+            savedCloudflareAccountId = draftCloudflareAccountId.trim()
+            draftCloudflareAccountId = savedCloudflareAccountId
         }
 
         savedKeys[provider.id] = key
@@ -398,6 +445,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val existing = savedKeys[provider.id].orEmpty()
             val draftChanged = draft != existing ||
                 draftModels[provider.id].orEmpty().trim() != savedModels[provider.id].orEmpty() ||
+                (provider.id == "cloudflare" && draftCloudflareAccountId.trim() != savedCloudflareAccountId) ||
                 (provider.id == "custom" && (draftCustomUrl.trim() != savedCustomUrl || draftCustomName.trim() != savedCustomName))
             if (draft.isNotBlank() && draftChanged) {
                 if (!saveProvider(provider)) {
@@ -420,6 +468,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun deleteProvider(provider: GuruProvider) {
         savedKeys[provider.id] = ""
         draftKeys[provider.id] = ""
+        if (provider.id == "cloudflare") {
+            savedCloudflareAccountId = ""
+            draftCloudflareAccountId = ""
+        }
         if (provider.id == "custom") {
             savedCustomUrl = ""
             draftCustomUrl = ""
@@ -440,19 +492,28 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val model = draftModels[provider.id].orEmpty().trim().ifBlank { provider.defaultModel }
-        val customUrl = if (provider.id == "custom") {
-            val check = validateCustomApiEndpoint(draftCustomUrl)
-            if (check.isFailure) {
-                providerTestResults["custom"] = check.exceptionOrNull()?.message ?: "Invalid URL."
-                return
+        val customUrl = when (provider.id) {
+            "custom" -> {
+                val check = validateCustomApiEndpoint(draftCustomUrl)
+                if (check.isFailure) {
+                    providerTestResults["custom"] = check.exceptionOrNull()?.message ?: "Invalid URL."
+                    return
+                }
+                if (model.isBlank()) {
+                    providerTestResults["custom"] = "Custom Model ID is required."
+                    return
+                }
+                check.getOrThrow()
             }
-            if (model.isBlank()) {
-                providerTestResults["custom"] = "Custom Model ID is required."
-                return
+            "cloudflare" -> {
+                val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
+                if (cfCheck.isFailure) {
+                    providerTestResults["cloudflare"] = cfCheck.exceptionOrNull()?.message ?: "Invalid Cloudflare Account ID."
+                    return
+                }
+                draftCloudflareAccountId.trim()
             }
-            check.getOrThrow()
-        } else {
-            ""
+            else -> ""
         }
 
         providerTesting[provider.id] = true
@@ -593,14 +654,33 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         readingDocument = true
         statusMessage = ""
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO) {
                 var savedFile: File? = null
                 try {
                     val docName = getGuruDocumentName(appCtx, uri)
                     val file = saveGuruDocument(appCtx, uri)
                     savedFile = file
-                    val text = extractGuruDocumentText(appCtx, file, mimeType)
-                    Result.success(docName to text)
+                    val isPdf = mimeType.contains("pdf", ignoreCase = true) ||
+                        file.extension.equals("pdf", true) ||
+                        docName.endsWith(".pdf", ignoreCase = true)
+                    val extractedResult = runCatching { extractGuruDocumentText(appCtx, file, mimeType) }
+                    val extracted = extractedResult.getOrNull()
+                    val isScanned = isPdf && (extracted == null || isLikelyScannedPdfText(extracted, 1))
+                    if (isScanned) {
+                        val renderedPages = renderPdfPagesToVisionImages(appCtx, file, maxPages = 3)
+                        if (renderedPages.isNotEmpty()) {
+                            Result.success(Triple(docName, null as String?, renderedPages))
+                        } else {
+                            Result.failure(
+                                extractedResult.exceptionOrNull()
+                                    ?: Exception("Scanned PDF detected, could not render pages.")
+                            )
+                        }
+                    } else if (extracted != null) {
+                        Result.success(Triple(docName, extracted, emptyList<Pair<String, String>>()))
+                    } else {
+                        Result.failure(extractedResult.exceptionOrNull() ?: Exception("Could not read document."))
+                    }
                 } catch (e: Exception) {
                     Result.failure(e)
                 } finally {
@@ -608,13 +688,22 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             readingDocument = false
-            if (result.isSuccess) {
-                val (docName, extracted) = result.getOrThrow()
-                clearPendingImage(deleteIfUnused = true)
-                selectedDocumentName = docName
-                selectedDocumentText = extracted
+            if (outcome.isSuccess) {
+                val (docName, extracted, renderedPages) = outcome.getOrThrow()
+                if (renderedPages.isNotEmpty()) {
+                    clearPendingImage(deleteIfUnused = true)
+                    selectedDocumentName = null
+                    selectedDocumentText = null
+                    selectedImagePaths = renderedPages.map { it.first }.take(MAX_CHAT_ATTACHED_IMAGES)
+                    selectedImageMime = "image/jpeg"
+                    statusMessage = "Scanned/handwritten PDF detected ($docName) — converted first ${renderedPages.size} page(s) to images for Vision AI!"
+                } else {
+                    clearPendingImage(deleteIfUnused = true)
+                    selectedDocumentName = docName
+                    selectedDocumentText = extracted
+                }
             } else {
-                statusMessage = result.exceptionOrNull()?.message ?: "Could not read document."
+                statusMessage = outcome.exceptionOrNull()?.message ?: "Could not read document."
             }
         }
     }
@@ -672,9 +761,113 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         if (removed != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteImagesForChat(appCtx, removed, remaining)
+                AiTutorStorage.deleteAttachmentsForChat(appCtx, removed, remaining)
             }
         }
+    }
+
+    fun togglePinChat(chatId: String) {
+        val updated = chats.map { c ->
+            if (c.id == chatId) c.copy(isPinned = !c.isPinned) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    fun renameChat(chatId: String, newTitle: String) {
+        val clean = newTitle.trim().take(80)
+        if (clean.isEmpty()) return
+        val updated = chats.map { c ->
+            if (c.id == chatId) c.copy(title = clean) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    fun setChatSubjectTag(chatId: String, tag: String) {
+        val clean = tag.trim().take(24)
+        val updated = chats.map { c ->
+            if (c.id == chatId) c.copy(subjectTag = clean) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    fun mergeRestoredChats(restored: List<GuruChat>): Int {
+        if (restored.isEmpty()) return 0
+        val byId = LinkedHashMap<String, GuruChat>()
+        chats.forEach { byId[it.id] = it }
+        var added = 0
+        restored.forEach { c ->
+            if (!byId.containsKey(c.id)) {
+                byId[c.id] = c
+                added++
+            }
+        }
+        if (added > 0) {
+            val merged = byId.values.sortedByDescending { it.updatedAt }
+            updateAndPersistChats(merged)
+        }
+        return added
+    }
+
+    fun stopGenerating() {
+        if (!loading) return
+        activeCancelFlag.set(true)
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
+        val partial = streamingReplyText.trim()
+        val chatId = activeGenerationChatId
+        if (partial.isNotEmpty() && chatId.isNotEmpty()) {
+            val latest = chats.firstOrNull { it.id == chatId }
+            if (latest != null) {
+                val stoppedMsg = GuruChatMessage(
+                    text = "$partial\n\n*(Stopped)*",
+                    isUser = false
+                )
+                val finalChat = latest.copy(
+                    updatedAt = System.currentTimeMillis(),
+                    messages = latest.messages + stoppedMsg
+                )
+                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == chatId })
+            }
+        }
+        streamingReplyText = ""
+        activeGenerationChatId = ""
+        loading = false
+        loadingStage = "Thinking..."
+        statusMessage = if (partial.isNotEmpty()) "Stopped — partial reply kept." else "Generation stopped."
+    }
+
+    fun clearRecentWebSearches() {
+        recentWebSearches = emptyList()
+        metaPrefs.edit().putString("guru_recent_web_searches", "[]").apply()
+    }
+
+    private fun recordRecentWebSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val next = (listOf(clean) + recentWebSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+        recentWebSearches = next
+        val arr = org.json.JSONArray()
+        next.forEach { arr.put(it) }
+        metaPrefs.edit().putString("guru_recent_web_searches", arr.toString()).apply()
+    }
+
+    fun summarizeCurrentWebResultsInChat() {
+        val q = webQuery.trim()
+        if (webResults.isEmpty() && webVideos.isEmpty()) return
+        val digest = buildString {
+            append("Summarize these live web search results clearly for studying about \"$q\" with key bullet takeaways and citations:\n\n")
+            webResults.take(5).forEachIndexed { idx, s ->
+                append("${idx + 1}. ${s.title} (${s.url}): ${s.snippet.take(260)}\n")
+            }
+            if (webVideos.isNotEmpty()) {
+                append("\nStudy Videos found:\n")
+                webVideos.take(3).forEach { v ->
+                    append("- ${v.title} (${v.platform} · ${v.url})\n")
+                }
+            }
+        }
+        createNewChat(initialInput = digest.take(2400))
+        sendMessage()
     }
 
     fun toggleAutoWebSearch(enabled: Boolean) {
@@ -727,6 +920,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun performWebSearch(queryText: String) {
         val trimmed = queryText.trim()
         if (trimmed.isEmpty() || webSearching) return
+        webQuery = trimmed
+        recordRecentWebSearch(trimmed)
         webSearching = true
         webError = ""
         webResults = emptyList()
@@ -840,7 +1035,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val apiKey = savedKeys[effectiveProvider.id].orEmpty()
         val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
-        val customEndpoint = savedCustomUrl
+        val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
             effectiveQuestion,
@@ -971,7 +1166,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 shouldAutoWeb -> "$stageName · searching web..."
                 else -> "$stageName is thinking..."
             }
-            viewModelScope.launch {
+            val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+            activeCancelFlag = cancelFlag
+            activeGenerationChatId = targetChatId
+            streamingReplyText = ""
+            activeGenerationJob = viewModelScope.launch {
                 val directOutcome = executeDirectGoogleTurn(
                     conversation = updatedMessages,
                     userQuestion = effectiveQuestion,
@@ -983,8 +1182,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     wantsPdf = wantsPdf,
                     wantsSlides = wantsSlides,
                     docName = docName,
-                    docText = docText
+                    docText = docText,
+                    cancelFlag = cancelFlag
                 )
+                if (cancelFlag.get()) return@launch
 
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
                 if (directOutcome.isSuccess && latestChat != null) {
@@ -998,6 +1199,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     statusMessage = directOutcome.exceptionOrNull()?.message
                         ?: "Could not reach AI right now. Internet check karke retry karein."
                 }
+                streamingReplyText = ""
+                activeGenerationChatId = ""
+                activeGenerationJob = null
                 loading = false
                 loadingStage = "Thinking..."
             }
@@ -1009,7 +1213,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             shouldAutoWeb -> "${effectiveProvider.name} · searching web..."
             else -> "${effectiveProvider.name} is thinking..."
         }
-        viewModelScope.launch {
+        val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        activeCancelFlag = cancelFlag
+        activeGenerationChatId = targetChatId
+        streamingReplyText = ""
+        activeGenerationJob = viewModelScope.launch {
             val outcome = executeEnrichedAiTurn(
                 providerId = effectiveProvider.id,
                 apiKey = apiKey,
@@ -1023,8 +1231,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 fetchRealImages = shouldAttachWebImages,
                 wantsVideos = wantsVideos,
                 wantsPdf = wantsPdf,
-                wantsSlides = wantsSlides
+                wantsSlides = wantsSlides,
+                cancelFlag = cancelFlag
             )
+            if (cancelFlag.get()) return@launch
+            streamingReplyText = ""
+            activeGenerationChatId = ""
+            activeGenerationJob = null
             val latestChat = chats.firstOrNull { it.id == targetChatId }
             if (outcome.isSuccess && latestChat != null) {
                 val finalChat = latestChat.copy(
@@ -1143,7 +1356,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         fetchRealImages: Boolean,
         wantsVideos: Boolean,
         wantsPdf: Boolean,
-        wantsSlides: Boolean
+        wantsSlides: Boolean,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
     ): Result<GuruChatMessage> {
         var webContext = ""
         var webSources = emptyList<GuruWebSource>()
@@ -1197,7 +1411,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 messages = conversation,
                 customApiUrl = customEndpoint,
                 webSearchContext = webContext,
-                videoSearchContext = videoContext
+                videoSearchContext = videoContext,
+                onPartialText = { partial ->
+                    if (!cancelFlag.get()) {
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (!cancelFlag.get() && loading) {
+                                streamingReplyText = partial
+                            }
+                        }
+                    }
+                },
+                isCancelled = { cancelFlag.get() }
             )
         }
         if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
@@ -1325,7 +1549,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         wantsPdf: Boolean,
         wantsSlides: Boolean,
         docName: String? = null,
-        docText: String? = null
+        docText: String? = null,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
     ): Result<Pair<GuruChatMessage, Boolean>> {
         val (activePersona, activeLabel) = resolveActivePersonaAndLabel()
 
@@ -1358,7 +1583,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 documentText = docText,
                 persona = activePersona,
                 customEngineLabel = activeLabel,
-                videoResults = fetchedVideos
+                videoResults = fetchedVideos,
+                onPartialText = { partial ->
+                    if (!cancelFlag.get()) {
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (!cancelFlag.get() && loading) {
+                                streamingReplyText = partial
+                            }
+                        }
+                    }
+                },
+                isCancelled = { cancelFlag.get() }
             )
         }
         if (directRes.isFailure) {
@@ -1565,7 +1800,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val apiKey = savedKeys[effectiveProvider.id].orEmpty()
         val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
-        val customEndpoint = savedCustomUrl
+        val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
         val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
         val shouldAttachWebImages = autoWebImagesEnabled
@@ -1691,6 +1926,171 @@ fun AiTutorPage(
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
     var showProviderMenu by remember { mutableStateOf(false) }
+
+    // Read Aloud (TextToSpeech) state with clean auto-dispose & Hindi/English auto-locale detection
+    var speakingMessageKey by remember { mutableStateOf<String?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val ttsEngine = remember(context.applicationContext) {
+        var instance: TextToSpeech? = null
+        instance = TextToSpeech(context.applicationContext) { status ->
+            ttsReady = (status == TextToSpeech.SUCCESS)
+        }
+        instance
+    }
+    DisposableEffect(ttsEngine) {
+        onDispose {
+            runCatching { ttsEngine.stop() }
+            runCatching { ttsEngine.shutdown() }
+        }
+    }
+    val toggleSpeakMessage: (String, String) -> Unit = { key, rawMarkdown ->
+        if (speakingMessageKey == key) {
+            runCatching { ttsEngine.stop() }
+            speakingMessageKey = null
+        } else if (!ttsReady) {
+            Toast.makeText(context, "Voice engine initializing… try again in a second.", Toast.LENGTH_SHORT).show()
+        } else {
+            val plain = GuruMathAndMarkdown.toCleanPlainText(rawMarkdown).take(3800)
+            if (plain.isNotBlank()) {
+                val hasDevanagari = plain.any { it in '\u0900'..'\u097F' }
+                val targetLocale = if (hasDevanagari) java.util.Locale.forLanguageTag("hi-IN") else java.util.Locale.US
+                runCatching {
+                    val avail = ttsEngine.isLanguageAvailable(targetLocale)
+                    if (avail >= TextToSpeech.LANG_AVAILABLE) ttsEngine.language = targetLocale
+                }
+                ttsEngine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        uiScope.launch(Dispatchers.Main) {
+                            if (speakingMessageKey == key) speakingMessageKey = null
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        uiScope.launch(Dispatchers.Main) {
+                            if (speakingMessageKey == key) speakingMessageKey = null
+                        }
+                    }
+                })
+                speakingMessageKey = key
+                runCatching {
+                    ttsEngine.stop()
+                    ttsEngine.speak(plain, TextToSpeech.QUEUE_FLUSH, null, key)
+                }.onFailure {
+                    speakingMessageKey = null
+                    Toast.makeText(context, "Could not start Read Aloud.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    // Voice Input (Mic) via Android system Speech Recognizer (no RECORD_AUDIO permission needed!)
+    val voiceInputLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                val merged = if (vm.messageInput.isBlank()) spoken else "${vm.messageInput.trimEnd()} $spoken"
+                vm.updateMessageInputClamped(merged)
+            }
+        }
+    }
+    val launchVoiceInput: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your question or doubt...")
+        }
+        val resolvedPkg = runCatching {
+            context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+        }.getOrNull()
+        if (FocusSessionStore.isFocusScreenLocked(context)) {
+            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+            FocusSessionStore.markAllowedExternalLaunch(packageName = resolvedPkg)
+        }
+        runCatching { voiceInputLauncher.launch(intent) }.onFailure {
+            Toast.makeText(context, "Voice input app not available on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Interactive Study Deck (MCQ Quiz + Flashcards) dialog state
+    var studyDeckSource by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val activeStudyDeck = studyDeckSource
+    if (activeStudyDeck != null) {
+        InteractiveStudyDeckDialog(
+            sourceMarkdown = activeStudyDeck.second,
+            topicHint = activeStudyDeck.first,
+            onDismiss = { studyDeckSource = null },
+            onAskAiForQuiz = { quizPrompt ->
+                studyDeckSource = null
+                vm.quickSendFollowUp(quizPrompt)
+            }
+        )
+    }
+
+    // Local Backup Export / Import (SAF — JSON excludes all API keys & secrets!)
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = SmartFocusLocalBackup.buildBackupJson(
+                            chats = vm.chats,
+                            routineTasks = loadSavedRoutineTasks(context)
+                        )
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: throw Exception("Could not write backup file.")
+                    }
+                }
+                Toast.makeText(
+                    context,
+                    if (res.isSuccess) "Backup exported (${vm.chats.size} chats + routine, no API keys)."
+                    else "Export failed: ${res.exceptionOrNull()?.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: throw Exception("Could not read backup file.")
+                        val payload = SmartFocusLocalBackup.parseBackupJson(raw).getOrThrow()
+                        val tasksAdded = mergeRestoredRoutineTasks(context, payload.routineTasks)
+                        payload.chats to tasksAdded
+                    }
+                }
+                if (res.isSuccess) {
+                    val (restoredChats, tasksAdded) = res.getOrThrow()
+                    val chatsAdded = vm.mergeRestoredChats(restoredChats)
+                    Toast.makeText(
+                        context,
+                        "Backup merged: +$chatsAdded chat(s), +$tasksAdded routine task(s).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Import failed: ${res.exceptionOrNull()?.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
 
     val oauthNonce = MainActivity.oauthCallbackNonce
     LaunchedEffect(oauthNonce) {
@@ -1926,7 +2326,6 @@ fun AiTutorPage(
                 Text(
                     text = when (vm.screen) {
                         "settings" -> "AI Providers & Keys"
-                        "documents" -> "Read Documents"
                         "web_search" -> "Web Search"
                         "connectors" -> "Connectors & Cloud"
                         "history" -> "Chat History"
@@ -2734,127 +3133,6 @@ fun AiTutorPage(
                 }
             }
 
-            "documents" -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp)
-                ) {
-                    item {
-                        Surface(
-                            color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .background(FocusPalette.Pink.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink, modifier = Modifier.size(22.dp))
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column {
-                                        Text("Upload Study Document", color = FocusPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                        Text("PDF, DOCX, or TXT · up to 15 MB", color = FocusPalette.TextMuted, fontSize = 12.sp)
-                                    }
-                                }
-
-                                Button(
-                                    onClick = {
-                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                        FocusSessionStore.markAllowedExternalLaunch()
-                                        documentLauncher.launch(
-                                            arrayOf(
-                                                "application/pdf",
-                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                                "text/plain"
-                                            )
-                                        )
-                                    },
-                                    enabled = !vm.readingDocument && !vm.loading,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (vm.readingDocument) "Reading document..." else "Choose Document",
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (vm.readingDocument) {
-                        item {
-                            LoadingPill("Extracting document text...", accent)
-                        }
-                    }
-
-                    if (vm.statusMessage.isNotBlank()) {
-                        item { ErrorBanner(vm.statusMessage) }
-                    }
-
-                    if (!vm.selectedDocumentName.isNullOrBlank() && !vm.selectedDocumentText.isNullOrBlank()) {
-                        item {
-                            Surface(
-                                color = FocusPalette.Surface,
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Emerald, modifier = Modifier.size(22.dp))
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Ready for AI Tutor", color = FocusPalette.Emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            Text(
-                                                text = vm.selectedDocumentName.orEmpty(),
-                                                color = FocusPalette.TextPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${vm.selectedDocumentText.orEmpty().length} characters extracted",
-                                                color = FocusPalette.TextMuted,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-
-                                    Button(
-                                        onClick = { vm.createNewChat(keepDocument = true) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Ask AI About This Document", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             "web_search" -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -2920,6 +3198,69 @@ fun AiTutorPage(
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Videos", color = FocusPalette.Rose, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+
+                                if (vm.recentWebSearches.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Recent searches",
+                                            color = FocusPalette.TextMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Clear",
+                                            color = FocusPalette.Rose,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clickable { vm.clearRecentWebSearches() }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        vm.recentWebSearches.forEach { recentQ ->
+                                            Surface(
+                                                color = FocusPalette.CardSoft,
+                                                shape = RoundedCornerShape(999.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.Border),
+                                                modifier = Modifier.clickable { vm.performWebSearch(recentQ) }
+                                            ) {
+                                                Text(
+                                                    text = recentQ.take(28),
+                                                    color = FocusPalette.TextSecondary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if ((vm.webResults.isNotEmpty() || vm.webVideos.isNotEmpty()) && !vm.webSearching) {
+                                    OutlinedButton(
+                                        onClick = { vm.summarizeCurrentWebResultsInChat() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Ask AI Tutor to Summarize These Results",
+                                            color = accent,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
 
@@ -3075,6 +3416,114 @@ fun AiTutorPage(
             }
 
             "history" -> {
+                var historyQuery by remember { mutableStateOf("") }
+                var selectedFilter by remember { mutableStateOf("All") }
+                var editingChat by remember { mutableStateOf<GuruChat?>(null) }
+                var renameDraft by remember { mutableStateOf("") }
+                var tagDraft by remember { mutableStateOf("") }
+
+                val presetSubjects = listOf("Physics", "Math", "Chemistry", "Biology", "CS", "English", "History")
+                val usedTags = remember(vm.chats) {
+                    vm.chats.mapNotNull { it.subjectTag.trim().takeIf { t -> t.isNotEmpty() } }.distinct().sorted()
+                }
+                val filterChips = remember(usedTags) {
+                    buildList {
+                        add("All")
+                        add("Pinned")
+                        usedTags.forEach { if (it !in this) add(it) }
+                    }
+                }
+                val filteredChats = remember(vm.chats, historyQuery, selectedFilter) {
+                    val q = historyQuery.trim().lowercase()
+                    vm.chats
+                        .filter { c ->
+                            val matchesFilter = when (selectedFilter) {
+                                "All" -> true
+                                "Pinned" -> c.isPinned
+                                else -> c.subjectTag.equals(selectedFilter, ignoreCase = true)
+                            }
+                            val matchesSearch = q.isEmpty() ||
+                                c.title.lowercase().contains(q) ||
+                                c.subjectTag.lowercase().contains(q) ||
+                                c.messages.any { m -> m.text.lowercase().contains(q) }
+                            matchesFilter && matchesSearch
+                        }
+                        .sortedWith(compareByDescending<GuruChat> { it.isPinned }.thenByDescending { it.updatedAt })
+                }
+
+                val activeEdit = editingChat
+                if (activeEdit != null) {
+                    AlertDialog(
+                        onDismissRequest = { editingChat = null },
+                        containerColor = FocusPalette.Card,
+                        title = {
+                            Text("Rename & Tag Chat", color = FocusPalette.TextPrimary, fontWeight = FontWeight.ExtraBold)
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = renameDraft,
+                                    onValueChange = { renameDraft = it.take(80) },
+                                    label = { Text("Chat title") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = tutorTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = tagDraft,
+                                    onValueChange = { tagDraft = it.take(24) },
+                                    label = { Text("Subject tag (optional)") },
+                                    placeholder = { Text("e.g. Physics, Math, Coding") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = tutorTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    presetSubjects.forEach { subj ->
+                                        val isSel = tagDraft.equals(subj, ignoreCase = true)
+                                        Surface(
+                                            color = if (isSel) accent.copy(alpha = 0.18f) else FocusPalette.CardSoft,
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, if (isSel) accent else FocusPalette.Border),
+                                            modifier = Modifier.clickable { tagDraft = if (isSel) "" else subj }
+                                        ) {
+                                            Text(
+                                                text = subj,
+                                                color = if (isSel) accent else FocusPalette.TextSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    vm.renameChat(activeEdit.id, renameDraft)
+                                    vm.setChatSubjectTag(activeEdit.id, tagDraft)
+                                    editingChat = null
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White)
+                            ) { Text("Save", fontWeight = FontWeight.Bold) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { editingChat = null }) {
+                                Text("Cancel", color = FocusPalette.TextMuted)
+                            }
+                        }
+                    )
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -3084,7 +3533,7 @@ fun AiTutorPage(
                         Button(
                             onClick = { vm.createNewChat() },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -3092,17 +3541,75 @@ fun AiTutorPage(
                             Text("New Chat", fontWeight = FontWeight.Bold)
                         }
                     }
-                    if (vm.chats.isEmpty()) {
+                    if (vm.chats.isNotEmpty()) {
                         item {
-                            Text("No saved chats yet.", color = FocusPalette.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                            OutlinedTextField(
+                                value = historyQuery,
+                                onValueChange = { historyQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                placeholder = { Text("Search chats, messages, or subject tags...") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = FocusPalette.TextMuted, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = if (historyQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { historyQuery = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear search", tint = FocusPalette.TextMuted, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                } else null,
+                                colors = tutorTextFieldColors()
+                            )
+                        }
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                filterChips.forEach { chip ->
+                                    val selected = selectedFilter == chip
+                                    Surface(
+                                        color = if (selected) accent else FocusPalette.CardSoft,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, if (selected) accent else FocusPalette.Border),
+                                        modifier = Modifier.clickable { selectedFilter = chip }
+                                    ) {
+                                        Text(
+                                            text = chip,
+                                            color = if (selected) Color.White else FocusPalette.TextSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (filteredChats.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (vm.chats.isEmpty()) "No saved chats yet." else "No chats match \"$historyQuery\" ($selectedFilter).",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(16.dp)
+                            )
                         }
                     } else {
-                        items(vm.chats, key = { it.id }) { chat ->
+                        items(filteredChats, key = { it.id }) { chat ->
                             ChatSummaryRow(
                                 chat = chat,
                                 accent = accent,
                                 onOpen = { vm.openExistingChat(chat.id) },
-                                onDelete = { chatToDelete = chat }
+                                onDelete = { chatToDelete = chat },
+                                onTogglePin = { vm.togglePinChat(chat.id) },
+                                onEditMeta = {
+                                    editingChat = chat
+                                    renameDraft = chat.title
+                                    tagDraft = chat.subjectTag
+                                }
                             )
                         }
                     }
@@ -3231,9 +3738,9 @@ fun AiTutorPage(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Suggested: Groq · OpenRouter · Gemini",
+                                        text = "Suggested: Groq · Cerebras · Cloudflare · Gemini",
                                         color = FocusPalette.TextPrimary,
-                                        fontSize = 13.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
@@ -3245,11 +3752,102 @@ fun AiTutorPage(
                                     )
                                 }
                                 Text(
-                                    text = "Use any one free API key for fast, accurate answers & image/PDF reading. Without a key, replies may be missing or inaccurate.\nसही और अच्छे जवाब के लिए Groq, OpenRouter या Gemini की API Key लगाएँ।",
+                                    text = "Use any one free API key (Gemini, Groq, Cerebras, Mistral, Cloudflare Workers AI 10K Neurons/day, or OpenRouter :free) for fast streaming answers & photo/scanned-PDF reading.\nसही और तेज़ जवाब के लिए ऊपर किसी भी प्रोवाइडर की फ्री API Key लगाएँ।",
                                     color = FocusPalette.TextSecondary,
                                     fontSize = 11.2.sp,
                                     lineHeight = 16.sp
                                 )
+                            }
+                        }
+                    }
+
+                    // Keystore plaintext fallback security warning banner (shown ONLY if OEM Keystore failed)
+                    if (SecurePrefs.isUsingPlaintextFallback(context)) {
+                        item {
+                            Surface(
+                                color = FocusPalette.Amber.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(Icons.Default.Warning, contentDescription = "Security notice", tint = FocusPalette.Amber, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Device Keystore returned an error when saving ${SecurePrefs.plaintextFallbackKeyCount(context)} key(s), so app-private fallback storage is active. Avoid sharing device backups; keys automatically re-encrypt once Keystore recovers.",
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 11.3.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Appearance & 1-Tap Local Backup (JSON, API keys excluded)
+                    item {
+                        Surface(
+                            color = FocusPalette.Card,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Appearance & Local Backup", color = FocusPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Exports chats & routine tasks as JSON (no API keys).", color = FocusPalette.TextMuted, fontSize = 10.8.sp)
+                                    }
+                                    BotanicalThemeTogglePill(compact = false)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (FocusSessionStore.isFocusScreenLocked(context)) {
+                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                                FocusSessionStore.markAllowedExternalLaunch()
+                                            }
+                                            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+                                            backupExportLauncher.launch("smart_focus_backup_$stamp.json")
+                                        },
+                                        shape = RoundedCornerShape(11.dp),
+                                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Export JSON", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (FocusSessionStore.isFocusScreenLocked(context)) {
+                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                                FocusSessionStore.markAllowedExternalLaunch()
+                                            }
+                                            backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        shape = RoundedCornerShape(11.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Upload, contentDescription = null, tint = FocusPalette.TextPrimary, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Import / Merge", color = FocusPalette.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -3482,6 +4080,26 @@ fun AiTutorPage(
 
                                 if (expanded) {
                                     HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.65f))
+
+                                    if (provider.id == "cloudflare") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text("Cloudflare Account ID (32-char hex)", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            OutlinedTextField(
+                                                value = vm.draftCloudflareAccountId,
+                                                onValueChange = { vm.draftCloudflareAccountId = it.trim() },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                placeholder = { Text("Paste Account ID or full Workers AI URL", fontSize = 13.sp) },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = tutorTextFieldColors()
+                                            )
+                                            Text(
+                                                text = "Free tier: 10,000 Neurons/day · Create token with Account → Workers AI → Read.",
+                                                color = FocusPalette.TextMuted,
+                                                fontSize = 10.8.sp
+                                            )
+                                        }
+                                    }
 
                                     if (provider.id == "custom") {
                                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -4191,7 +4809,15 @@ fun AiTutorPage(
                                         onUploadFileToDrive = uploadFileToDriveAction,
                                         onUploadRemoteImageToDrive = uploadRemoteImageToDriveAction,
                                         onRegenerate = { vm.regenerateLastResponse(currentChat) },
-                                        onQuickFollowUp = { followUp -> vm.quickSendFollowUp(followUp) }
+                                        onQuickFollowUp = { followUp -> vm.quickSendFollowUp(followUp) },
+                                        isSpeaking = speakingMessageKey == "${currentChat.id}_$index",
+                                        onToggleSpeak = { toggleSpeakMessage("${currentChat.id}_$index", message.text) },
+                                        onOpenStudyDeck = {
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(60)
+                                                ?: currentChat.title
+                                            studyDeckSource = hint to message.text
+                                        }
                                     )
                                 }
                             }
@@ -4201,9 +4827,41 @@ fun AiTutorPage(
                             item { LoadingPill("Optimizing photo...", accent) }
                         }
                         if (vm.readingDocument) {
-                            item { LoadingPill("Reading document...", FocusPalette.Pink) }
+                            item { LoadingPill("Reading document (auto Vision scan for image PDFs)...", FocusPalette.Pink) }
                         }
-                        if (vm.loading) {
+                        if (vm.loading && vm.streamingReplyText.isNotBlank()) {
+                            item(key = "live_streaming_preview") {
+                                Surface(
+                                    color = FocusPalette.Card,
+                                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 2.dp,
+                                                color = accent
+                                            )
+                                            Text(
+                                                text = "Streaming live…",
+                                                color = accent,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        GuruMarkdownText(text = vm.streamingReplyText, accent = accent)
+                                    }
+                                }
+                            }
+                        } else if (vm.loading) {
                             item { LoadingPill(vm.loadingStage, accent) }
                         }
                     }
@@ -4749,23 +5407,57 @@ fun AiTutorPage(
                             )
                         }
 
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(2.dp))
 
-                        IconButton(
-                            onClick = { vm.sendMessage() },
-                            enabled = canSend,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(
-                                    when {
-                                        !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
-                                        vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
-                                        else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
-                                    },
-                                    CircleShape
+                        if (!vm.loading) {
+                            IconButton(
+                                onClick = launchVoiceInput,
+                                enabled = !vm.readingDocument && !vm.processingImage,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = "Voice input",
+                                    tint = FocusPalette.TextMuted,
+                                    modifier = Modifier.size(19.dp)
                                 )
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        if (vm.loading) {
+                            IconButton(
+                                onClick = { vm.stopGenerating() },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Terracotta)),
+                                        CircleShape
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "Stop generating",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { vm.sendMessage() },
+                                enabled = canSend,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        when {
+                                            !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
+                                            vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
+                                            else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
+                                        },
+                                        CircleShape
+                                    )
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -4912,7 +5604,10 @@ private fun AssistantMessageBubble(
     onUploadFileToDrive: (File, String, String) -> Unit,
     onUploadRemoteImageToDrive: (GuruWebImage) -> Unit,
     onRegenerate: () -> Unit,
-    onQuickFollowUp: (String) -> Unit = {}
+    onQuickFollowUp: (String) -> Unit = {},
+    isSpeaking: Boolean = false,
+    onToggleSpeak: () -> Unit = {},
+    onOpenStudyDeck: () -> Unit = {}
 ) {
     // Calm Botanical Studio editorial assistant card with crisp sage hairline, clean Markdown,
     // Unicode math, real web diagrams, generated images, inline PDF/Slides exports & Drive/Keep actions.
@@ -5062,13 +5757,30 @@ private fun AssistantMessageBubble(
             )
         }
 
-        // 7. Minimal ChatGPT-style footer: Copy · Regenerate · discreet ⋮ menu (PDF/Slides/Keep/Drive tucked inside)
+        // 7. Clean editorial footer: Copy · Listen (TTS) · Quiz/Cards · Regenerate · discreet ⋮ menu
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 2.dp)
         ) {
             MiniActionChip(icon = Icons.Default.ContentCopy, label = "Copy", tint = FocusPalette.TextSecondary, onClick = onCopy)
+            MiniActionChip(
+                icon = if (isSpeaking) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                label = if (isSpeaking) "Stop" else "Listen",
+                tint = if (isSpeaking) FocusPalette.Rose else FocusPalette.TextSecondary,
+                onClick = onToggleSpeak
+            )
+            if (message.text.length >= 120) {
+                MiniActionChip(
+                    icon = Icons.Default.Quiz,
+                    label = "Quiz/Cards",
+                    tint = FocusPalette.Coral,
+                    onClick = onOpenStudyDeck
+                )
+            }
             if (isLastMessage && !isLoading) {
                 MiniActionChip(icon = Icons.Default.Refresh, label = "Regenerate", tint = FocusPalette.TextSecondary, onClick = onRegenerate)
             }
@@ -5208,12 +5920,17 @@ private fun ChatSummaryRow(
     chat: GuruChat,
     accent: Color,
     onOpen: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onTogglePin: (() -> Unit)? = null,
+    onEditMeta: (() -> Unit)? = null
 ) {
     Surface(
-        color = FocusPalette.Surface,
+        color = FocusPalette.Card,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, FocusPalette.Border),
+        border = BorderStroke(
+            1.dp,
+            if (chat.isPinned) FocusPalette.Marigold.copy(alpha = 0.65f) else FocusPalette.Border
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen)
@@ -5225,29 +5942,77 @@ private fun ChatSummaryRow(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                    .background(
+                        (if (chat.isPinned) FocusPalette.Marigold else accent).copy(alpha = 0.16f),
+                        RoundedCornerShape(10.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                Icon(
+                    imageVector = if (chat.isPinned) Icons.Default.PushPin else Icons.AutoMirrored.Filled.Send,
+                    contentDescription = null,
+                    tint = if (chat.isPinned) FocusPalette.MarigoldDeep else accent,
+                    modifier = Modifier.size(15.dp)
+                )
             }
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = chat.title.ifBlank { "Untitled" },
-                    color = FocusPalette.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = chat.title.ifBlank { "Untitled" },
+                        color = FocusPalette.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = if (chat.isPinned) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (chat.subjectTag.isNotBlank()) {
+                        Surface(
+                            color = accent.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = chat.subjectTag,
+                                color = accent,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "${chat.messages.size} messages · ${formatRelativeTimestamp(chat.updatedAt)}",
                     color = FocusPalette.TextMuted,
                     fontSize = 11.sp
                 )
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete Chat", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
+            if (onTogglePin != null) {
+                IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = if (chat.isPinned) "Unpin chat" else "Pin chat",
+                        tint = if (chat.isPinned) FocusPalette.MarigoldDeep else FocusPalette.TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (onEditMeta != null) {
+                IconButton(onClick = onEditMeta, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Rename or tag chat",
+                        tint = FocusPalette.TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete Chat", tint = FocusPalette.Rose, modifier = Modifier.size(17.dp))
             }
         }
     }

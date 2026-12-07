@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -21,6 +22,14 @@ import android.telecom.TelecomManager
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+
+/** Live health status of Smart Focus AI's Accessibility shield (detects OEM background kills). */
+internal enum class AccessibilityHealth {
+    ACTIVE,
+    KILLED_BY_SYSTEM,
+    DISABLED
+}
 
 /**
  * Outcome of evaluating a foreground window during an active Focus session.
@@ -54,12 +63,42 @@ internal object PackageAllowlistPolicy {
         "com.samsung.android.permissioncontroller",
         "com.android.documentsui",
         "com.google.android.documentsui",
+        "com.android.photopicker",
+        "com.google.android.photopicker",
         "com.android.providers.media.module",
         "com.google.android.providers.media.module",
         "com.android.intentresolver",
         "com.google.android.intentresolver",
+        "com.google.android.tts",
+        "com.google.android.as",
+        "com.samsung.android.biometrics.app.setting",
         "com.huawei.android.internal.app"
     )
+
+    /** Strict OEM Settings & permission-manager packages allowed ONLY during explicit permission setup. */
+    private val officialOemSettingsPackages = setOf(
+        "com.android.settings",
+        "com.samsung.android.settings",
+        "com.miui.securitycenter",
+        "com.miui.permcenter",
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+        "com.oppo.safe",
+        "com.iqoo.secure",
+        "com.vivo.permissionmanager",
+        "com.huawei.systemmanager",
+        "com.hihonor.systemmanager",
+        "com.asus.mobilemanager",
+        "com.transsion.phonemaster",
+        "com.oneplus.security"
+    )
+
+    fun isOfficialSettingsPackage(packageName: String): Boolean =
+        packageName.trim() in officialOemSettingsPackages
+
+    /** Matches exact package or true dot-separated subpackage (prevents sibling spoofing). */
+    private fun matchesPackagePrefix(pkg: String, prefix: String): Boolean =
+        pkg == prefix || pkg.startsWith("$prefix.")
 
     private val essentialCommunicationAndImePrefixes = listOf(
         // Dialer, Phone, InCall, Emergency (AOSP, Google, Samsung, Xiaomi, OnePlus, Oppo/Realme, Vivo, Nothing, Moto, Huawei/Honor, Transsion/Infinix/Tecno)
@@ -129,6 +168,7 @@ internal object PackageAllowlistPolicy {
         "com.sec.android.app.launcher",
         "com.sec.android.app.easylauncher",
         "com.miui.home",
+        "com.miui.newhome",
         "com.mi.android.globallauncher",
         "com.poco.launcher",
         "com.oneplus.launcher",
@@ -199,7 +239,7 @@ internal object PackageAllowlistPolicy {
         // Always allow essential communication (Phone, SMS, Contacts, Emergency), IMEs & core SystemUI
         if (pkg in dynamicEssentialPackages) return PackageLockAction.ALLOW
         if (pkg in exactSystemPackages) return PackageLockAction.ALLOW
-        if (essentialCommunicationAndImePrefixes.any { pkg.startsWith(it) }) {
+        if (essentialCommunicationAndImePrefixes.any { matchesPackagePrefix(pkg, it) }) {
             return PackageLockAction.ALLOW
         }
 
@@ -234,6 +274,9 @@ object AccessibilityHelper {
 
     @Volatile
     private var cachedDynamicEssentials: Set<String> = emptySet()
+
+    @Volatile
+    private var cachedDynamicImes: Set<String> = emptySet()
 
     @Volatile
     private var cachedLaunchers: Set<String> = emptySet()
@@ -304,11 +347,121 @@ object AccessibilityHelper {
     fun hasAnyHardLockPermission(context: Context): Boolean =
         hasOverlayPermission(context) || isEnabled(context)
 
-    /** True when a transient system/IME package should NOT hide or show the return pill by itself. */
+    /** Returns whether the Accessibility shield is actively connected, killed by OEM battery manager, or disabled. */
+    fun getServiceHealth(context: Context): AccessibilityHealth {
+        if (!isEnabled(context)) return AccessibilityHealth.DISABLED
+        if (AppBlockerService.isLiveConnected) return AccessibilityHealth.ACTIVE
+        // Verify AccessibilityManager also lists a live running binding
+        val amRunning = try {
+            val expected = ComponentName(context, AppBlockerService::class.java)
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            am != null && am.isEnabled && am.getEnabledAccessibilityServiceList(
+                AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+            ).any { info ->
+                val si = info.resolveInfo?.serviceInfo
+                si != null && si.packageName == expected.packageName && si.name == expected.className
+            }
+        } catch (_: Exception) {
+            false
+        }
+        return if (amRunning && AppBlockerService.isLiveConnected) {
+            AccessibilityHealth.ACTIVE
+        } else {
+            AccessibilityHealth.KILLED_BY_SYSTEM
+        }
+    }
+
+    /** True when Android will NOT put Smart Focus AI to sleep or kill its Accessibility service. */
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean = try {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Opens standard Battery Optimization list (no Play-Store-restricted permission required). */
+    fun openBatteryOptimizationSettings(context: Context) {
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        markPermissionSetupIfIncomplete(context)
+        val candidates = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        )
+        for (intent in candidates) {
+            try {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: Exception) {
+            }
+        }
+        Toast.makeText(context, "Open Settings → Apps → Smart Focus AI → Battery → Unrestricted", Toast.LENGTH_LONG).show()
+    }
+
+    /** Attempts to open OEM Auto-Start / Background Launch screen (Xiaomi, Realme, Oppo, Vivo, OnePlus, Samsung). */
+    fun openOemAutoStartSettings(context: Context): Boolean {
+        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+        markPermissionSetupIfIncomplete(context)
+        val oemIntents = listOf(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity"),
+            ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity")
+        )
+        val pm = context.packageManager
+        for (cn in oemIntents) {
+            val intent = Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val resolves = runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
+            if (resolves) {
+                if (runCatching { context.startActivity(intent) }.isSuccess) return true
+            }
+        }
+        openAppInfoSettings(context)
+        return false
+    }
+
+    /** Returns concise manufacturer-specific tip to stop OEMs from killing Accessibility/Timer. */
+    fun getOemManufacturerTip(): String {
+        val brand = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
+        return when {
+            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ->
+                "Xiaomi / MIUI / HyperOS: Set Battery Saver → No restrictions, enable Autostart, and lock Smart Focus AI in Recents."
+            brand.contains("realme") || brand.contains("oppo") || brand.contains("oneplus") ->
+                "Realme / Oppo / OnePlus: Open App Info → Battery → Allow background activity & Allow auto-launch."
+            brand.contains("vivo") || brand.contains("iqoo") ->
+                "Vivo / iQOO: Enable Autostart & High background power consumption so App Shield never pauses."
+            brand.contains("samsung") ->
+                "Samsung OneUI: Open App Info → Battery → Unrestricted (remove from Sleeping / Deep sleeping apps)."
+            brand.contains("huawei") || brand.contains("honor") ->
+                "Huawei / Honor: App launch → Manage manually → enable Auto-launch & Run in background."
+            brand.contains("infinix") || brand.contains("tecno") || brand.contains("itel") ->
+                "Infinix / Tecno: Allow Auto-start in Phone Master and set Battery to Unrestricted."
+            else ->
+                "Set Battery usage to Unrestricted in App Info so Android never pauses your Focus Shield."
+        }
+    }
+
+    /** True when a transient system/IME/picker package should NOT show the external "Return to Timer" pill. */
     fun isSystemChromeOrIme(context: Context, packageName: String): Boolean {
         val pkg = packageName.trim()
         if (pkg.isEmpty() || pkg == "android" || pkg == "com.android.systemui") return true
-        if (pkg.contains("permissioncontroller")) return true
+        if (pkg in cachedDynamicImes) return true
+        if (pkg.contains("permissioncontroller") ||
+            pkg.contains("documentsui") ||
+            pkg.contains("photopicker") ||
+            pkg.contains("providers.media.module") ||
+            pkg.contains("intentresolver") ||
+            pkg == "com.google.android.tts" ||
+            pkg == "com.google.android.as"
+        ) {
+            return true
+        }
         if (pkg.contains("inputmethod") || pkg.contains("honeyboard") || pkg.contains("swiftkey") || pkg.contains("keyboard")) {
             return true
         }
@@ -771,6 +924,7 @@ object AccessibilityHelper {
         }
 
         val essentials = HashSet<String>()
+        val imes = HashSet<String>()
         val launchers = HashSet<String>()
         val pm = context.packageManager
 
@@ -792,14 +946,20 @@ object AccessibilityHelper {
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.enabledInputMethodList
                 ?.mapNotNull { it.packageName }
-                ?.forEach { essentials.add(it) }
+                ?.forEach {
+                    essentials.add(it)
+                    imes.add(it)
+                }
 
             val defaultIme = Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.DEFAULT_INPUT_METHOD
             )
             if (!defaultIme.isNullOrBlank()) {
-                ComponentName.unflattenFromString(defaultIme)?.packageName?.let { essentials.add(it) }
+                ComponentName.unflattenFromString(defaultIme)?.packageName?.let {
+                    essentials.add(it)
+                    imes.add(it)
+                }
             }
         } catch (_: Exception) {
         }
@@ -852,6 +1012,7 @@ object AccessibilityHelper {
         essentials.removeAll(launchers)
 
         cachedDynamicEssentials = essentials
+        cachedDynamicImes = imes
         cachedLaunchers = launchers
         cachedDynamicAtRealtimeMs = now
     }

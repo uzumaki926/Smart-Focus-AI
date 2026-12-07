@@ -33,7 +33,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1145,12 +1148,20 @@ internal fun GuruMarkdownText(
     val context = LocalContext.current
     val blocks = remember(text) { GuruMathAndMarkdown.parseBlocks(text) }
     val bodyColor = FocusPalette.TextPrimary
+    val focusSafeUriHandler = remember(context) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                openExternalWebUrlSafe(context, uri)
+            }
+        }
+    }
 
-    SelectionContainer {
-        Column(
-            modifier = modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    CompositionLocalProvider(LocalUriHandler provides focusSafeUriHandler) {
+        SelectionContainer {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             blocks.forEach { block ->
                 when (block) {
                     is GuruMdBlock.Heading -> {
@@ -1329,6 +1340,7 @@ internal fun GuruMarkdownText(
                 }
             }
         }
+    }
     }
 }
 

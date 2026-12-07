@@ -195,6 +195,7 @@ class FocusTimerService : Service() {
             val appCtx = context.applicationContext
             ensureChannels(appCtx)
             clearOngoingNotification(appCtx)
+            SmartFocusWidgetProvider.refreshAll(appCtx)
             if (!canPostNotifications(appCtx)) return
 
             val openIntent = Intent(appCtx, MainActivity::class.java).apply {

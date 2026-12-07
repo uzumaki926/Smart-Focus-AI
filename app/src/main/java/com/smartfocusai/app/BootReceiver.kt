@@ -25,6 +25,13 @@ class BootReceiver : BroadcastReceiver() {
             scheduleDailyNotification(context, hour, minute)
         }
 
+        // Restore individual per-task Routine reminders after reboot/update
+        runCatching {
+            val tasks = loadSavedRoutineTasks(context)
+            RoutineTaskAlarmReceiver.syncAllTaskReminders(context, tasks)
+        }
+        SmartFocusWidgetProvider.refreshAll(context)
+
         val expiredSummary = if (action == Intent.ACTION_BOOT_COMPLETED) {
             FocusSessionStore.reanchorAfterReboot(context)
         } else {

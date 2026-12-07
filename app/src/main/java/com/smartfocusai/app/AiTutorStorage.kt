@@ -88,8 +88,38 @@ internal object AiTutorStorage {
     }
 
     fun deleteImagesForChat(context: Context, removedChat: GuruChat, remainingChats: List<GuruChat>) {
+        deleteAttachmentsForChat(context, removedChat, remainingChats)
+    }
+
+    /** Deletes unreferenced image, PDF, and PPTX/slide files owned by Smart Focus AI when a chat is deleted. */
+    fun deleteAttachmentsForChat(context: Context, removedChat: GuruChat, remainingChats: List<GuruChat>) {
         removedChat.messages.flatMap { it.allImagePaths }.distinct().forEach { path ->
             deleteImageFileIfUnreferenced(context, path, remainingChats)
+        }
+        val appFilesRoot = runCatching { context.filesDir.canonicalPath }.getOrNull()
+        val appCacheRoot = runCatching { context.cacheDir.canonicalPath }.getOrNull()
+        val extFilesRoot = runCatching { context.getExternalFilesDir(null)?.canonicalPath }.getOrNull()
+        val allowedRoots = listOfNotNull(appFilesRoot, appCacheRoot, extFilesRoot)
+
+        val candidateDocs = removedChat.messages.flatMap { msg ->
+            listOfNotNull(msg.pdfFilePath, msg.slidesFilePath)
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+        candidateDocs.forEach { docPath ->
+            val stillUsed = remainingChats.any { chat ->
+                chat.messages.any { m -> m.pdfFilePath == docPath || m.slidesFilePath == docPath }
+            }
+            if (!stillUsed) {
+                runCatching {
+                    val file = File(docPath)
+                    if (file.exists() && file.isFile) {
+                        val canon = file.canonicalPath
+                        if (allowedRoots.any { root -> canon.startsWith(root) }) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -292,7 +322,9 @@ internal object AiTutorStorage {
                         id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                         title = obj.optString("title", "Untitled"),
                         updatedAt = obj.optLong("updatedAt"),
-                        messages = messages
+                        messages = messages,
+                        isPinned = obj.optBoolean("isPinned", false),
+                        subjectTag = obj.optString("subjectTag", "").trim()
                     )
                 )
             }
@@ -374,6 +406,8 @@ internal object AiTutorStorage {
                     .put("id", chat.id)
                     .put("title", chat.title)
                     .put("updatedAt", chat.updatedAt)
+                    .put("isPinned", chat.isPinned)
+                    .put("subjectTag", chat.subjectTag)
                     .put("messages", msgArray)
             )
         }

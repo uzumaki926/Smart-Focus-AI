@@ -235,7 +235,9 @@ object DirectGoogleChatClient {
         documentText: String? = null,
         persona: AiPersonaStyle = AiPersonaStyle.SMART_TUTOR,
         customEngineLabel: String? = null,
-        videoResults: List<GuruVideoResult> = emptyList()
+        videoResults: List<GuruVideoResult> = emptyList(),
+        onPartialText: ((String) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
     ): Result<DirectGoogleChatResult> {
         val startedMs = System.currentTimeMillis()
         val cleanQuestion = userQuestion.trim()
@@ -288,9 +290,12 @@ object DirectGoogleChatClient {
         var lastErr = ""
 
         for (endpointId in orderedIds) {
+            if (isCancelled?.invoke() == true || Thread.currentThread().isInterrupted) {
+                return Result.failure(Exception("Generation stopped."))
+            }
             val attemptResult: Result<String>? = when (endpointId) {
                 "llm7" -> if (now >= llm7BlockedUntilMs) {
-                    tryLlm7Endpoint(messagesJson, targetMaxTokens, isCasual, isDeepDive)
+                    tryLlm7Endpoint(messagesJson, targetMaxTokens, isCasual, isDeepDive, onPartialText, isCancelled)
                 } else null
 
                 "pollinations_post" -> if (now >= pollinationsPostBlockedUntilMs) {
@@ -447,7 +452,9 @@ object DirectGoogleChatClient {
         messages: JSONArray,
         maxTokens: Int,
         isCasual: Boolean,
-        isDeepDive: Boolean
+        isDeepDive: Boolean,
+        onPartialText: ((String) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
     ): Result<String> {
         val models = getOrFetchLlm7FreeModels()
         var lastFail: Result<String> = Result.failure(Exception("LLM7 anonymous tier unavailable."))
@@ -457,6 +464,9 @@ object DirectGoogleChatClient {
             else -> 22_000
         }
         for (modelId in models.take(2)) {
+            if (isCancelled?.invoke() == true || Thread.currentThread().isInterrupted) {
+                return Result.failure(Exception("Generation stopped."))
+            }
             val res = callOpenAiCompatibleWithTokenFallback(
                 endpointUrl = "https://api.llm7.io/v1/chat/completions",
                 model = modelId,
@@ -464,7 +474,9 @@ object DirectGoogleChatClient {
                 authBearer = "unused",
                 extraHeaders = emptyMap(),
                 readTimeoutMs = timeoutMs,
-                preferredMaxTokens = maxTokens
+                preferredMaxTokens = maxTokens,
+                onPartialText = onPartialText,
+                isCancelled = isCancelled
             )
             if (res.isSuccess) return res
             lastFail = res
@@ -564,7 +576,9 @@ object DirectGoogleChatClient {
         authBearer: String?,
         extraHeaders: Map<String, String>,
         readTimeoutMs: Int,
-        preferredMaxTokens: Int
+        preferredMaxTokens: Int,
+        onPartialText: ((String) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
     ): Result<String> {
         val first = callOpenAiCompatibleEndpoint(
             endpointUrl = endpointUrl,
@@ -573,9 +587,12 @@ object DirectGoogleChatClient {
             authBearer = authBearer,
             extraHeaders = extraHeaders,
             readTimeoutMs = readTimeoutMs,
-            maxTokens = preferredMaxTokens
+            maxTokens = preferredMaxTokens,
+            onPartialText = onPartialText,
+            isCancelled = isCancelled
         )
         if (first.isSuccess) return first
+        if (isCancelled?.invoke() == true) return first
         val (code, msg) = first.exceptionOrNull().extractHttpCodeAndMsg()
         // If a keyless mirror rejects high max_tokens (e.g. 7200) with HTTP 400, retry once with 1800
         if (code == 400 && preferredMaxTokens > 1_800 &&
@@ -588,7 +605,9 @@ object DirectGoogleChatClient {
                 authBearer = authBearer,
                 extraHeaders = extraHeaders,
                 readTimeoutMs = readTimeoutMs,
-                maxTokens = 1_800
+                maxTokens = 1_800,
+                onPartialText = null,
+                isCancelled = isCancelled
             )
         }
         return first
@@ -1089,9 +1108,12 @@ object DirectGoogleChatClient {
         authBearer: String?,
         extraHeaders: Map<String, String>,
         readTimeoutMs: Int,
-        maxTokens: Int
+        maxTokens: Int,
+        onPartialText: ((String) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null
     ): Result<String> {
         var conn: HttpURLConnection? = null
+        val wantsStream = onPartialText != null
         return try {
             conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -1099,7 +1121,7 @@ object DirectGoogleChatClient {
                 readTimeout = readTimeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept", if (wantsStream) "text/event-stream, application/json" else "application/json")
                 setRequestProperty("User-Agent", USER_AGENT)
                 if (!authBearer.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $authBearer")
@@ -1111,13 +1133,62 @@ object DirectGoogleChatClient {
                 .put("messages", messages)
                 .put("temperature", 0.5)
                 .put("max_tokens", maxTokens.coerceIn(256, 8_192))
+            if (wantsStream) payload.put("stream", true)
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
+            val ctype = conn.contentType.orEmpty().lowercase()
+            if (code in 200..299 && wantsStream && (ctype.contains("event-stream") || ctype.contains("text/plain"))) {
+                val acc = StringBuilder()
+                var lastEmitMs = 0L
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    while (true) {
+                        if (isCancelled?.invoke() == true || Thread.currentThread().isInterrupted) {
+                            runCatching { conn.disconnect() }
+                            break
+                        }
+                        val line = reader.readLine() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val data = line.removePrefix("data:").trim()
+                        if (data == "[DONE]") break
+                        val chunk = parseOpenAiSseDelta(data)
+                        if (!chunk.isNullOrEmpty()) {
+                            acc.append(chunk)
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 65L || chunk.contains('\n')) {
+                                lastEmitMs = now
+                                val preview = acc.toString().replace(Regex("(?s)<think>.*?</think>"), "").trimStart()
+                                if (preview.isNotEmpty() && !preview.startsWith("<think>")) {
+                                    onPartialText?.invoke(preview)
+                                }
+                            }
+                        }
+                    }
+                }
+                val parsedStream = sanitizeAiReply(acc.toString())
+                if (!parsedStream.isNullOrBlank()) {
+                    onPartialText?.invoke(parsedStream)
+                    return Result.success(parsedStream)
+                }
+                if (isCancelled?.invoke() == true) {
+                    return Result.failure(Exception("Generation stopped."))
+                }
+                return callOpenAiCompatibleEndpoint(
+                    endpointUrl, model, messages, authBearer, extraHeaders, readTimeoutMs, maxTokens,
+                    onPartialText = null, isCancelled = isCancelled
+                )
+            }
+
             val body = if (code in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
                 conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            }
+            if (wantsStream && code in setOf(400, 404, 406, 422) && isCancelled?.invoke() != true) {
+                return callOpenAiCompatibleEndpoint(
+                    endpointUrl, model, messages, authBearer, extraHeaders, readTimeoutMs, maxTokens,
+                    onPartialText = null, isCancelled = isCancelled
+                )
             }
             if (code !in 200..299) {
                 return Result.failure(HttpStatusException(code, "HTTP $code: ${body.take(160)}"))

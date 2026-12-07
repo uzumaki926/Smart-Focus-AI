@@ -118,13 +118,20 @@ internal object WebImageBitmapCache {
 internal fun openExternalWebUrlSafe(context: Context, rawUrl: String) {
     if (!isSafeExternalWebUrl(rawUrl)) return
     runCatching {
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (FocusSessionStore.isFocusScreenLocked(context)) {
             MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-            FocusSessionStore.markAllowedExternalLaunch()
+            val resolvedPkg = runCatching {
+                context.packageManager.resolveActivity(viewIntent, 0)
+                    ?.activityInfo?.packageName
+                    ?.takeIf { it.isNotBlank() && it != "android" && it != context.packageName }
+            }.getOrNull()
+            FocusSessionStore.markAllowedExternalLaunch(packageName = resolvedPkg)
+            AccessibilityHelper.startExternalActivityReliably(context, viewIntent)
+        } else {
+            context.startActivity(viewIntent)
         }
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
     }.onFailure {
         Toast.makeText(context, "Could not open link", Toast.LENGTH_SHORT).show()
     }

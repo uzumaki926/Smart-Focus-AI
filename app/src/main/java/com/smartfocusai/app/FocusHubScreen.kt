@@ -166,31 +166,31 @@ private enum class FocusSubScreen {
  * and Forest-Obsidian core ink.
  */
 private object FocusPaper {
-    val Bg = Color(0xFFF2F5F1)
-    val Surface = Color(0xFFE7EFE8)
-    val Sand = Color(0xFFDFEAE0)
-    val SandDeep = Color(0xFFD1DFD3)
-    val WhiteCard = Color(0xFFFFFFFF)
-    val TooltipBg = Color(0xFFFEF6DF)
+    val Bg: Color get() = FocusPalette.Bg
+    val Surface: Color get() = FocusPalette.Surface
+    val Sand: Color get() = FocusPalette.CardSoft
+    val SandDeep: Color get() = FocusPalette.Border
+    val WhiteCard: Color get() = FocusPalette.Card
+    val TooltipBg: Color get() = FocusPalette.TooltipBg
 
-    val Coral = Color(0xFF1B6B5C)         // Primary Deep Botanical Teal
-    val CoralMid = Color(0xFF39A28A)      // Luminous Mint-Jade
-    val CoralSoft = Color(0xFF9AD9C7)     // Soft Eucalyptus Glow
-    val CoralWash = Color(0xFFE1F2EC)     // Whisper Mint Track Wash
-    val CoralMutedText = Color(0xFFD4EEE7)// Crisp high-contrast mint-ivory caption on Botanical Teal
-    val Marigold = Color(0xFFF2B73F)      // Signature Warm Marigold pop
+    val Coral: Color get() = FocusPalette.Coral
+    val CoralMid: Color get() = FocusPalette.CoralMid
+    val CoralSoft: Color get() = FocusPalette.CoralSoft
+    val CoralWash: Color get() = FocusPalette.CoralWash
+    val CoralMutedText: Color get() = FocusPalette.CoralMutedText
+    val Marigold: Color get() = FocusPalette.Marigold
 
-    val Ink = Color(0xFF0F211E)           // Deep Forest-Obsidian
-    val InkPill = Color(0xFF1C3732)       // Deep Canopy inner pill
-    val TextPrimary = Color(0xFF0E1D1A)
-    val TextSecondary = Color(0xFF3C504B)
-    val TextMuted = Color(0xFF647872)
+    val Ink: Color get() = FocusPalette.Ink
+    val InkPill: Color get() = FocusPalette.InkPill
+    val TextPrimary: Color get() = FocusPalette.TextPrimary
+    val TextSecondary: Color get() = FocusPalette.TextSecondary
+    val TextMuted: Color get() = FocusPalette.TextMuted
 
-    val Violet = Color(0xFF6B4CE6)
-    val VioletLight = Color(0xFFA792F7)
-    val Emerald = Color(0xFF1B6B5C)
-    val Amber = Color(0xFFB9770E)
-    val Rose = Color(0xFFC93B4B)
+    val Violet: Color get() = FocusPalette.Violet
+    val VioletLight: Color get() = FocusPalette.VioletLight
+    val Emerald: Color get() = FocusPalette.Emerald
+    val Amber: Color get() = FocusPalette.Amber
+    val Rose: Color get() = FocusPalette.Rose
 }
 
 private fun formatEditorialDuration(totalMinutes: Int): String {
@@ -644,13 +644,16 @@ internal fun FocusHubPage(
 
     val isDeepLock = selectedBlockMode == FocusBlockMode.DEEP_LOCK
 
+    val shieldHealth = AccessibilityHelper.getServiceHealth(context)
     val lockPillLabel = when {
+        shieldHealth == AccessibilityHealth.KILLED_BY_SYSTEM && !overlayEnabled -> "Shield Paused"
         overlayEnabled && (shieldEnabled || usageAccessEnabled) -> "Max Lock"
         overlayEnabled -> "Screen Lock"
         shieldEnabled -> "Shield On"
         else -> "Setup Lock"
     }
     val lockPillColor = when {
+        shieldHealth == AccessibilityHealth.KILLED_BY_SYSTEM && !overlayEnabled -> FocusPaper.Amber
         overlayEnabled && (shieldEnabled || usageAccessEnabled) -> FocusPaper.Emerald
         overlayEnabled || shieldEnabled -> FocusPaper.Coral
         else -> FocusPaper.Amber
@@ -1205,7 +1208,13 @@ internal fun FocusHubPage(
                 )
             }
 
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
+
+            BotanicalThemeTogglePill(compact = true) { nextMode ->
+                Toast.makeText(context, "Theme: ${nextMode.label}", Toast.LENGTH_SHORT).show()
+            }
+
+            Spacer(Modifier.width(5.dp))
 
             // Circular History button with signature tiny coral indicator dot
             Box(
@@ -3379,9 +3388,15 @@ private fun FocusHistoryView(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FocusStatMiniCard("Best Streak", "${snapshot.bestStreakDays}d", FocusPaper.Coral, Modifier.weight(1f))
-            FocusStatMiniCard("Completed", "${snapshot.totalCompletedSessions}", FocusPaper.Ink, Modifier.weight(1f))
+            FocusStatMiniCard("Completed", "${snapshot.totalCompletedSessions}", FocusPaper.TextPrimary, Modifier.weight(1f))
             FocusStatMiniCard("Shielded", "${snapshot.totalBlockedAttempts}", FocusPaper.Violet, Modifier.weight(1f))
         }
+
+        WeeklyStudyReportCard(
+            logs = logs,
+            currentStreakDays = snapshot.currentStreakDays
+        )
+        Spacer(Modifier.height(14.dp))
 
         if (logs.isEmpty()) {
             Column(

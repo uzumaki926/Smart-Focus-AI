@@ -36,6 +36,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -498,6 +499,32 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal fun loadSavedRoutineTasks(context: Context): List<RoutineTask> {
+    val prefs = context.applicationContext.getSharedPreferences(FocusSchedulePrefs.PREFS, Context.MODE_PRIVATE)
+    return loadRoutineTasks(prefs)
+}
+
+internal fun mergeRestoredRoutineTasks(context: Context, restored: List<RoutineTask>): Int {
+    if (restored.isEmpty()) return 0
+    val prefs = context.applicationContext.getSharedPreferences(FocusSchedulePrefs.PREFS, Context.MODE_PRIVATE)
+    val existing = loadRoutineTasks(prefs)
+    val byId = LinkedHashMap<String, RoutineTask>()
+    existing.forEach { byId[it.id] = it }
+    var added = 0
+    restored.forEach { task ->
+        if (!byId.containsKey(task.id)) {
+            byId[task.id] = task
+            added++
+        }
+    }
+    if (added > 0) {
+        val merged = byId.values.toList()
+        persistRoutineTasks(prefs, merged)
+        RoutineTaskAlarmReceiver.syncAllTaskReminders(context, merged)
+    }
+    return added
+}
+
 private fun loadRoutineTasks(prefs: SharedPreferences): List<RoutineTask> {
     val todayKey = FocusSessionStore.dayKey()
     val savedDayKey = FocusSchedulePrefs.getRoutineDayKey(prefs)
@@ -518,7 +545,8 @@ private fun loadRoutineTasks(prefs: SharedPreferences): List<RoutineTask> {
                     title = item.optString("title", ""),
                     done = if (shouldResetChecks) false else item.optBoolean("done", false),
                     timeLabel = item.optString("timeLabel", ""),
-                    durationMinutes = item.optInt("durationMinutes", 25).coerceAtLeast(5)
+                    durationMinutes = item.optInt("durationMinutes", 25).coerceAtLeast(5),
+                    reminderEnabled = item.optBoolean("reminderEnabled", false)
                 )
             )
         }
@@ -541,6 +569,7 @@ private fun persistRoutineTasks(prefs: SharedPreferences, tasks: List<RoutineTas
                 .put("done", task.done)
                 .put("timeLabel", task.timeLabel)
                 .put("durationMinutes", task.durationMinutes)
+                .put("reminderEnabled", task.reminderEnabled)
         )
     }
     prefs.edit().putString("routine_tasks", array.toString()).apply()
@@ -701,6 +730,21 @@ fun SmartFocusApp(
         ).show()
     }
 
+    // Load persisted Botanical Studio / Botanical Night / System Auto theme preference
+    LaunchedEffect(Unit) {
+        FocusPalette.themeMode = AppThemeMode.load(context)
+        SmartFocusWidgetProvider.refreshAll(context)
+    }
+    val systemDark = isSystemInDarkTheme()
+    val resolvedDark = when (FocusPalette.themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> systemDark
+    }
+    if (FocusPalette.isDarkMode != resolvedDark) {
+        FocusPalette.isDarkMode = resolvedDark
+    }
+
     MaterialTheme(colorScheme = FocusPalette.ColorScheme) {
         if (showSplash) {
             Box(
@@ -708,7 +752,7 @@ fun SmartFocusApp(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0xFFF9F4EF), FocusPalette.Bg, Color(0xFFECE4DC))
+                            colors = listOf(FocusPalette.Surface, FocusPalette.Bg, FocusPalette.CardSoft)
                         )
                     ),
                 contentAlignment = Alignment.Center
@@ -745,12 +789,13 @@ fun SmartFocusApp(
             )
         } else {
             val view = LocalView.current
+            val lightBars = !FocusPalette.isDarkMode
             SideEffect {
                 val win = (view.context as? Activity)?.window
                 if (win != null) {
                     val controller = WindowCompat.getInsetsController(win, view)
-                    controller.isAppearanceLightStatusBars = true
-                    controller.isAppearanceLightNavigationBars = true
+                    controller.isAppearanceLightStatusBars = lightBars
+                    controller.isAppearanceLightNavigationBars = lightBars
                 }
             }
             Surface(
@@ -867,19 +912,63 @@ fun SmartFocusApp(
                                     onEditTask = { id, newTitle, newTime, newDur ->
                                         val idx = tasks.indexOfFirst { it.id == id }
                                         if (idx >= 0) {
-                                            tasks[idx] = tasks[idx].copy(
+                                            val updated = tasks[idx].copy(
                                                 title = newTitle.trim().ifBlank { tasks[idx].title },
                                                 timeLabel = newTime.trim(),
                                                 durationMinutes = newDur.coerceAtLeast(5)
                                             )
+                                            tasks[idx] = updated
                                             persistRoutineTasks(prefs, tasks)
+                                            if (updated.reminderEnabled) {
+                                                val ok = RoutineTaskAlarmReceiver.scheduleTaskReminder(context, updated)
+                                                if (!ok) {
+                                                    tasks[idx] = updated.copy(reminderEnabled = false)
+                                                    persistRoutineTasks(prefs, tasks)
+                                                }
+                                            }
                                         }
                                     },
                                     onDeleteTask = { id ->
                                         val idx = tasks.indexOfFirst { it.id == id }
                                         if (idx >= 0) {
+                                            RoutineTaskAlarmReceiver.cancelTaskReminder(context, id)
                                             tasks.removeAt(idx)
                                             persistRoutineTasks(prefs, tasks)
+                                        }
+                                    },
+                                    onToggleTaskReminder = { id ->
+                                        val idx = tasks.indexOfFirst { it.id == id }
+                                        if (idx >= 0) {
+                                            val current = tasks[idx]
+                                            if (current.reminderEnabled) {
+                                                RoutineTaskAlarmReceiver.cancelTaskReminder(context, current.id)
+                                                tasks[idx] = current.copy(reminderEnabled = false)
+                                                persistRoutineTasks(prefs, tasks)
+                                                Toast.makeText(context, "Reminder off for \"${current.title}\"", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                val parsed = RoutineTaskAlarmReceiver.parseTaskStartTime(current.timeLabel)
+                                                if (parsed == null) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Edit task and add a start time (e.g. 07:00 AM) to enable a reminder.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                } else {
+                                                    val enabledTask = current.copy(reminderEnabled = true)
+                                                    val scheduled = RoutineTaskAlarmReceiver.scheduleTaskReminder(context, enabledTask)
+                                                    if (scheduled) {
+                                                        tasks[idx] = enabledTask
+                                                        persistRoutineTasks(prefs, tasks)
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Daily reminder set for ${current.timeLabel}",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    } else {
+                                                        Toast.makeText(context, "Could not schedule reminder alarm.", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                     onResetAllDone = {

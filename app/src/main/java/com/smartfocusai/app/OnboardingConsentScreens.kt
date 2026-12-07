@@ -388,7 +388,7 @@ fun PrivacyPolicyConsentGateScreen(
                         shape = RoundedCornerShape(99.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FocusPalette.Coral,
-                            contentColor = FocusPalette.Ink,
+                            contentColor = Color.White,
                             disabledContainerColor = FocusPalette.CardSoft,
                             disabledContentColor = FocusPalette.TextMuted
                         ),
@@ -1352,7 +1352,7 @@ fun AiTutorApiRecommendationScreen(
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPalette.Coral,
-                    contentColor = FocusPalette.Ink
+                    contentColor = Color.White
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

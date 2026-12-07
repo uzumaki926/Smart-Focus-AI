@@ -111,7 +111,8 @@ data class RoutineTask(
     val title: String,
     val done: Boolean = false,
     val timeLabel: String = "",
-    val durationMinutes: Int = 25
+    val durationMinutes: Int = 25,
+    val reminderEnabled: Boolean = false
 )
 
 private data class RoutineSectionMeta(
@@ -283,6 +284,7 @@ internal fun DailyRoutinePage(
     onTaskToggle: (String, Boolean) -> Unit,
     onEditTask: (String, String, String, Int) -> Unit,
     onDeleteTask: (String) -> Unit,
+    onToggleTaskReminder: (String) -> Unit = {},
     onResetAllDone: () -> Unit,
     onStartTaskFocus: (RoutineTask) -> Unit,
     onHourChange: (String) -> Unit,
@@ -1254,7 +1256,8 @@ internal fun DailyRoutinePage(
                                     editTime = task.timeLabel
                                     editDur = task.durationMinutes
                                 },
-                                onDelete = onDeleteTask
+                                onDelete = onDeleteTask,
+                                onToggleReminder = onToggleTaskReminder
                             )
                         }
                     }
@@ -1284,7 +1287,8 @@ internal fun DailyRoutinePage(
                                 editTime = task.timeLabel
                                 editDur = task.durationMinutes
                             },
-                            onDelete = onDeleteTask
+                            onDelete = onDeleteTask,
+                            onToggleReminder = onToggleTaskReminder
                         )
                     }
                 }
@@ -1817,7 +1821,8 @@ private fun TimelineSectionGroup(
     onToggle: (String, Boolean) -> Unit,
     onStartFocus: (RoutineTask) -> Unit,
     onEdit: (RoutineTask) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onToggleReminder: (String) -> Unit = {}
 ) {
     val doneInSec = items.count { it.done }
     val secMinutes = items.sumOf { it.durationMinutes.coerceAtLeast(0) }
@@ -1891,7 +1896,8 @@ private fun TimelineSectionGroup(
                     onToggle = { onToggle(task.id, !task.done) },
                     onStartFocus = { onStartFocus(task) },
                     onEdit = { onEdit(task) },
-                    onDelete = { onDelete(task.id) }
+                    onDelete = { onDelete(task.id) },
+                    onToggleReminder = { onToggleReminder(task.id) }
                 )
             }
         }
@@ -1908,7 +1914,8 @@ private fun TimelineTaskRow(
     onToggle: () -> Unit,
     onStartFocus: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onToggleReminder: () -> Unit = {}
 ) {
     val nodeBg by animateColorAsState(
         targetValue = when {
@@ -2140,6 +2147,29 @@ private fun TimelineTaskRow(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+
+                // Per-task daily reminder alarm bell toggle
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (task.reminderEnabled) FocusPalette.MarigoldWash else Color.Transparent
+                        )
+                        .clickable(onClick = onToggleReminder),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (task.reminderEnabled) {
+                            Icons.Rounded.NotificationsActive
+                        } else {
+                            Icons.Rounded.NotificationsNone
+                        },
+                        contentDescription = if (task.reminderEnabled) "Disable task reminder" else "Enable task reminder",
+                        tint = if (task.reminderEnabled) FocusPalette.MarigoldDeep else FocusPalette.TextMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
 
                 Box(
