@@ -104,7 +104,7 @@ internal object SecurePrefs {
             if (encrypted.startsWith(FALLBACK_PREFIX) && decoded.isNotEmpty()) {
                 runCatching {
                     val upgraded = encrypt(decoded)
-                    if (upgraded.startsWith(VERSION_PREFIX)) {
+                    if (upgraded.startsWith(ENCRYPTED_PREFIX)) {
                         securePrefs.edit().putString(key, upgraded).apply()
                     }
                 }

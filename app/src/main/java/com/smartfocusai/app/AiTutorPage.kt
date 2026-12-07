@@ -790,24 +790,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         updateAndPersistChats(updated)
     }
 
-    fun mergeRestoredChats(restored: List<GuruChat>): Int {
-        if (restored.isEmpty()) return 0
-        val byId = LinkedHashMap<String, GuruChat>()
-        chats.forEach { byId[it.id] = it }
-        var added = 0
-        restored.forEach { c ->
-            if (!byId.containsKey(c.id)) {
-                byId[c.id] = c
-                added++
-            }
-        }
-        if (added > 0) {
-            val merged = byId.values.sortedByDescending { it.updatedAt }
-            updateAndPersistChats(merged)
-        }
-        return added
-    }
-
     fun stopGenerating() {
         if (!loading) return
         activeCancelFlag.set(true)

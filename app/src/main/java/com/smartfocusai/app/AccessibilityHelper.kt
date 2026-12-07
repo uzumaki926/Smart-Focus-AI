@@ -25,7 +25,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 
 /** Live health status of Smart Focus AI's Accessibility shield (detects OEM background kills). */
-internal enum class AccessibilityHealth {
+enum class AccessibilityHealth {
     ACTIVE,
     KILLED_BY_SYSTEM,
     DISABLED
