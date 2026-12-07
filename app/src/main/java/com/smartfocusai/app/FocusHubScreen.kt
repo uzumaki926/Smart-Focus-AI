@@ -1315,7 +1315,7 @@ internal fun FocusHubPage(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) FocusPaper.Ink else FocusPaper.Sand)
+                                .background(if (active) (if (FocusPalette.isDarkMode) FocusPaper.Coral else FocusPaper.Ink) else FocusPaper.Sand)
                                 .clickable {
                                     selectedLabel = label
                                     FocusSessionStore.savePreferencesSelection(
@@ -1374,7 +1374,7 @@ internal fun FocusHubPage(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (isSel) FocusPaper.Ink else FocusPaper.Sand)
+                            .background(if (isSel) (if (FocusPalette.isDarkMode) FocusPaper.Coral else FocusPaper.Ink) else FocusPaper.Sand)
                             .clickable {
                                 selectedMinutes = mins
                                 FocusSessionStore.savePreferencesSelection(
@@ -1620,7 +1620,7 @@ internal fun FocusHubPage(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (isSel) FocusPaper.Ink else Color.Transparent)
+                            .background(if (isSel) (if (FocusPalette.isDarkMode) FocusPaper.Coral else FocusPaper.Ink) else Color.Transparent)
                             .clickable {
                                 selectedBlockMode = mode
                                 FocusSessionStore.savePreferencesSelection(
@@ -1716,7 +1716,7 @@ internal fun FocusHubPage(
             FocusStatMiniCard(
                 title = "Sessions",
                 value = "${snapshot.todayCompletedSessions} / ${snapshot.totalCompletedSessions}",
-                accent = FocusPaper.Ink,
+                accent = FocusPaper.TextPrimary,
                 modifier = Modifier.weight(1f)
             )
             FocusStatMiniCard(
@@ -1901,15 +1901,27 @@ private fun EditorialFocusTimerDial(
             val innerArcSize = Size(innerRadius * 2f, innerRadius * 2f)
 
             val primaryRingBrush = if (isPaused) {
-                Brush.sweepGradient(
-                    0.00f to Color(0xFFF3E2D5),
-                    0.25f to Color(0xFFF6D9C2),
-                    0.52f to FocusPaper.CoralMid,
-                    0.74f to FocusPaper.Amber,
-                    0.90f to Color(0xFFF6E7DC),
-                    1.00f to Color(0xFFF3E2D5),
-                    center = center
-                )
+                if (FocusPalette.isDarkMode) {
+                    Brush.sweepGradient(
+                        0.00f to Color(0xFF1F3832),
+                        0.25f to Color(0xFF284840),
+                        0.52f to FocusPaper.CoralMid,
+                        0.74f to FocusPaper.Amber,
+                        0.90f to Color(0xFF24413A),
+                        1.00f to Color(0xFF1F3832),
+                        center = center
+                    )
+                } else {
+                    Brush.sweepGradient(
+                        0.00f to Color(0xFFF3E2D5),
+                        0.25f to Color(0xFFF6D9C2),
+                        0.52f to FocusPaper.CoralMid,
+                        0.74f to FocusPaper.Amber,
+                        0.90f to Color(0xFFF6E7DC),
+                        1.00f to Color(0xFFF3E2D5),
+                        center = center
+                    )
+                }
             } else {
                 // Sweep stops oriented so 9..12 o'clock (0.50..0.75) is vivid coral fading
                 // counter-clockwise into soft warm peach on the bottom & right edge.
@@ -2516,7 +2528,7 @@ private fun ScallopedProgressEdge(
         for (i in 0 until count) {
             val cx = step * i + step / 2f
             val isFilled = cx <= splitX
-            val col = if (isFilled) FocusPaper.Ink else FocusPaper.SandDeep
+            val col = if (isFilled) (if (FocusPalette.isDarkMode) FocusPaper.Coral else FocusPaper.Ink) else FocusPaper.SandDeep
             drawCircle(
                 color = col,
                 radius = bumpR,
@@ -3479,7 +3491,7 @@ private fun FocusHistoryView(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(if (completed) FocusPaper.Ink else FocusPaper.Sand)
+                                .background(if (completed) (if (FocusPalette.isDarkMode) FocusPaper.Coral else FocusPaper.Ink) else FocusPaper.Sand)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(

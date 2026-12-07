@@ -755,4 +755,45 @@ class GuruNewFeaturesTest {
         assertEquals(3, report.totalBlockedAttempts)
         assertEquals(45, report.bestDayMinutes)
     }
+
+    @Test
+    fun routineTaskGhostAlarmGuardBlocksDeletedAndDisabledTasks() {
+        assertFalse(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(null))
+        val disabled = RoutineTask(
+            section = "Morning",
+            title = "Physics",
+            done = false,
+            timeLabel = "07:00 AM",
+            durationMinutes = 45,
+            reminderEnabled = false
+        )
+        assertFalse(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(disabled))
+        assertTrue(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(disabled.copy(reminderEnabled = true)))
+    }
+
+    @Test
+    fun weeklyStudyReportHandlesEmptyLogsWithoutNullCrash() {
+        val report = computeWeeklyStudyReport(emptyList(), nowMs = 1_796_460_000_000L)
+        assertEquals(7, report.days.size)
+        assertEquals(0, report.totalMinutes)
+        assertEquals("—", report.bestDayLabel)
+    }
+
+    @Test
+    fun localBackupRoundTripPreservesRoutineTaskReminderFlag() {
+        val task = RoutineTask(
+            id = "rt-alarm-1",
+            section = "Evening",
+            title = "Organic Chemistry",
+            done = false,
+            timeLabel = "06:30 PM",
+            durationMinutes = 50,
+            reminderEnabled = true
+        )
+        val json = SmartFocusLocalBackup.buildBackupJson(chats = emptyList(), routineTasks = listOf(task))
+        val parsed = SmartFocusLocalBackup.parseBackupJson(json).getOrThrow()
+        assertEquals(1, parsed.routineTasks.size)
+        assertEquals("rt-alarm-1", parsed.routineTasks[0].id)
+        assertTrue(parsed.routineTasks[0].reminderEnabled)
+    }
 }

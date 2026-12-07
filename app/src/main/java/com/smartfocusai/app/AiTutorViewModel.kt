@@ -12,6 +12,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -89,9 +91,24 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         statusMessage = msg
     }
 
+    fun setErrorNotice(msg: String) {
+        statusIsInfo = false
+        statusMessage = msg
+    }
+
     fun clearStatusNotice() {
         statusIsInfo = false
         statusMessage = ""
+    }
+
+    private val persistMutex = Mutex()
+    private val pendingPersistChats = java.util.concurrent.atomic.AtomicReference<List<GuruChat>?>(null)
+
+    override fun onCleared() {
+        activeCancelFlag.set(true)
+        activeGenerationJob?.cancel()
+        webSearchJob?.cancel()
+        super.onCleared()
     }
 
     var autoWebSearchEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebSearchEnabled(appCtx))
@@ -381,6 +398,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 (provider.id == "custom" && (draftCustomUrl.trim() != savedCustomUrl || draftCustomName.trim() != savedCustomName))
             if (draft.isNotBlank() && draftChanged) {
                 if (!saveProvider(provider)) {
+                    statusIsInfo = false
                     statusMessage = providerTestResults[provider.id].orEmpty()
                     return false
                 }
@@ -392,7 +410,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             selectedProviderId = firstAvailable.id
             persistEncryptedConfigs()
         }
-        statusMessage = ""
+        clearStatusNotice()
         screen = "dashboard"
         return true
     }
@@ -472,8 +490,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     private fun updateAndPersistChats(updated: List<GuruChat>) {
         chats = updated
+        // Atomic latest-wins serialized write prevents out-of-order disk overwrites
+        // when two state mutations (e.g. rename + tag) fire back-to-back.
+        pendingPersistChats.set(updated)
         viewModelScope.launch(Dispatchers.IO) {
-            AiTutorStorage.saveChats(appCtx, updated)
+            persistMutex.withLock {
+                val snapshot = pendingPersistChats.getAndSet(null) ?: return@withLock
+                AiTutorStorage.saveChats(appCtx, snapshot)
+            }
         }
     }
 
@@ -509,11 +533,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun attachCameraBitmap(bitmap: Bitmap) {
         if (processingImage) return
         if (selectedImagePaths.size >= MAX_CHAT_ATTACHED_IMAGES) {
+            statusIsInfo = false
             statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
             return
         }
         processingImage = true
-        statusMessage = ""
+        clearStatusNotice()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { AiTutorStorage.saveCompressedBitmap(appCtx, bitmap) }
@@ -525,6 +550,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 selectedDocumentName = null
                 selectedDocumentText = null
             } else {
+                statusIsInfo = false
                 statusMessage = "Could not save photo: ${result.exceptionOrNull()?.message}"
             }
         }
@@ -534,13 +560,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (processingImage || uris.isEmpty()) return
         val remaining = MAX_CHAT_ATTACHED_IMAGES - selectedImagePaths.size
         if (remaining <= 0) {
+            statusIsInfo = false
             statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
             return
         }
         val toProcess = uris.take(remaining)
         val skippedByCap = (uris.size - toProcess.size).coerceAtLeast(0)
         processingImage = true
-        statusMessage = ""
+        clearStatusNotice()
         viewModelScope.launch {
             val (savedPaths, firstMime, failedCount) = withContext(Dispatchers.IO) {
                 val paths = mutableListOf<String>()
@@ -564,6 +591,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 selectedImageMime = firstMime ?: selectedImageMime ?: "image/jpeg"
                 selectedDocumentName = null
                 selectedDocumentText = null
+                statusIsInfo = false
                 statusMessage = when {
                     skippedByCap > 0 && failedCount > 0 ->
                         "Attached ${savedPaths.size} image(s). Max $MAX_CHAT_ATTACHED_IMAGES allowed; $failedCount could not be loaded."
@@ -574,6 +602,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     else -> ""
                 }
             } else {
+                statusIsInfo = false
                 statusMessage = "Could not load selected photo(s)."
             }
         }
@@ -584,7 +613,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun attachDocumentUri(uri: Uri, mimeType: String) {
         if (readingDocument || loading) return
         readingDocument = true
-        statusMessage = ""
+        clearStatusNotice()
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 var savedFile: File? = null
@@ -653,7 +682,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             selectedDocumentText = null
         }
         editingMessageIndex = null
-        statusMessage = ""
+        clearStatusNotice()
         screen = "chat"
     }
 
@@ -664,7 +693,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         clearPendingImage(deleteIfUnused = true)
         selectedDocumentName = null
         selectedDocumentText = null
-        statusMessage = ""
+        clearStatusNotice()
         screen = "chat"
     }
 
@@ -722,6 +751,21 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val clean = tag.trim().take(24)
         val updated = chats.map { c ->
             if (c.id == chatId) c.copy(subjectTag = clean) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    /** Atomically updates both chat title and subject tag in a single state & disk write. */
+    fun renameAndTagChat(chatId: String, newTitle: String, tag: String) {
+        val cleanTitle = newTitle.trim().take(80)
+        val cleanTag = tag.trim().take(24)
+        val updated = chats.map { c ->
+            if (c.id == chatId) {
+                c.copy(
+                    title = cleanTitle.ifBlank { c.title },
+                    subjectTag = cleanTag
+                )
+            } else c
         }
         updateAndPersistChats(updated)
     }
@@ -954,6 +998,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
             )
         if (!isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canUseDirectGoogle) {
+            statusIsInfo = false
             statusMessage = if (!imagePath.isNullOrBlank()) {
                 "Image / photo analysis ke liye Settings me API key connect karein (text chat free kaam karta hai)."
             } else {
@@ -1042,7 +1087,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         editingMessageIndex = null
         createPdfMode = false
         loading = true
-        statusMessage = ""
+        clearStatusNotice()
 
         if (isWholeChatPdf || isPrevAnswerPdf) {
             loadingStage = "Creating PDF..."
@@ -1088,6 +1133,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     )
                     updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
                 } else if (pdfOut.isFailure) {
+                    statusIsInfo = false
                     statusMessage = "PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}"
                 }
                 loading = false
@@ -1766,6 +1812,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
             )
         if (!providerConnected && !useDirectGoogleForChat) {
+            statusIsInfo = false
             statusMessage = "Please add an API key in Settings (or switch mode to Built-in Free AI)."
             return
         }

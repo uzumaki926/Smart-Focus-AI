@@ -1,12 +1,10 @@
 package com.smartfocusai.app
 
 import android.app.Activity
-import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -30,11 +28,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -53,7 +49,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -70,22 +65,17 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -109,7 +99,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -119,8 +108,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -129,15 +116,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
-import java.util.UUID
 
 @Composable
 fun AiTutorPage(
@@ -262,8 +245,7 @@ fun AiTutorPage(
             accent = accent,
             onDismiss = { renameTagTarget = null },
             onSave = { newTitle, newTag ->
-                vm.renameChat(activeRenameTarget.id, newTitle)
-                vm.setChatSubjectTag(activeRenameTarget.id, newTag)
+                vm.renameAndTagChat(activeRenameTarget.id, newTitle, newTag)
                 renameTagTarget = null
             }
         )
@@ -487,7 +469,7 @@ fun AiTutorPage(
     fun navigateToDashboard() {
         showProviderMenu = false
         showAttachmentMenu = false
-        vm.statusMessage = ""
+        vm.clearStatusNotice()
         vm.screen = "dashboard"
     }
 
@@ -593,7 +575,7 @@ fun AiTutorPage(
                 AppConsentPrefs.markAiTutorApiGuideSeen(tutorConsentPrefs)
                 aiTutorApiGuideSeen = true
                 expandAllProviders = true
-                vm.statusMessage = ""
+                vm.clearStatusNotice()
                 vm.tavilyStatusMessage = ""
                 vm.screen = "settings"
             },
@@ -761,7 +743,7 @@ fun AiTutorPage(
                                     IconButton(
                                         onClick = {
                                             vm.refreshConnectorState()
-                                            vm.statusMessage = ""
+                                            vm.clearStatusNotice()
                                             vm.screen = "connectors"
                                         },
                                         modifier = Modifier
@@ -780,7 +762,7 @@ fun AiTutorPage(
                                     IconButton(
                                         onClick = {
                                             expandAllProviders = false
-                                            vm.statusMessage = ""
+                                            vm.clearStatusNotice()
                                             vm.tavilyStatusMessage = ""
                                             vm.screen = "settings"
                                         },
@@ -1265,7 +1247,7 @@ fun AiTutorPage(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable {
-                                        vm.statusMessage = ""
+                                        vm.clearStatusNotice()
                                         vm.createNewChat(initialInput = "Best one-shot study video for ")
                                     }
                             ) {
@@ -1334,7 +1316,7 @@ fun AiTutorPage(
                                     isDarkCard = true,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        vm.statusMessage = ""
+                                        vm.clearStatusNotice()
                                         vm.screen = "chat"
                                     }
                                 )
@@ -1348,7 +1330,7 @@ fun AiTutorPage(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         vm.webError = ""
-                                        vm.statusMessage = ""
+                                        vm.clearStatusNotice()
                                         vm.screen = "web_search"
                                     }
                                 )
@@ -1367,7 +1349,7 @@ fun AiTutorPage(
                                     iconBg = FocusPalette.Coral,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        vm.statusMessage = ""
+                                        vm.clearStatusNotice()
                                         if (vm.currentChatId.isBlank()) {
                                             vm.createNewChat()
                                         } else {
@@ -1769,11 +1751,6 @@ fun AiTutorPage(
             "history" -> {
                 var historyQuery by remember { mutableStateOf("") }
                 var selectedFilter by remember { mutableStateOf("All") }
-                var editingChat by remember { mutableStateOf<GuruChat?>(null) }
-                var renameDraft by remember { mutableStateOf("") }
-                var tagDraft by remember { mutableStateOf("") }
-
-                val presetSubjects = listOf("Physics", "Math", "Chemistry", "Biology", "CS", "English", "History")
                 val usedTags = remember(vm.chats) {
                     vm.chats.mapNotNull { it.subjectTag.trim().takeIf { t -> t.isNotEmpty() } }.distinct().sorted()
                 }
@@ -1800,79 +1777,6 @@ fun AiTutorPage(
                             matchesFilter && matchesSearch
                         }
                         .sortedWith(compareByDescending<GuruChat> { it.isPinned }.thenByDescending { it.updatedAt })
-                }
-
-                val activeEdit = editingChat
-                if (activeEdit != null) {
-                    AlertDialog(
-                        onDismissRequest = { editingChat = null },
-                        containerColor = FocusPalette.Card,
-                        title = {
-                            Text("Rename & Tag Chat", color = FocusPalette.TextPrimary, fontWeight = FontWeight.ExtraBold)
-                        },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = renameDraft,
-                                    onValueChange = { renameDraft = it.take(80) },
-                                    label = { Text("Chat title") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = tutorTextFieldColors(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = tagDraft,
-                                    onValueChange = { tagDraft = it.take(24) },
-                                    label = { Text("Subject tag (optional)") },
-                                    placeholder = { Text("e.g. Physics, Math, Coding") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = tutorTextFieldColors(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    presetSubjects.forEach { subj ->
-                                        val isSel = tagDraft.equals(subj, ignoreCase = true)
-                                        Surface(
-                                            color = if (isSel) accent.copy(alpha = 0.18f) else FocusPalette.CardSoft,
-                                            shape = RoundedCornerShape(999.dp),
-                                            border = BorderStroke(1.dp, if (isSel) accent else FocusPalette.Border),
-                                            modifier = Modifier.clickable { tagDraft = if (isSel) "" else subj }
-                                        ) {
-                                            Text(
-                                                text = subj,
-                                                color = if (isSel) accent else FocusPalette.TextSecondary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    vm.renameChat(activeEdit.id, renameDraft)
-                                    vm.setChatSubjectTag(activeEdit.id, tagDraft)
-                                    editingChat = null
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White)
-                            ) { Text("Save", fontWeight = FontWeight.Bold) }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { editingChat = null }) {
-                                Text("Cancel", color = FocusPalette.TextMuted)
-                            }
-                        }
-                    )
                 }
 
                 LazyColumn(
@@ -1956,11 +1860,7 @@ fun AiTutorPage(
                                 onOpen = { vm.openExistingChat(chat.id) },
                                 onDelete = { chatToDelete = chat },
                                 onTogglePin = { vm.togglePinChat(chat.id) },
-                                onEditMeta = {
-                                    editingChat = chat
-                                    renameDraft = chat.title
-                                    tagDraft = chat.subjectTag
-                                }
+                                onEditMeta = { renameTagTarget = chat }
                             )
                         }
                     }
@@ -2956,7 +2856,7 @@ fun AiTutorPage(
                     vm = vm,
                     onOpenSettings = {
                         vm.tavilyStatusMessage = ""
-                        vm.statusMessage = ""
+                        vm.clearStatusNotice()
                         vm.screen = "settings"
                     }
                 )

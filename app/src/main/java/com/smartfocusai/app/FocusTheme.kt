@@ -561,7 +561,7 @@ internal fun computeWeeklyStudyReport(
         completedSessions = sessions,
         totalBlockedAttempts = blocked,
         activeDaysCount = activeDays,
-        bestDayLabel = if ((best?.minutes ?: 0) > 0) best!!.dayLabel else "—",
+        bestDayLabel = best?.takeIf { it.minutes > 0 }?.dayLabel ?: "—",
         bestDayMinutes = best?.minutes ?: 0
     )
 }

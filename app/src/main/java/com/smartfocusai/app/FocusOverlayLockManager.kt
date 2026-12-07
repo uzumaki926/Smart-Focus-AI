@@ -51,7 +51,20 @@ object FocusOverlayLockManager {
         private set
 
     private var fullScreenView: View? = null
+    private var fullScreenWasDark: Boolean = false
     private var statusBadgeText: TextView? = null
+
+    private fun resolveOverlayDarkMode(appCtx: Context): Boolean {
+        val mode = AppThemeMode.load(appCtx)
+        return when (mode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> (
+                appCtx.resources.configuration.uiMode and
+                    android.content.res.Configuration.UI_MODE_NIGHT_MASK
+                ) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+    }
     private var attemptsBadgeText: TextView? = null
     private var blockedBannerText: TextView? = null
     private var timerDigitsText: TextView? = null
@@ -105,12 +118,17 @@ object FocusOverlayLockManager {
                 lastBlockedPkgShown = blockedPackage
             }
 
-            if (fullScreenView != null && isFullScreenShowing) {
+            val wantDark = resolveOverlayDarkMode(appCtx)
+            if (fullScreenView != null && isFullScreenShowing && fullScreenWasDark == wantDark) {
                 fullScreenView?.animate()?.cancel()
                 fullScreenView?.alpha = 1f
                 bindSnapshotToOverlay(appCtx, snapshot, lastBlockedPkgShown)
                 return@runOnMain
             }
+            if (fullScreenView != null && fullScreenWasDark != wantDark) {
+                hideFullScreenInternal(appCtx)
+            }
+            fullScreenWasDark = wantDark
 
             try {
                 val root = buildFullScreenOverlayView(appCtx, snapshot, lastBlockedPkgShown)
@@ -383,13 +401,22 @@ object FocusOverlayLockManager {
             isFocusable = true
             isFocusableInTouchMode = true
             isClickable = true
+            val isDarkOverlay = resolveOverlayDarkMode(appCtx)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#F2F5F1"),
-                    Color.parseColor("#F2F5F1"),
-                    Color.parseColor("#E7EFE8")
-                )
+                if (isDarkOverlay) {
+                    intArrayOf(
+                        Color.parseColor("#0B1614"),
+                        Color.parseColor("#0F1E1B"),
+                        Color.parseColor("#132420")
+                    )
+                } else {
+                    intArrayOf(
+                        Color.parseColor("#F2F5F1"),
+                        Color.parseColor("#F2F5F1"),
+                        Color.parseColor("#E7EFE8")
+                    )
+                }
             )
             requestFocus()
         }
@@ -603,12 +630,13 @@ object FocusOverlayLockManager {
         content.addView(timerCard)
 
         // Always-allowed Essentials card: Phone, SMS, Contacts
+        val isDarkOverlay = resolveOverlayDarkMode(appCtx)
         val essentialsCard = LinearLayout(appCtx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(appCtx, 16), dp(appCtx, 14), dp(appCtx, 16), dp(appCtx, 14))
             background = roundedBg(
-                fillColor = Color.parseColor("#DFEAE0"),
-                strokeColor = Color.argb(95, 16, 185, 129),
+                fillColor = if (isDarkOverlay) Color.parseColor("#172C27") else Color.parseColor("#DFEAE0"),
+                strokeColor = if (isDarkOverlay) Color.parseColor("#28453E") else Color.argb(95, 16, 185, 129),
                 strokePx = dp(appCtx, 1),
                 radiusPx = dp(appCtx, 20).toFloat()
             )
@@ -617,7 +645,13 @@ object FocusOverlayLockManager {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(appCtx, 16) }
         }
-        essentialsCard.addView(makeSectionHeader(appCtx, "ESSENTIALS · ALWAYS ALLOWED", Color.parseColor("#3C504B")))
+        essentialsCard.addView(
+            makeSectionHeader(
+                appCtx,
+                "ESSENTIALS · ALWAYS ALLOWED",
+                if (isDarkOverlay) Color.parseColor("#9AD9C7") else Color.parseColor("#3C504B")
+            )
+        )
 
         val essentialApps = AccessibilityHelper.resolveEssentialQuickApps(appCtx)
         val essRow = LinearLayout(appCtx).apply {
@@ -876,9 +910,10 @@ object FocusOverlayLockManager {
         isClickable = true
         isFocusable = true
         setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 10))
+        val isDarkTile = resolveOverlayDarkMode(ctx)
         background = roundedBg(
-            fillColor = Color.parseColor("#FFFFFF"),
-            strokeColor = Color.parseColor("#D1DFD3"),
+            fillColor = if (isDarkTile) Color.parseColor("#12231F") else Color.parseColor("#FFFFFF"),
+            strokeColor = if (isDarkTile) Color.parseColor("#28453E") else Color.parseColor("#D1DFD3"),
             strokePx = dp(ctx, 1),
             radiusPx = dp(ctx, 16).toFloat()
         )
@@ -903,7 +938,7 @@ object FocusOverlayLockManager {
             addView(
                 TextView(ctx).apply {
                     text = fallbackText
-                    setTextColor(Color.parseColor("#0E1D1A"))
+                    setTextColor(if (isDarkTile) Color.parseColor("#ECF2EE") else Color.parseColor("#0E1D1A"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                     gravity = Gravity.CENTER
                     layoutParams = LinearLayout.LayoutParams(dp(ctx, 32), dp(ctx, 32))
@@ -920,7 +955,7 @@ object FocusOverlayLockManager {
         addView(
             TextView(ctx).apply {
                 text = title
-                setTextColor(Color.parseColor("#0E1D1A"))
+                setTextColor(if (isDarkTile) Color.parseColor("#ECF2EE") else Color.parseColor("#0E1D1A"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setTypeface(Typeface.DEFAULT_BOLD)
                 maxLines = 1

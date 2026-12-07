@@ -85,6 +85,7 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             return true
         }
 
+        @SuppressLint("MissingPermission")
         private fun scheduleAtTime(
             context: Context,
             taskId: String,
@@ -172,6 +173,10 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
+        /** True only when the task still exists and its reminder toggle is still enabled. */
+        internal fun shouldDeliverTaskReminder(liveTask: RoutineTask?): Boolean =
+            liveTask != null && liveTask.reminderEnabled
+
         /** True on Android <12, or when exact alarm permission is allowed on Android 12+. */
         fun canScheduleExactAlarms(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -204,7 +209,10 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
 
         val savedTasks = loadSavedRoutineTasks(context)
         val liveTask = savedTasks.firstOrNull { it.id == taskId }
-        if (liveTask != null && !liveTask.reminderEnabled) return
+        if (!shouldDeliverTaskReminder(liveTask)) {
+            cancelTaskReminder(context, taskId)
+            return
+        }
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val channel = NotificationChannel(

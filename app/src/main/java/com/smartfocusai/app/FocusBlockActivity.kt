@@ -113,25 +113,50 @@ class FocusBlockActivity : ComponentActivity() {
         }
     }
 
+    private fun applySystemBarsForTheme(isDark: Boolean) {
+        val style = if (isDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
+
     private var blockedPackageState by mutableStateOf("")
     private var attemptCountState by mutableIntStateOf(1)
     private var previewModeState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            )
-        )
+        val savedMode = AppThemeMode.load(this)
+        FocusPalette.themeMode = savedMode
+        val sysNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (savedMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> sysNight
+        }
+        FocusPalette.isDarkMode = initialDark
+        applySystemBarsForTheme(initialDark)
         super.onCreate(savedInstanceState)
         readIntentExtras(intent)
 
         setContent {
+            val sysDarkNow = androidx.compose.foundation.isSystemInDarkTheme()
+            val resolvedDark = when (FocusPalette.themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> sysDarkNow
+            }
+            if (FocusPalette.isDarkMode != resolvedDark) {
+                FocusPalette.isDarkMode = resolvedDark
+            }
+            LaunchedEffect(resolvedDark) {
+                applySystemBarsForTheme(resolvedDark)
+            }
             MaterialTheme(colorScheme = FocusPalette.ColorScheme) {
                 FocusBlockScreen(
                     blockedPackage = blockedPackageState,

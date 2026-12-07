@@ -240,16 +240,25 @@ class FocusTimerService : Service() {
             manager.cancel(NOTIFICATION_ID)
         }
 
+        @android.annotation.SuppressLint("MissingPermission")
         fun scheduleCompletionAlarm(context: Context, delayMs: Long) {
             try {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val pi = buildCompletionAlarmPendingIntent(context)
                 val triggerAtRealtime = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1000L)
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAtRealtime,
-                    pi
-                )
+                if (RoutineTaskAlarmReceiver.canScheduleExactAlarms(context)) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAtRealtime,
+                        pi
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAtRealtime,
+                        pi
+                    )
+                }
             } catch (_: Exception) {
             }
         }
@@ -374,6 +383,7 @@ class FocusTimerService : Service() {
     private var lastKnownForegroundPkg: String = ""
     private var lastKnownForegroundCls: String = ""
     private var lastUsageScanWallMs: Long = 0L
+    private var lastWidgetMinuteBucket: Int = -1
     private var lastHandledWatchdogResetNonce: Long = 0L
 
     private fun isDeviceScreenOn(): Boolean = try {
@@ -591,6 +601,12 @@ class FocusTimerService : Service() {
 
             FocusOverlayLockManager.updateIfVisible(this@FocusTimerService, snapshot)
 
+            val remMin = ((snapshot.remainingMs + 59_999L) / 60_000L).toInt()
+            if (remMin != lastWidgetMinuteBucket) {
+                lastWidgetMinuteBucket = remMin
+                SmartFocusWidgetProvider.refreshAll(this@FocusTimerService)
+            }
+
             if (canPostNotifications(this@FocusTimerService)) {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.notify(NOTIFICATION_ID, buildOngoingNotification(snapshot))
@@ -624,6 +640,8 @@ class FocusTimerService : Service() {
                 }
                 enterForeground(buildOngoingNotification(snapshot))
                 scheduleCompletionAlarm(this, snapshot.remainingMs)
+                lastWidgetMinuteBucket = ((snapshot.remainingMs + 59_999L) / 60_000L).toInt()
+                SmartFocusWidgetProvider.refreshAll(this)
                 lastUsageScanWallMs = 0L
                 lastWatchdogPkg = null
                 handler.removeCallbacks(timerRunnable)
@@ -635,6 +653,8 @@ class FocusTimerService : Service() {
             ACTION_PAUSE -> {
                 FocusSessionStore.pauseSession(this)
                 cancelCompletionAlarm(this)
+                lastWidgetMinuteBucket = -1
+                SmartFocusWidgetProvider.refreshAll(this)
                 stopForegroundAndSelf(keepOverlayIfLocked = true)
                 return START_NOT_STICKY
             }
@@ -643,6 +663,8 @@ class FocusTimerService : Service() {
                 val extraSec = intent.getIntExtra(EXTRA_SECONDS, 300).coerceAtLeast(60)
                 if (FocusSessionStore.addExtraSeconds(this, extraSec)) {
                     val snapshot = FocusSessionStore.getSnapshot(this)
+                    lastWidgetMinuteBucket = ((snapshot.remainingMs + 59_999L) / 60_000L).toInt()
+                    SmartFocusWidgetProvider.refreshAll(this)
                     if (snapshot.isActive && !snapshot.isPaused) {
                         scheduleCompletionAlarm(this, snapshot.remainingMs)
                         if (canPostNotifications(this)) {
@@ -651,6 +673,7 @@ class FocusTimerService : Service() {
                         }
                     }
                 } else {
+                    SmartFocusWidgetProvider.refreshAll(this)
                     stopForegroundAndSelf()
                 }
             }
@@ -676,6 +699,8 @@ class FocusTimerService : Service() {
                 FocusOverlayLockManager.hideAll(this)
                 MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
                 cancelCompletionAlarm(this)
+                lastWidgetMinuteBucket = -1
+                SmartFocusWidgetProvider.refreshAll(this)
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
             }

@@ -63,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -160,6 +161,13 @@ class MainActivity : ComponentActivity() {
 
         @Volatile
         private var shouldRepinOnResume: Boolean = false
+
+        var routineTasksNonce by mutableIntStateOf(0)
+            private set
+
+        fun notifyRoutineTasksChangedExternally() {
+            routineTasksNonce++
+        }
 
         fun isScreenPinned(context: Context): Boolean = try {
             val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -295,21 +303,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun applySystemBarsForTheme(isDark: Boolean) {
+        val style = if (isDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled dynamically via FocusTimerService.canPostNotifications */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            )
-        )
+        val initialMode = AppThemeMode.load(this)
+        FocusPalette.themeMode = initialMode
+        val sysNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (initialMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> sysNight
+        }
+        FocusPalette.isDarkMode = initialDark
+        applySystemBarsForTheme(initialDark)
         super.onCreate(savedInstanceState)
 
         activeRef = WeakReference(this)
@@ -521,6 +542,9 @@ internal fun mergeRestoredRoutineTasks(context: Context, restored: List<RoutineT
         val merged = byId.values.toList()
         persistRoutineTasks(prefs, merged)
         RoutineTaskAlarmReceiver.syncAllTaskReminders(context, merged)
+        android.os.Handler(Looper.getMainLooper()).post {
+            MainActivity.notifyRoutineTasksChangedExternally()
+        }
     }
     return added
 }
@@ -651,6 +675,13 @@ fun SmartFocusApp(
             addAll(loadRoutineTasks(prefs))
         }
     }
+    val externalRoutineNonce = MainActivity.routineTasksNonce
+    LaunchedEffect(externalRoutineNonce) {
+        if (externalRoutineNonce > 0) {
+            tasks.clear()
+            tasks.addAll(loadRoutineTasks(prefs))
+        }
+    }
 
     var taskText by rememberSaveable { mutableStateOf("") }
     var taskTimeLabel by rememberSaveable { mutableStateOf("") }
@@ -706,14 +737,27 @@ fun SmartFocusApp(
     var isFocusLocked by remember {
         mutableStateOf(FocusSessionStore.isFocusScreenLocked(context))
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val activeLocked = FocusSessionStore.isFocusScreenLocked(context)
-            isFocusLocked = activeLocked
-            if (activeLocked && selectedPage != "Focus" && selectedPage != "AI Tutor") {
-                selectedPage = "Focus"
+    DisposableEffect(context) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            isFocusLocked = FocusSessionStore.isFocusScreenLocked(context)
+        }
+        FocusSessionStore.registerListener(context, listener)
+        isFocusLocked = FocusSessionStore.isFocusScreenLocked(context)
+        onDispose { FocusSessionStore.unregisterListener(context, listener) }
+    }
+    LaunchedEffect(isFocusLocked, selectedPage) {
+        if (isFocusLocked && selectedPage != "Focus" && selectedPage != "AI Tutor") {
+            selectedPage = "Focus"
+        }
+    }
+    // Lightweight 1s safety check ONLY while a Focus session is actively locked (zero idle polling!)
+    LaunchedEffect(isFocusLocked) {
+        while (isFocusLocked) {
+            delay(1_000L)
+            val stillLocked = FocusSessionStore.isFocusScreenLocked(context)
+            if (stillLocked != isFocusLocked) {
+                isFocusLocked = stillLocked
             }
-            delay(250L)
         }
     }
 
@@ -743,6 +787,9 @@ fun SmartFocusApp(
     }
     if (FocusPalette.isDarkMode != resolvedDark) {
         FocusPalette.isDarkMode = resolvedDark
+    }
+    LaunchedEffect(resolvedDark) {
+        (context as? MainActivity)?.applySystemBarsForTheme(resolvedDark)
     }
 
     MaterialTheme(colorScheme = FocusPalette.ColorScheme) {
@@ -1196,6 +1243,7 @@ private fun BottomNavDestination(
     }
 }
 
+@android.annotation.SuppressLint("MissingPermission")
 fun scheduleDailyNotification(
     context: Context,
     hour: Int,
@@ -1221,11 +1269,19 @@ fun scheduleDailyNotification(
     }
 
     try {
-        alarmManager.setAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            calendar.timeInMillis,
-            pendingIntent
-        )
+        if (RoutineTaskAlarmReceiver.canScheduleExactAlarms(context)) {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                calendar.timeInMillis,
+                pendingIntent
+            )
+        } else {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                calendar.timeInMillis,
+                pendingIntent
+            )
+        }
     } catch (_: Exception) {
     }
 }

@@ -1575,7 +1575,7 @@ private fun MarkdownTableCard(
                     val cell = headers.getOrNull(c).orEmpty()
                     Text(
                         text = GuruMathAndMarkdown.stripInlineMarkdown(cell),
-                        color = FocusPalette.Ink,
+                        color = FocusPalette.TextPrimary,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier

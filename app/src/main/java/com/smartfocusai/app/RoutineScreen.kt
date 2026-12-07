@@ -301,7 +301,21 @@ internal fun DailyRoutinePage(
     var statusFilter by remember { mutableStateOf("All") } // "All" | "Active" | "Done"
     var showAddDialog by remember { mutableStateOf(false) }
     var addDialogReminder by remember { mutableStateOf(false) }
+    var editReminder by remember { mutableStateOf(false) }
     val routineContext = LocalContext.current
+    var exactAlarmsAllowed by remember {
+        mutableStateOf(RoutineTaskAlarmReceiver.canScheduleExactAlarms(routineContext))
+    }
+    val routineLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(routineLifecycleOwner, routineContext) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                exactAlarmsAllowed = RoutineTaskAlarmReceiver.canScheduleExactAlarms(routineContext)
+            }
+        }
+        routineLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { routineLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var addDialogSection by remember { mutableStateOf(selectedSection) }
     var reminderExpanded by remember { mutableStateOf(scheduleError.isNotBlank()) }
 
@@ -442,7 +456,7 @@ internal fun DailyRoutinePage(
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "Reset completed tasks",
-                                tint = FocusPalette.Ink,
+                                tint = FocusPalette.TextPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -463,12 +477,12 @@ internal fun DailyRoutinePage(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "New routine block",
-                            tint = FocusPalette.Ink,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "New block",
-                            color = FocusPalette.Ink,
+                            color = Color.White,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -494,7 +508,7 @@ internal fun DailyRoutinePage(
                             .clip(RoundedCornerShape(16.dp))
                             .then(
                                 if (day.isToday) {
-                                    Modifier.background(FocusPalette.Ink)
+                                    Modifier.background(if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink)
                                 } else {
                                     Modifier.background(FocusPalette.CardSoft)
                                 }
@@ -562,7 +576,7 @@ internal fun DailyRoutinePage(
                                 modifier = Modifier
                                     .size(5.dp)
                                     .clip(CircleShape)
-                                    .background(FocusPalette.Ink)
+                                    .background(FocusPalette.TextPrimary)
                             )
                             day.isPast -> Box(
                                 modifier = Modifier
@@ -968,12 +982,12 @@ internal fun DailyRoutinePage(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = FocusPalette.Ink,
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = "Day complete! Every routine block finished.",
-                        color = FocusPalette.Ink,
+                        color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.weight(1f)
@@ -1037,7 +1051,7 @@ internal fun DailyRoutinePage(
                             .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
                             .then(
-                                if (selected) Modifier.background(FocusPalette.Ink)
+                                if (selected) Modifier.background(if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink)
                                 else Modifier.background(Color.Transparent)
                             )
                             .clickable { statusFilter = key }
@@ -1260,6 +1274,7 @@ internal fun DailyRoutinePage(
                                     editTitle = task.title
                                     editTime = task.timeLabel
                                     editDur = task.durationMinutes
+                                    editReminder = task.reminderEnabled
                                 },
                                 onDelete = onDeleteTask,
                                 onToggleReminder = onToggleTaskReminder
@@ -1291,6 +1306,7 @@ internal fun DailyRoutinePage(
                                 editTitle = task.title
                                 editTime = task.timeLabel
                                 editDur = task.durationMinutes
+                                    editReminder = task.reminderEnabled
                             },
                             onDelete = onDeleteTask,
                             onToggleReminder = onToggleTaskReminder
@@ -1333,6 +1349,7 @@ internal fun DailyRoutinePage(
                         editTitle = task.title
                         editTime = task.timeLabel
                         editDur = task.durationMinutes
+                                    editReminder = task.reminderEnabled
                     },
                     onDelete = onDeleteTask
                 )
@@ -1530,7 +1547,7 @@ internal fun DailyRoutinePage(
                             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (!RoutineTaskAlarmReceiver.canScheduleExactAlarms(routineContext)) {
+                        if (!exactAlarmsAllowed) {
                             Surface(
                                 color = FocusPalette.MarigoldWash,
                                 shape = RoundedCornerShape(12.dp),
@@ -1794,6 +1811,9 @@ internal fun DailyRoutinePage(
             selectedSection = currentEdit.section,
             allowSectionChange = false,
             presetTimes = editMeta.presetTimes,
+            reminderEnabled = editReminder,
+            showReminderToggle = true,
+            onReminderToggle = { editReminder = it },
             onTitleChange = { editTitle = it },
             onTimeChange = { editTime = it },
             onDurationChange = { editDur = it },
@@ -1801,7 +1821,11 @@ internal fun DailyRoutinePage(
             onDismiss = { editingTask = null },
             onConfirm = {
                 if (editTitle.trim().isNotEmpty()) {
+                    val wasReminding = currentEdit.reminderEnabled
                     onEditTask(currentEdit.id, editTitle, editTime, editDur)
+                    if (editReminder != wasReminding) {
+                        onToggleTaskReminder(currentEdit.id)
+                    }
                     editingTask = null
                 }
             }
@@ -1819,7 +1843,7 @@ private fun SectionFilterPill(
     onClick: () -> Unit
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) FocusPalette.Ink else FocusPalette.CardSoft,
+        targetValue = if (selected) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.CardSoft,
         label = "pill_bg"
     )
     Surface(

@@ -361,7 +361,7 @@ fun PrivacyPolicyConsentGateScreen(
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = FocusPalette.Coral,
                                     uncheckedColor = FocusPalette.TextMuted,
-                                    checkmarkColor = FocusPalette.Ink
+                                    checkmarkColor = Color.White
                                 )
                             )
                             Spacer(Modifier.width(6.dp))
@@ -785,13 +785,9 @@ fun AppPermissionsOnboardingScreen(
                     val primaryBg = when {
                         allGranted -> FocusPalette.Emerald
                         !hasOverlay -> FocusPalette.Coral
-                        else -> FocusPalette.Ink
+                        else -> if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink
                     }
-                    val primaryFg = if (allGranted || (!allGranted && hasOverlay && !hasAccessibility)) {
-                        Color.White
-                    } else {
-                        FocusPalette.Ink
-                    }
+                    val primaryFg = Color.White
 
                     Button(
                         onClick = {

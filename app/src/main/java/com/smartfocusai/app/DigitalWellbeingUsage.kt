@@ -1476,7 +1476,13 @@ fun AppUsagePage(accent: Color) {
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(if (isSelected) FocusPalette.Ink else Color.Transparent)
+                            .background(
+                                if (isSelected) {
+                                    if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
                             .clickable {
                                 selectedPeriod = period
                                 showAllApps = false
@@ -1896,7 +1902,8 @@ fun AppUsagePage(accent: Color) {
 
                 // Compact Top-3 Horizontal Editorial Pill Bars Card
                 if (topThree.isNotEmpty() && totalMs > 0L) {
-                    val pillColors = listOf(FocusPalette.Ink, FocusPalette.Coral, FocusPalette.Violet)
+                    val primaryBarColor = if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink
+                    val pillColors = listOf(primaryBarColor, FocusPalette.Coral, FocusPalette.Violet)
                     val topPeak = topThree.first().foregroundTimeMs.coerceAtLeast(1L)
                     Column(
                         modifier = Modifier
@@ -2180,7 +2187,7 @@ private fun ScreenTimeBarChartCanvas(
             for (i in 0..2) {
                 val y = topPad + (usableH * i / 2f)
                 drawLine(
-                    color = FocusPalette.Ink.copy(alpha = 0.16f),
+                    color = FocusPalette.TextPrimary.copy(alpha = 0.16f),
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
                     strokeWidth = 1.dp.toPx(),
