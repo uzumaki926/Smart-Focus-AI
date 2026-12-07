@@ -1220,14 +1220,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
             lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
 
-        // Direct API-key-only AI Image Generation (toggle button or explicit prompt)
+        // Direct API-key-only Study Diagram / Math Graph generation (toggle button or explicit prompt)
         val wantsImageGen = !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf && !pdfModeActive &&
             effectiveQuestion.isNotBlank() &&
             (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
 
-        if (wantsImageGen && !hasAnyImageGenApiKey()) {
+        val canRunImageReq = hasAnyImageGenApiKey() ||
+            (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(effectiveQuestion))
+        if (wantsImageGen && !canRunImageReq) {
             setErrorNotice(
-                "Image generation ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
+                "Study diagram banane ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
             )
             screen = "settings"
             return
@@ -1350,7 +1352,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             activeCancelFlag = cancelFlag
             activeGenerationChatId = targetChatId
             streamingReplyText = ""
-            loadingStage = "Generating HD image via your API key..."
+            loadingStage = "Preparing study diagram (≤720p)..."
             activeGenerationJob = viewModelScope.launch {
                 try {
                     val imgRes = withContext(Dispatchers.IO) {
@@ -1362,6 +1364,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             dedicatedCfAccountId = dedCfAcc,
                             savedKeys = keysSnapshot,
                             savedChatCfAccountId = chatCfAcc,
+                            onStageUpdate = { stage ->
+                                viewModelScope.launch {
+                                    if (!cancelFlag.get()) loadingStage = stage
+                                }
+                            },
                             isCancelled = { cancelFlag.get() }
                         )
                     }
@@ -1370,29 +1377,43 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     if (imgRes.isSuccess && latestChat != null) {
                         val gen = imgRes.getOrThrow()
                         val caption = gen.revisedPrompt.takeIf { it.isNotBlank() }
-                            ?: "Generated image for: **${cleanImgPrompt.take(180)}**"
+                            ?: "Study diagram for: **${cleanImgPrompt.take(180)}**"
+                        val mime = if (gen.localPath.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
                         val finalChat = latestChat.copy(
                             updatedAt = System.currentTimeMillis(),
                             messages = latestChat.messages + GuruChatMessage(
                                 text = caption,
                                 isUser = false,
                                 imagePath = gen.localPath,
-                                imageMimeType = "image/jpeg",
+                                imageMimeType = mime,
                                 isGeneratedImage = true,
                                 imageEngineLabel = gen.engineLabel,
                                 imagePromptUsed = cleanImgPrompt
                             )
                         )
                         updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                        setInfoNotice("Image generated via ${gen.engineLabel}.")
+                        setInfoNotice("Created via ${gen.engineLabel}.")
                     } else {
-                        setErrorNotice(
-                            "Image generation failed: ${imgRes.exceptionOrNull()?.message ?: "Unknown error"}"
-                        )
+                        val err = imgRes.exceptionOrNull()
+                        if (err is StudyImagePolicyBlockedException && latestChat != null) {
+                            val blockedChat = latestChat.copy(
+                                updatedAt = System.currentTimeMillis(),
+                                messages = latestChat.messages + GuruChatMessage(
+                                    text = err.message.orEmpty(),
+                                    isUser = false
+                                )
+                            )
+                            updateAndPersistChats(listOf(blockedChat) + chats.filterNot { it.id == targetChatId })
+                            setInfoNotice("Only educational / study diagrams & graphs are allowed.")
+                        } else {
+                            setErrorNotice(
+                                "Diagram generation failed: ${err?.message ?: "Unknown error"}"
+                            )
+                        }
                     }
                 } catch (e: Exception) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
-                        setErrorNotice("Image generation failed: ${e.message ?: "Unknown error"}")
+                        setErrorNotice("Diagram generation failed: ${e.message ?: "Unknown error"}")
                     }
                 } finally {
                     if (!cancelFlag.get()) {
@@ -2192,7 +2213,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val conversation = targetChat.messages.take(lastUserIdx + 1)
         val activeImagePaths = collectRecentActiveImagePaths(conversation, windowSize = 6)
 
-        if (wantsImageGen && !hasAnyImageGenApiKey()) {
+        val canRegenImg = hasAnyImageGenApiKey() ||
+            (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(lastQuestion))
+        if (wantsImageGen && !canRegenImg) {
             setErrorNotice("Please add an image-capable API key in Settings first.")
             screen = "settings"
             return
@@ -2238,7 +2261,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         loading = true
         loadingStage = when {
-            wantsImageGen -> "Regenerating HD image via your API key..."
+            wantsImageGen -> "Regenerating study diagram (≤720p)..."
             hasImg -> "${effectiveProvider.name} · reading photo..."
             wantsVideos -> "Finding verified study videos..."
             shouldAutoWeb -> "Searching the web..."
@@ -2269,6 +2292,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             dedicatedCfAccountId = dedCfAcc,
                             savedKeys = keysSnapshot,
                             savedChatCfAccountId = chatCfAcc,
+                            onStageUpdate = { stage ->
+                                viewModelScope.launch {
+                                    if (!cancelFlag.get()) loadingStage = stage
+                                }
+                            },
                             isCancelled = { cancelFlag.get() }
                         )
                     }
@@ -2277,27 +2305,41 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     if (imgRes.isSuccess && latest != null) {
                         val gen = imgRes.getOrThrow()
                         val caption = gen.revisedPrompt.takeIf { it.isNotBlank() }
-                            ?: "Generated image for: **${cleanImgPrompt.take(180)}**"
+                            ?: "Study diagram for: **${cleanImgPrompt.take(180)}**"
+                        val mime = if (gen.localPath.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
                         val updated = latest.copy(
                             updatedAt = System.currentTimeMillis(),
                             messages = latest.messages + GuruChatMessage(
                                 text = caption,
                                 isUser = false,
                                 imagePath = gen.localPath,
-                                imageMimeType = "image/jpeg",
+                                imageMimeType = mime,
                                 isGeneratedImage = true,
                                 imageEngineLabel = gen.engineLabel,
                                 imagePromptUsed = cleanImgPrompt
                             )
                         )
                         updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
-                        setInfoNotice("Image regenerated via ${gen.engineLabel}.")
+                        setInfoNotice("Regenerated via ${gen.engineLabel}.")
                     } else {
-                        setErrorNotice("Regenerate image failed: ${imgRes.exceptionOrNull()?.message ?: "Unknown error"}")
+                        val err = imgRes.exceptionOrNull()
+                        if (err is StudyImagePolicyBlockedException && latest != null) {
+                            val updated = latest.copy(
+                                updatedAt = System.currentTimeMillis(),
+                                messages = latest.messages + GuruChatMessage(
+                                    text = err.message.orEmpty(),
+                                    isUser = false
+                                )
+                            )
+                            updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
+                            setInfoNotice("Only educational / study diagrams & graphs are allowed.")
+                        } else {
+                            setErrorNotice("Regenerate diagram failed: ${err?.message ?: "Unknown error"}")
+                        }
                     }
                 } catch (e: Exception) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
-                        setErrorNotice("Regenerate image failed: ${e.message ?: "Unknown error"}")
+                        setErrorNotice("Regenerate diagram failed: ${e.message ?: "Unknown error"}")
                     }
                 } finally {
                     if (!cancelFlag.get()) {

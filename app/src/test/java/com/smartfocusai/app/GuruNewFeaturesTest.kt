@@ -872,4 +872,183 @@ class GuruNewFeaturesTest {
         assertEquals("black-forest-labs/flux-schnell:free", models.first())
         assertTrue(GuruApiImageGenerator.parseOpenRouterImageModels("not json").isEmpty())
     }
+
+    @Test
+    fun studyImagePolicyAllowsAcademicSubjectsAndBlocksNonStudyPrompts() {
+        // Allowed academic prompts across Biology, Physics, Chemistry, Maths, History, Geography, CS, Economics
+        val stomata = GuruStudyImagePolicy.evaluateStudyPrompt("stomata ki image generate karo")
+        assertTrue(stomata.allowed)
+        assertEquals("Biology", stomata.subject)
+        assertEquals(StudyVisualKind.LABELED_DIAGRAM, stomata.kind)
+
+        val ray = GuruStudyImagePolicy.evaluateStudyPrompt("concave mirror ka ray diagram banao beyond C")
+        assertTrue(ray.allowed)
+        assertEquals("Physics", ray.subject)
+        assertEquals(StudyVisualKind.OPTICS_RAY, ray.kind)
+
+        val mathEq = GuruStudyImagePolicy.evaluateStudyPrompt("maths ke is equation ka graph banao y = x^2 - 4x + 3")
+        assertTrue(mathEq.allowed)
+        assertEquals("Mathematics", mathEq.subject)
+        assertEquals(StudyVisualKind.MATH_GRAPH, mathEq.kind)
+
+        val chem = GuruStudyImagePolicy.evaluateStudyPrompt("structure of atom ka diagram banao")
+        assertTrue(chem.allowed)
+        assertEquals("Chemistry", chem.subject)
+        assertEquals(StudyVisualKind.LABELED_DIAGRAM, chem.kind)
+
+        val hist = GuruStudyImagePolicy.evaluateStudyPrompt("revolt of 1857 timeline banao")
+        assertTrue(hist.allowed)
+        assertEquals("History", hist.subject)
+        assertEquals(StudyVisualKind.TIMELINE, hist.kind)
+
+        val geo = GuruStudyImagePolicy.evaluateStudyPrompt("water cycle diagram banao")
+        assertTrue(geo.allowed)
+        assertEquals("Geography", geo.subject)
+
+        val cs = GuruStudyImagePolicy.evaluateStudyPrompt("binary search flowchart banao")
+        assertTrue(cs.allowed)
+        assertEquals("Computer Science", cs.subject)
+        assertEquals(StudyVisualKind.FLOWCHART, cs.kind)
+
+        val econ = GuruStudyImagePolicy.evaluateStudyPrompt("demand and supply curve graph banao")
+        assertTrue(econ.allowed)
+        assertEquals("Economics", econ.subject)
+        assertEquals(StudyVisualKind.MATH_GRAPH, econ.kind)
+
+        // Non-study prompts MUST be strictly blocked without wasting API credits
+        listOf(
+            "cute cat wallpaper banao",
+            "lamborghini sports car ki photo banao",
+            "anime girl portrait generate karo",
+            "gaming logo for my bgmi channel",
+            "boyfriend girlfriend romantic photo banao",
+            "iron man superhero poster banao",
+            "good morning image with aesthetic beach"
+        ).forEach { blocked ->
+            val dec = GuruStudyImagePolicy.evaluateStudyPrompt(blocked)
+            assertFalse("Should block non-study prompt: $blocked", dec.allowed)
+            assertFalse("Should immediately block without LLM: $blocked", dec.needsLlmCheck)
+        }
+
+        // Hindi / Hinglish ray diagrams & graphs trigger explicit image generation cleanly
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("concave mirror ka ray diagram banao"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("convex lens ray diagram banao jab object F aur 2F ke beech ho"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("graph banao y = x^2 - 4x + 3"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("plot y = sin(x)"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("stomata ki image generate karo"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("convex mirror image formation"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("how to draw stomata diagram"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("explain stomata"))
+    }
+
+    @Test
+    fun studyDiagramDimensionsAndPromptsEnforce720pAndLabelRules() {
+        assertEquals(720, MAX_STUDY_IMAGE_DIM_PX)
+        val (sqW, sqH) = GuruStudyImagePolicy.computeStudyTargetDimensions(1024, 1024)
+        assertEquals(720, sqW)
+        assertEquals(720, sqH)
+
+        val (hdW, hdH) = GuruStudyImagePolicy.computeStudyTargetDimensions(1920, 1080)
+        assertTrue(hdW <= 720 && hdH <= 720)
+        assertEquals(720, hdW)
+        assertEquals(405, hdH)
+
+        val (smW, smH) = GuruStudyImagePolicy.computeStudyTargetDimensions(640, 480)
+        assertEquals(640, smW)
+        assertEquals(480, smH)
+
+        // Labeled diagram prompt includes flat 2D textbook rules, straight pointer lines & quoted exact parts
+        val stDec = GuruStudyImagePolicy.evaluateStudyPrompt("stomata ki image generate karo")
+        val stBp = GuruStudyImagePolicy.buildFallbackBlueprint(stDec, "stomata ki image generate karo")
+        assertTrue(stBp.parts.any { it.name.contains("Guard", ignoreCase = true) })
+        assertTrue(stBp.parts.any { it.name.contains("Stomatal Pore", ignoreCase = true) })
+        val stPrompt = GuruStudyImagePolicy.composeImageApiPrompt(stBp, compactLabels = true)
+        assertTrue(stPrompt.contains("NOT photorealistic"))
+        assertTrue(stPrompt.contains("pointer lines"))
+        assertTrue(stPrompt.contains("\"GUARD CELLS\""))
+
+        // Math graph prompt forbids extra part-name clutter & focuses strictly on axes, numbers & equation
+        val gDec = GuruStudyImagePolicy.evaluateStudyPrompt("graph banao y = 2x + 3")
+        val gBp = GuruStudyImagePolicy.buildFallbackBlueprint(gDec, "graph banao y = 2x + 3")
+        val gPrompt = GuruStudyImagePolicy.composeImageApiPrompt(gBp)
+        assertTrue(gPrompt.contains("ONLY axes, numbers, and the equation"))
+        assertFalse(gBp.needsLabels)
+
+        // LLM JSON blueprint parser strips <think> blocks & code fences and respects educational=false
+        val blockedJson = """<think>thinking...</think>```json
+            {"educational": false, "reason": "Entertainment movie poster is not study material."}
+            ```"""
+        val parsedBlocked = GuruStudyImagePolicy.parseBlueprintJson(blockedJson, stDec)
+        assertFalse(parsedBlocked?.allowed ?: true)
+    }
+
+    @Test
+    fun mathExprParserEvaluatesImplicitMulUnicodeAndIntersections() {
+        assertEquals(11.0, MathExprParser.eval("2x^2 + 3", x = 2.0), 1e-6)
+        assertEquals(0.0, MathExprParser.eval("x² − 4x + 3", x = 1.0), 1e-6)
+        assertEquals(0.0, MathExprParser.eval("x² − 4x + 3", x = 3.0), 1e-6)
+        assertEquals(-1.0, MathExprParser.eval("x^2 - 4x + 3", x = 2.0), 1e-6)
+        assertEquals(3.0, MathExprParser.eval("|x - 5|", x = 2.0), 1e-6)
+        assertEquals(4.0, MathExprParser.eval("√(16)"), 1e-6)
+        assertEquals(0.0, MathExprParser.eval("sin(pi)"), 1e-6)
+
+        val quadEqs = MathExprParser.extractEquations("maths ke is equation ka graph banao y = x^2 - 4x + 3")
+        assertEquals(1, quadEqs.size)
+        val q = quadEqs.first() as ParsedMathEquation.ExplicitY
+        val roots = MathExprParser.findRoots(q.expr, -5.0, 8.0)
+        assertEquals(listOf(1.0, 3.0), roots)
+        val extrema = MathExprParser.findExtrema(q.expr, -5.0, 8.0)
+        assertEquals(1, extrema.size)
+        assertEquals(2.0, extrema[0].first, 1e-2)
+        assertEquals(-1.0, extrema[0].second, 1e-2)
+
+        // Two linear equations + exact intersection (2, 1)
+        val linEqs = MathExprParser.extractEquations("plot 2x + y = 5 and x - y = 1")
+        assertEquals(2, linEqs.size)
+        val hits = MathExprParser.findIntersections(
+            (linEqs[0] as ParsedMathEquation.ExplicitY).expr,
+            (linEqs[1] as ParsedMathEquation.ExplicitY).expr,
+            -5.0, 5.0
+        )
+        assertEquals(1, hits.size)
+        assertEquals(2.0, hits[0].first, 1e-2)
+        assertEquals(1.0, hits[0].second, 1e-2)
+
+        // Implicit circle equation
+        val circleEqs = MathExprParser.extractEquations("x^2 + y^2 = 25 ka graph banao")
+        assertEquals(1, circleEqs.size)
+        assertTrue(circleEqs[0] is ParsedMathEquation.ImplicitXY)
+
+        // Trig detection
+        val trigEqs = MathExprParser.extractEquations("y = sin(x) ka graph")
+        assertEquals(1, trigEqs.size)
+        assertTrue((trigEqs[0] as ParsedMathEquation.ExplicitY).usesTrig)
+    }
+
+    @Test
+    fun opticsRaySpecParserComputesRealMirrorAndLensFormulas() {
+        val cmBeyond = OpticsRaySpecParser.parse("concave mirror ka ray diagram banao object beyond C")!!
+        assertEquals(OpticsElementType.CONCAVE_MIRROR, cmBeyond.element)
+        assertEquals(OpticsObjectPosition.BEYOND_C, cmBeyond.position)
+        assertTrue(cmBeyond.imageDistUnits!! in -2.0..-1.0) // Real image strictly between F (-1) & C (-2)
+        assertTrue(cmBeyond.magnification!! < 0.0 && kotlin.math.abs(cmBeyond.magnification!!) < 1.0)
+
+        val cmVirtual = OpticsRaySpecParser.parse("concave mirror ray diagram between F and P")!!
+        assertTrue(cmVirtual.imageDistUnits!! > 0.0) // Virtual behind mirror
+        assertTrue(cmVirtual.magnification!! > 1.0)  // Erect & enlarged
+
+        val clHinglish = OpticsRaySpecParser.parse("convex lens ka ray diagram jab object F aur 2F ke beech ho")!!
+        assertEquals(OpticsElementType.CONVEX_LENS, clHinglish.element)
+        assertEquals(OpticsObjectPosition.BETWEEN_C_AND_F, clHinglish.position)
+        assertTrue(clHinglish.imageDistUnits!! > 2.0) // Beyond 2F2
+
+        val atF = OpticsRaySpecParser.parse("convex lens ray diagram at focus")!!
+        assertEquals(null, atF.imageDistUnits) // Parallel rays to infinity
+
+        val prism = OpticsRaySpecParser.parse("prism dispersion ray diagram banao")!!
+        assertEquals(OpticsElementType.GLASS_PRISM, prism.element)
+
+        val slab = OpticsRaySpecParser.parse("glass slab refraction diagram banao")!!
+        assertEquals(OpticsElementType.GLASS_SLAB, slab.element)
+    }
 }

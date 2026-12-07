@@ -266,37 +266,60 @@ internal object GuruIntentRouter {
     }
 
     private val imageGenExclusionRegex = Regex(
-        """\b(mirror|lens|refraction|reflection|optics|focal\s+length|concave|convex|how\s+to|kaise\s+banay|python|code|html|css|pdf|slides|pptx|mcq|quiz|summarize|explain)\b""",
+        """\b(how\s+to|kaise\s+banay|kaise\s+banate|python|code|matplotlib|html|css|javascript|pdf|slides|pptx|mcq|quiz|summarize|explain|define|samjhao|samjhaao|kya\s+hota|what\s+is)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val pureOpticsTheoryRegex = Regex(
+        """\b(image\s+formation|focal\s+length\s+numerical|mirror\s+formula|lens\s+formula|power\s+of\s+lens|magnification\s+formula)\b""",
         RegexOption.IGNORE_CASE
     )
 
     /**
-     * Returns true when the user explicitly asks to **generate / draw / create an AI image**
-     * (English, Hinglish, or Hindi), while skipping physics optics / "how to" / coding prompts.
+     * Returns true when the user explicitly asks to **generate / draw / plot an image, textbook
+     * diagram, physics ray diagram, math graph, timeline, or flowchart** (English, Hinglish, Hindi),
+     * while skipping "how to" / coding / PDF / explain / pure theory questions.
      */
     fun isExplicitImageGenerationRequest(prompt: String): Boolean {
         val clean = prompt.trim()
         if (clean.length < 4) return false
-        if (Regex("""^/(imagine|draw|paint|img|image)\s+\S""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+        if (Regex("""^/(imagine|draw|paint|img|image|diagram|graph)\s+\S""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
             return true
         }
         if (imageGenExclusionRegex.containsMatchIn(clean)) return false
+        val asksCreateVerb = Regex(
+            """\b(generate|create|draw|paint|make|render|design|plot|sketch|banao|bana\s*do|bna\s*do|banaye|bnaye|bana\s*kar\s*do|create\s+karo|draw\s+karo|plot\s+karo|generate\s+karo|generate\s+kar\s*do)\b|बनाओ|बना\s*दो|बनाइए|बनाएं|जनरेट\s*करो""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(clean)
+        if (!asksCreateVerb) return false
+        if (pureOpticsTheoryRegex.containsMatchIn(clean) && !Regex("""\b(ray\s+diagram|diagram|draw|banao|bana\s*do)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+            return false
+        }
+        val nounGroup = """(ray\s+diagram|circuit\s+diagram|block\s+diagram|venn\s+diagram|free\s+body\s+diagram|mind\s+map|bar\s+graph|line\s+graph|pie\s+chart|flow\s*chart|time\s*line|image|photo|picture|pic|illustration|art|artwork|wallpaper|logo|poster|sketch|anime|cartoon|portrait|diagram|graph|graaf|chart|histogram|map|tasveer|tasvir|chitra|aarekh)"""
         return Regex(
-            """\b(generate|create|draw|paint|make|render|design)\s+(?:me\s+)?(?:an?\s+)?(?:hd\s+|4k\s+|realistic\s+|detailed\s+|clean\s+|ai\s+)?(image|photo|picture|pic|illustration|art|artwork|wallpaper|logo|poster|sketch|anime|cartoon|portrait|diagram)\b""",
+            """\b(generate|create|draw|paint|make|render|design|plot|sketch)\s+(?:me\s+)?(?:an?\s+)?(?:hd\s+|4k\s+|realistic\s+|detailed\s+|clean\s+|simple\s+|clear\s+|labeled\s+|labelled\s+|2d\s+|ncert\s+|textbook\s+|study\s+|ai\s+)?$nounGroup\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(clean) ||
             Regex(
-                """\b(?:ai\s+)?(image|photo|picture|pic|tasveer|tasvir|chitra|wallpaper|logo|poster|sketch|diagram)\s+(generate|banao|bana\s*do|bna\s*do|banaye|bnaye|create\s+karo|draw\s+karo)\b""",
+                """\b(?:ai\s+|labeled\s+|labelled\s+|2d\s+)?$nounGroup\s+(?:of\s+.{1,40}\s+)?(generate|banao|bana\s*do|bna\s*do|banaye|bnaye|bana\s*kar\s*do|create\s+karo|draw\s+karo|plot\s+karo)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(clean) ||
-            Regex("""(?:इमेज|फोटो|फ़ोटो|तस्वीर|चित्र|पोस्टर|लोगो|वॉलपेपर)\s*(?:बनाओ|बना\s*दो|बनाइए|जनरेट\s*करो|बनाएं)""").containsMatchIn(clean)
+            Regex(
+                """\b(banao|bana\s*do|bna\s*do|generate\s+karo|draw|plot)\b.{0,40}\b$nounGroup\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(clean) ||
+            Regex(
+                """\bplot\s+(?:the\s+)?(?:equation\s+|function\s+|curve\s+)?(?:y|f\s*\(\s*x\s*\)|x)\s*=""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(clean) ||
+            Regex("""(?:इमेज|फोटो|फ़ोटो|तस्वीर|चित्र|आरेख|डायग्राम|रे\s*डायग्राम|किरण\s*आरेख|ग्राफ|फ्लोचार्ट|टाइमलाइन|मानचित्र|पोस्टर|लोगो|वॉलपेपर)\s*(?:बनाओ|बना\s*दो|बनाइए|जनरेट\s*करो|बनाएं)""").containsMatchIn(clean)
     }
 
-    /** Cleans trigger prefixes like `/imagine ` so the API image model gets a crisp visual prompt. */
+    /** Cleans trigger prefixes like `/imagine ` or `/diagram ` so the generator gets a crisp prompt. */
     fun extractImageGenerationPrompt(prompt: String): String {
         val clean = prompt.trim()
         return clean
-            .replace(Regex("""^/(imagine|draw|paint|img|image)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^/(imagine|draw|paint|img|image|diagram|graph)\s+""", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { clean }
     }

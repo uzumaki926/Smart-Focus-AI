@@ -1096,7 +1096,7 @@ fun AiTutorPage(
                                         ) {
                                             Icon(Icons.Default.Image, null, tint = FocusPalette.Violet, modifier = Modifier.size(13.dp))
                                             Text(
-                                                text = "Generate Image",
+                                                text = "Study Diagram",
                                                 color = FocusPalette.Violet,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
@@ -2796,7 +2796,7 @@ fun AiTutorPage(
 
                                 if (imgCardExpanded) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
-                                        text = "Generate HD images strictly using your own API key. Saved Gemini, OpenAI, OpenRouter, or Cloudflare chat keys already work automatically — or paste a free dedicated key below (auto-detected: hf_ Hugging Face, sk_ Pollinations, or Cloudflare Workers AI token).",
+                                        text = "Generate clean ≤720p study-only textbook diagrams with labeled parts & pointer lines, exact physics ray diagrams, and math equation graphs strictly via your API key. Saved Gemini, OpenAI, OpenRouter, or Cloudflare chat keys already work automatically — or paste a free dedicated key below (hf_ Hugging Face, sk_ Pollinations, or Cloudflare Workers AI token).",
                                         color = FocusPalette.TextSecondary,
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp
@@ -3444,8 +3444,8 @@ fun AiTutorPage(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     val chatStarters = listOf(
-                                        "Generate Image" to "Generate an image of a clean labeled solar system study poster on dark blue background",
-                                        "One-Shot Video" to "Best one-shot revision video for Organic Chemistry with links and where it is hosted.",
+                                        "Stomata Diagram" to "Stomata ka labeled diagram generate karo",
+                                        "Math Graph" to "Graph banao y = x^2 - 4x + 3",
                                         "Deep Dive Notes" to "Write complete exam-ready study notes on Newton's Laws of Motion with derivations and numericals.",
                                         "Quick Quiz" to "Give me 5 practice MCQs with step-by-step answers on Quadratic Equations."
                                     )
@@ -3873,7 +3873,7 @@ fun AiTutorPage(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = if (genImgOn) "Image Gen · ON" else "Generate Image",
+                                    text = if (genImgOn) "Diagram · ON (≤720p)" else "Study Diagram",
                                     color = if (genImgOn) Color.White else FocusPalette.Violet,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -4111,7 +4111,7 @@ fun AiTutorPage(
                                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 21.5.sp),
                                 placeholder = {
                                     val hint = when {
-                                        vm.createImageMode -> "Describe image to generate (via API key)..."
+                                        vm.createImageMode -> "Study topic, ray diagram, or math equation (≤720p)..."
                                         vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
                                         vm.createPdfMode -> "Enter topic for PDF notes..."
                                         else -> "Ask anything, generate image, attach photo/PDF..."

@@ -80,7 +80,14 @@ object GuruWebMediaHelper {
         return try {
             val file = File(localPath)
             if (!file.exists()) return Result.failure(Exception("Image file not found."))
-            saveImageBytesToGallery(context, file.readBytes(), titleHint, "image/jpeg", "jpg")
+            val isPng = localPath.endsWith(".png", ignoreCase = true)
+            saveImageBytesToGallery(
+                context,
+                file.readBytes(),
+                titleHint,
+                if (isPng) "image/png" else "image/jpeg",
+                if (isPng) "png" else "jpg"
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }

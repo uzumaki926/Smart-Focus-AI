@@ -582,12 +582,13 @@ internal fun GeneratedLocalImageCard(
                         }
                     }
                 )
+                val imgMime = if (localPath.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
                 MiniActionChip(
                     icon = Icons.Default.Share,
                     label = "Share",
                     tint = FocusPalette.TextSecondary,
                     onClick = {
-                        GuruPdfGenerator.shareFileExternally(context, File(localPath), "image/jpeg", "AI Image")
+                        GuruPdfGenerator.shareFileExternally(context, File(localPath), imgMime, "Study Diagram")
                     }
                 )
                 MiniActionChip(
@@ -597,10 +598,10 @@ internal fun GeneratedLocalImageCard(
                     onClick = {
                         val file = File(localPath)
                         if (isDriveConnected) {
-                            onUploadFileToDrive(file, "image/jpeg", file.name)
+                            onUploadFileToDrive(file, imgMime, file.name)
                         } else {
                             GuruPdfGenerator.shareFileExternally(
-                                context, file, "image/jpeg", "AI Image",
+                                context, file, imgMime, "Study Diagram",
                                 targetPackage = GoogleCloudConnector.PKG_GOOGLE_DRIVE
                             )
                         }
