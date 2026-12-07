@@ -102,7 +102,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -430,10 +432,39 @@ fun AiTutorPage(
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
 
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap != null) vm.attachCameraBitmap(bitmap)
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        if (success && !path.isNullOrBlank()) {
+            vm.attachCameraFile(path)
+        } else if (!path.isNullOrBlank()) {
+            uiScope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
+        }
+    }
+
+    fun launchFullResCamera() {
+        try {
+            val captureFile = AiTutorStorage.createTempCameraCaptureFile(context)
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                captureFile
+            )
+            pendingCameraFilePath = captureFile.absolutePath
+            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+            FocusSessionStore.markAllowedExternalLaunch()
+            cameraLauncher.launch(contentUri)
+        } catch (e: Exception) {
+            pendingCameraFilePath = null
+            Toast.makeText(
+                context,
+                "Camera open nahi ho paya: ${e.message ?: "No camera app found"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     val photoLauncher = rememberLauncherForActivityResult(
@@ -2170,7 +2201,12 @@ fun AiTutorPage(
                         val isConnected = vm.isProviderSavedConnected(provider.id)
                         val isSelected = vm.selectedProviderId == provider.id && isConnected
                         val draftKeyNow = vm.draftKeys[provider.id].orEmpty()
-                        val hasUnsavedDraft = normalizeSecretKey(draftKeyNow) != vm.savedKeys[provider.id].orEmpty()
+                        val normalizedDraftModel = vm.draftModels[provider.id].orEmpty().trim()
+                            .let { if (AiAutoModelRouter.isAutoModelSelection(provider.id, it)) AUTO_MODEL_ID else it }
+                        val normalizedSavedModel = vm.savedModels[provider.id].orEmpty().trim()
+                            .let { if (AiAutoModelRouter.isAutoModelSelection(provider.id, it)) AUTO_MODEL_ID else it }
+                        val hasUnsavedDraft = normalizeSecretKey(draftKeyNow) != vm.savedKeys[provider.id].orEmpty() ||
+                            (isConnected && normalizedDraftModel != normalizedSavedModel)
                         var expanded by remember(provider.id, expandAllProviders) {
                             mutableStateOf(expandAllProviders || (provider.id == "gemini" && availableProviders.isEmpty()))
                         }
@@ -2242,9 +2278,18 @@ fun AiTutorPage(
                                             }
                                         }
                                         Text(
-                                            text = "Model: ${vm.savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel.ifBlank { "Custom" } }}",
-                                            color = FocusPalette.TextMuted,
+                                            text = "Model: ${AiAutoModelRouter.formatModelDisplayLabel(provider.id, vm.savedModels[provider.id])}",
+                                            color = if (AiAutoModelRouter.isAutoModelSelection(provider.id, vm.savedModels[provider.id])) {
+                                                FocusPalette.Emerald
+                                            } else {
+                                                FocusPalette.TextMuted
+                                            },
                                             fontSize = 12.sp,
+                                            fontWeight = if (AiAutoModelRouter.isAutoModelSelection(provider.id, vm.savedModels[provider.id])) {
+                                                FontWeight.SemiBold
+                                            } else {
+                                                FontWeight.Normal
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -2453,31 +2498,158 @@ fun AiTutorPage(
                                         )
                                     }
 
-                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Text("Model ID", color = FocusPalette.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        OutlinedTextField(
-                                            value = vm.draftModels[provider.id].orEmpty(),
-                                            onValueChange = {
-                                                vm.draftModels[provider.id] = it
-                                                vm.providerTestResults.remove(provider.id)
-                                            },
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val supportsAuto = AiAutoModelRouter.supportsAutoMode(provider.id)
+                                        val draftModelRaw = vm.draftModels[provider.id].orEmpty().trim()
+                                        val isAutoSelected = supportsAuto &&
+                                            AiAutoModelRouter.isAutoModelSelection(provider.id, draftModelRaw)
+
+                                        Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            placeholder = { Text(provider.defaultModel.ifBlank { "e.g. gpt-4o-mini" }, fontSize = 13.5.sp) },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = tutorTextFieldColors()
-                                        )
-                                        if (provider.suggestedModels.isNotEmpty()) {
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (supportsAuto) "Model Selection" else "Model ID",
+                                                color = FocusPalette.TextSecondary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            if (supportsAuto) {
+                                                Surface(
+                                                    color = if (isAutoSelected) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.CardSoft,
+                                                    shape = RoundedCornerShape(99.dp),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (isAutoSelected) FocusPalette.Emerald else FocusPalette.Border
+                                                    ),
+                                                    modifier = Modifier.clickable {
+                                                        vm.draftModels[provider.id] = if (isAutoSelected) {
+                                                            provider.defaultModel
+                                                        } else {
+                                                            AUTO_MODEL_ID
+                                                        }
+                                                        vm.providerTestResults.remove(provider.id)
+                                                    }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.AutoAwesome,
+                                                            contentDescription = null,
+                                                            tint = if (isAutoSelected) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (isAutoSelected) {
+                                                                if (provider.id == "openrouter") "Auto Free · ON" else "Auto · ON"
+                                                            } else {
+                                                                "Switch to Auto"
+                                                            },
+                                                            color = if (isAutoSelected) FocusPalette.Emerald else FocusPalette.TextSecondary,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (isAutoSelected) {
+                                            Surface(
+                                                color = FocusPalette.Emerald.copy(alpha = 0.10f),
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.45f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.Top,
+                                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = FocusPalette.Emerald,
+                                                        modifier = Modifier.padding(top = 1.dp).size(18.dp)
+                                                    )
+                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Text(
+                                                            text = AiAutoModelRouter.formatModelDisplayLabel(provider.id, AUTO_MODEL_ID),
+                                                            color = FocusPalette.TextPrimary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = AiAutoModelRouter.autoModeDescription(provider.id),
+                                                            color = FocusPalette.TextSecondary,
+                                                            fontSize = 11.sp,
+                                                            lineHeight = 15.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            OutlinedTextField(
+                                                value = vm.draftModels[provider.id].orEmpty(),
+                                                onValueChange = {
+                                                    vm.draftModels[provider.id] = it
+                                                    vm.providerTestResults.remove(provider.id)
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                placeholder = {
+                                                    Text(
+                                                        if (supportsAuto) "auto (or type manual model ID)" else "e.g. gpt-4o-mini",
+                                                        fontSize = 13.5.sp
+                                                    )
+                                                },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = tutorTextFieldColors()
+                                            )
+                                        }
+
+                                        if (provider.suggestedModels.isNotEmpty() || supportsAuto) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .horizontalScroll(rememberScrollState()),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                val currentModel = vm.draftModels[provider.id].orEmpty().trim()
+                                                if (supportsAuto) {
+                                                    Surface(
+                                                        color = if (isAutoSelected) FocusPalette.Emerald.copy(alpha = 0.18f) else FocusPalette.CardSoft,
+                                                        shape = RoundedCornerShape(99.dp),
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (isAutoSelected) FocusPalette.Emerald else FocusPalette.Border
+                                                        ),
+                                                        modifier = Modifier.clickable {
+                                                            vm.draftModels[provider.id] = AUTO_MODEL_ID
+                                                            vm.providerTestResults.remove(provider.id)
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = if (provider.id == "openrouter") "★ Auto (Best Free)" else "★ Auto",
+                                                            color = if (isAutoSelected) FocusPalette.Emerald else FocusPalette.TextSecondary,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = if (isAutoSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
                                                 provider.suggestedModels.forEach { preset ->
-                                                    val isSel = currentModel.equals(preset, ignoreCase = true)
+                                                    val isSel = !isAutoSelected && draftModelRaw.equals(preset, ignoreCase = true)
                                                     val shortLabel = preset.substringAfterLast('/').removeSuffix(":free")
+                                                    val isVision = AiAutoModelRouter.isKnownVisionModel(preset)
+                                                    val chipLabel = buildString {
+                                                        append(shortLabel)
+                                                        if (isVision) append(" · vision")
+                                                        if (preset.endsWith(":free")) append(" · free")
+                                                    }
                                                     Surface(
                                                         color = if (isSel) accent.copy(alpha = 0.16f) else FocusPalette.CardSoft,
                                                         shape = RoundedCornerShape(99.dp),
@@ -2491,7 +2663,7 @@ fun AiTutorPage(
                                                         }
                                                     ) {
                                                         Text(
-                                                            text = if (preset.endsWith(":free")) "$shortLabel · free" else shortLabel,
+                                                            text = chipLabel,
                                                             color = if (isSel) accent else FocusPalette.TextSecondary,
                                                             fontSize = 10.5.sp,
                                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
@@ -2885,7 +3057,12 @@ fun AiTutorPage(
                                 AiPersonaStyle.SMART_TUTOR -> "Smart Tutor · Free"
                             }
                         } else {
-                            "${activeProvider.name.substringBefore(" (")} · API"
+                            val isAuto = AiAutoModelRouter.isAutoModelSelection(
+                                activeProvider.id,
+                                vm.savedModels[activeProvider.id]
+                            )
+                            val shortProv = activeProvider.name.substringBefore(" (")
+                            if (isAuto) "$shortProv · Auto" else "$shortProv · API"
                         }
                         Box {
                             Surface(
@@ -3733,13 +3910,11 @@ fun AiTutorPage(
                                 modifier = Modifier.background(FocusPalette.Surface)
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Camera", color = FocusPalette.TextPrimary) },
+                                    text = { Text("Camera (HD Full-Res)", color = FocusPalette.TextPrimary) },
                                     leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = accent) },
                                     onClick = {
                                         showAttachmentMenu = false
-                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                        FocusSessionStore.markAllowedExternalLaunch()
-                                        cameraLauncher.launch(null)
+                                        launchFullResCamera()
                                     }
                                 )
                                 DropdownMenuItem(

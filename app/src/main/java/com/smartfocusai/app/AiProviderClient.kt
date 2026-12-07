@@ -69,14 +69,20 @@ internal val GURU_PROVIDERS = listOf(
         name = "Groq (Fast Free)",
         defaultModel = "llama-3.3-70b-versatile",
         website = "https://console.groq.com/keys",
-        suggestedModels = listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b")
+        suggestedModels = listOf(
+            "llama-3.3-70b-versatile",
+            "qwen/qwen3.8-27b",
+            "qwen/qwen3-32b",
+            "openai/gpt-oss-20b",
+            "llama-3.1-8b-instant"
+        )
     ),
     GuruProvider(
         id = "cerebras",
         name = "Cerebras (Ultra Fast)",
         defaultModel = "llama-3.3-70b",
         website = "https://cloud.cerebras.ai/",
-        suggestedModels = listOf("llama-3.3-70b", "llama3.1-8b", "qwen-3-32b")
+        suggestedModels = listOf("llama-3.3-70b", "qwen-3-32b", "llama3.1-8b")
     ),
     GuruProvider(
         id = "mistral",
@@ -88,10 +94,11 @@ internal val GURU_PROVIDERS = listOf(
     GuruProvider(
         id = "cloudflare",
         name = "Cloudflare Workers AI",
-        defaultModel = "@cf/openai/gpt-oss-20b",
+        defaultModel = "@cf/meta/llama-4-scout-17b-16e-instruct",
         website = "https://dash.cloudflare.com/",
         defaultUrl = "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1/chat/completions",
         suggestedModels = listOf(
+            "@cf/meta/llama-4-scout-17b-16e-instruct",
             "@cf/openai/gpt-oss-20b",
             "@cf/openai/gpt-oss-120b",
             "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
@@ -100,12 +107,15 @@ internal val GURU_PROVIDERS = listOf(
     GuruProvider(
         id = "openrouter",
         name = "OpenRouter",
-        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
+        defaultModel = "google/gemma-4-31b-it:free",
         website = "https://openrouter.ai/settings/keys",
         suggestedModels = listOf(
+            "google/gemma-4-31b-it:free",
+            "qwen/qwen3.8-27b:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "nvidia/nemotron-3.5-super-vl:free",
             "meta-llama/llama-3.3-70b-instruct:free",
-            "google/gemini-2.0-flash-exp:free",
-            "openai/gpt-4o-mini"
+            "openrouter/free"
         )
     ),
     GuruProvider(
@@ -352,6 +362,8 @@ internal fun requestAiProvider(
     customApiUrl: String = "",
     webSearchContext: String = "",
     videoSearchContext: String = "",
+    ocrPhotoContext: String = "",
+    includeImages: Boolean = true,
     systemPromptOverride: String? = null,
     onPartialText: ((String) -> Unit)? = null,
     isCancelled: (() -> Boolean)? = null
@@ -421,6 +433,10 @@ internal fun requestAiProvider(
                 webSearchContext.take(5500)
         } else ""
 
+        val ocrBlock = if (ocrPhotoContext.isNotBlank()) {
+            "\n\n" + ocrPhotoContext.take(10_000)
+        } else ""
+
         val personaIntro = if (isGemini) {
             "You are Smart Focus AI Tutor speaking with Google Gemini's warm, approachable, bright, and sharp conversational personality. "
         } else {
@@ -450,7 +466,13 @@ internal fun requestAiProvider(
                 "- Real Web Study Images ONLY (NO AI image generation): Synthetic AI image generation is disabled in this app. For visual teaching, the app fetches REAL educational photos & diagrams from the web. Append `[WEB_IMAGE: concise English diagram query]` ONLY when the user asks to see a real photo/image/diagram/map OR asks about a visual textbook concept (like human heart anatomy, photosynthesis diagram, total internal reflection ray diagram, solar system, water cycle, cell structure, circuit diagram, map of a country). Do NOT emit `[WEB_IMAGE: ...]` for casual chat, greetings, coding, math calculations, essays, emails, or normal text answers. NEVER emit `[GENERATE_IMAGE: ...]`. If the user asks to AI-generate fictional art, politely note that AI image generation is turned off and real web images are fetched for study topics instead.\n" +
                 "- Study Videos & One-Shot Lectures: Whenever verified video links are provided below, include clickable `[Video Title](URL)` Markdown links AND explicitly tell the user **where each video is hosted** (platform & channel name, e.g., YouTube • Physics Wallah, Khan Academy, NPTEL, MIT OCW). NEVER fabricate or alter any URL.\n" +
                 "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when the user asks for a PDF, and into a 16:9 Google Slides (.pptx) deck when they ask for slides. So NEVER say you cannot create/generate a PDF or Slides — directly write crisp, well-structured `##` heading notes ready for the file.\n" +
-                "- If a photo is attached, inspect it carefully and explain step-by-step. If a document is attached, ground your answer strictly in the document text." +
+                "- PHOTO / WORKSHEET / EXAM QUESTION PRECISION: Whenever a photo is attached (or OCR photo text is provided below), inspect EVERY question number and sub-part carefully from top to bottom. " +
+                "Understand Indian student shorthand accurately: e.g. '3 ka 1' / '3 ka first' = Question 3 part (i)/(a)/(1); '1 ka 3' / '1 ka third' = Question 1 part (iii)/(c)/(3); 'प्रश्न 3 का (i)' = Q3(i). " +
+                "BEFORE solving each requested question/part, quote or transcribe the EXACT problem statement verbatim (double-checking every digit, +, -, ×, ÷, = sign, decimal, exponent/power, square root, bracket, and fraction numerator/denominator). " +
+                "Solve ONLY the specific parts the user asked for (if multiple parts like Q3(i) and Q1(iii) are requested, solve each under its own clear heading). " +
+                "If any digit, symbol, or cropped line in the photo is genuinely blurry or unreadable, explicitly tell the user which exact spot is unclear instead of guessing wrong.\n" +
+                "- If a document (PDF/DOCX/TXT) is attached, ground your answer strictly in the document text." +
+                ocrBlock +
                 videoBlock +
                 webBlock
             )
@@ -467,10 +489,24 @@ internal fun requestAiProvider(
             else -> 4_096
         }
 
+        val effectiveMaxImgBytes = when (providerId) {
+            "groq" -> 3L * 1024L * 1024L // Groq base64 request payload limit is ~4 MB
+            else -> MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
+        }
+        val useHighDetailImages = providerId == "openai" || providerId == "openrouter"
         val requestJson = if (isGemini) {
             buildGeminiRequest(systemPrompt, recentMessages, docBudgets, maxOutputTokens = maxTokens)
         } else {
-            buildOpenAiRequest(cleanModel, systemPrompt, recentMessages, docBudgets, maxTokens = maxTokens).apply {
+            buildOpenAiRequest(
+                model = cleanModel,
+                systemPrompt = systemPrompt,
+                recentMessages = recentMessages,
+                docBudgets = docBudgets,
+                maxTokens = maxTokens,
+                includeImages = includeImages,
+                highDetailImages = useHighDetailImages,
+                maxTotalImageBytes = effectiveMaxImgBytes
+            ).apply {
                 if (wantsStream) put("stream", true)
             }
         }
@@ -523,6 +559,8 @@ internal fun requestAiProvider(
                 customApiUrl = customApiUrl,
                 webSearchContext = webSearchContext,
                 videoSearchContext = videoSearchContext,
+                ocrPhotoContext = ocrPhotoContext,
+                includeImages = includeImages,
                 systemPromptOverride = systemPromptOverride,
                 onPartialText = null,
                 isCancelled = isCancelled
@@ -536,8 +574,16 @@ internal fun requestAiProvider(
                 ?: "HTTP Error $responseCode"
         }
 
-        // If provider rejected streaming explicitly (400/404/422), retry once cleanly without SSE
-        if (wantsStream && responseCode in setOf(400, 404, 406, 422) && isCancelled?.invoke() != true) {
+        // If provider rejected streaming explicitly (400/404/406/422), retry once cleanly without SSE —
+        // UNLESS the error clearly indicates a missing/retired/text-only model (so Auto Router can switch fast!).
+        val lowerErrBody = responseText.lowercase()
+        val isModelOrVisionRejection = AiAutoModelRouter.isVisionUnsupportedError(lowerErrBody) ||
+            lowerErrBody.contains("does not exist") ||
+            lowerErrBody.contains("no endpoints found") ||
+            lowerErrBody.contains("decommissioned") ||
+            lowerErrBody.contains("not a valid model") ||
+            lowerErrBody.contains("model not found")
+        if (wantsStream && responseCode in setOf(400, 404, 406, 422) && !isModelOrVisionRejection && isCancelled?.invoke() != true) {
             runCatching { connection.disconnect() }
             return requestAiProvider(
                 providerId = providerId,
@@ -547,6 +593,8 @@ internal fun requestAiProvider(
                 customApiUrl = customApiUrl,
                 webSearchContext = webSearchContext,
                 videoSearchContext = videoSearchContext,
+                ocrPhotoContext = ocrPhotoContext,
+                includeImages = includeImages,
                 systemPromptOverride = systemPromptOverride,
                 onPartialText = null,
                 isCancelled = isCancelled
@@ -589,13 +637,18 @@ private fun readBoundedImageBase64(imagePath: String): Pair<String, Long>? {
     return encoded to len
 }
 
-private fun readMultipleImagesBase64(paths: List<String>): List<String> {
+private const val MAX_RECENT_IMAGE_TURNS_INLINED = 2
+
+private fun readMultipleImagesBase64(
+    paths: List<String>,
+    maxTotalBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
+): List<String> {
     if (paths.isEmpty()) return emptyList()
     val result = mutableListOf<String>()
     var totalBytes = 0L
     for (p in paths) {
         val pair = readBoundedImageBase64(p) ?: continue
-        if (totalBytes + pair.second > MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG) break
+        if (totalBytes + pair.second > maxTotalBytes) break
         totalBytes += pair.second
         result.add(pair.first)
     }
@@ -678,10 +731,24 @@ internal fun buildOpenAiRequest(
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
     docBudgets: Map<Int, Int>,
-    maxTokens: Int = 7_500
+    maxTokens: Int = 7_500,
+    includeImages: Boolean = true,
+    highDetailImages: Boolean = false,
+    maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
 ): JSONObject {
     val apiMessages = JSONArray()
     apiMessages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+
+    // Only inline binary images from the most recent image-bearing user turns so older photos
+    // in long chats never overflow provider payload limits (e.g. Groq 4 MB / 5-image cap).
+    val inlinedImageTurnIndices = if (includeImages) {
+        recentMessages.indices
+            .filter { recentMessages[it].isUser && recentMessages[it].allImagePaths.isNotEmpty() }
+            .takeLast(MAX_RECENT_IMAGE_TURNS_INLINED)
+            .toSet()
+    } else {
+        emptySet()
+    }
 
     recentMessages.forEachIndexed { idx, message ->
         val budget = docBudgets[idx] ?: 0
@@ -692,8 +759,8 @@ internal fun buildOpenAiRequest(
         }
 
         val attachedPaths = if (message.isUser) message.allImagePaths else emptyList()
-        if (attachedPaths.isNotEmpty()) {
-            val encodedImages = readMultipleImagesBase64(attachedPaths)
+        if (attachedPaths.isNotEmpty() && idx in inlinedImageTurnIndices) {
+            val encodedImages = readMultipleImagesBase64(attachedPaths, maxTotalBytes = maxTotalImageBytes)
             if (encodedImages.isNotEmpty()) {
                 val mime = message.imageMimeType ?: "image/jpeg"
                 val parts = JSONArray()
@@ -708,10 +775,14 @@ internal fun buildOpenAiRequest(
                         .put("text", formattedText.ifBlank { defaultPrompt })
                 )
                 encodedImages.forEach { encoded ->
+                    val imgUrlObj = JSONObject().put("url", "data:$mime;base64,$encoded")
+                    if (highDetailImages) {
+                        imgUrlObj.put("detail", "high")
+                    }
                     parts.put(
                         JSONObject()
                             .put("type", "image_url")
-                            .put("image_url", JSONObject().put("url", "data:$mime;base64,$encoded"))
+                            .put("image_url", imgUrlObj)
                     )
                 }
                 apiMessages.put(JSONObject().put("role", "user").put("content", parts))
@@ -727,6 +798,15 @@ internal fun buildOpenAiRequest(
                         .put("content", formattedText.ifBlank { missingLabel })
                 )
             }
+        } else if (attachedPaths.isNotEmpty()) {
+            // Text-only model guard (prevents poisoned chat history HTTP 400 errors) or older image turn
+            val label = if (attachedPaths.size > 1) "[Attached ${attachedPaths.size} photos]" else "[Attached photo]"
+            val safeText = formattedText.ifBlank { label }
+            apiMessages.put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("content", safeText)
+            )
         } else if (formattedText.isNotBlank()) {
             apiMessages.put(
                 JSONObject()

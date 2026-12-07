@@ -3,16 +3,20 @@ package com.smartfocusai.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
 private const val MAX_RAW_IMAGE_BYTES = 20L * 1024L * 1024L
-private const val MAX_SAVED_IMAGE_DIM = 1280
-private const val JPEG_QUALITY = 82
+private const val MAX_SAVED_IMAGE_DIM = 2048
+private const val JPEG_QUALITY_DEFAULT = 88
+private const val MAX_SAVED_JPEG_BYTES = 1_500_000 // keeps crisp textbook photos compatible with 4 MB API base64 caps
 private const val LEGACY_TUTOR_PREFS = "smart_focus_ai_tutor"
 private const val LEGACY_CHATS_KEY = "saved_chats"
 
@@ -124,7 +128,48 @@ internal object AiTutorStorage {
     }
 
     /**
-     * Reads, downscales (max 1280px), and JPEG-compresses a user-selected image URI off the main thread.
+     * Creates a temporary JPEG file in cache for full-resolution [TakePicture] camera captures
+     * and cleans up abandoned capture files older than 2 hours.
+     */
+    fun createTempCameraCaptureFile(context: Context): File {
+        val dir = File(context.applicationContext.cacheDir, "camera_captures")
+        if (!dir.exists()) dir.mkdirs()
+        val cutoff = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
+        dir.listFiles()?.forEach { old ->
+            if (old.isFile && old.lastModified() in 1 until cutoff) {
+                runCatching { old.delete() }
+            }
+        }
+        return File(dir, "cap_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+    }
+
+    /** Maps an EXIF orientation constant to (clockwiseRotationDegrees, mirrorHorizontal). */
+    internal fun exifOrientationToTransform(orientation: Int): Pair<Float, Boolean> = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f to false
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f to false
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f to false
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> 0f to true
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180f to true
+        ExifInterface.ORIENTATION_TRANSPOSE -> 90f to true
+        ExifInterface.ORIENTATION_TRANSVERSE -> 270f to true
+        else -> 0f to false
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val (degrees, flipH) = exifOrientationToTransform(orientation)
+        if (degrees == 0f && !flipH) return bitmap
+        val matrix = Matrix().apply {
+            if (flipH) postScale(-1f, 1f)
+            if (degrees != 0f) postRotate(degrees)
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
+
+    /**
+     * Reads, EXIF-auto-rotates upright, downscales (max 2048px for sharp textbook/math reading),
+     * and JPEG-compresses (adaptively bounded ≤ 1.5 MB) a user-selected or camera image URI off the main thread.
      */
     fun saveCompressedImageFromUri(context: Context, uri: Uri): Pair<String, String> {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -143,6 +188,15 @@ internal object AiTutorStorage {
             out.toByteArray()
         } ?: throw Exception("Could not open the selected image.")
 
+        val exifOrientation = runCatching {
+            ByteArrayInputStream(rawBytes).use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
@@ -155,10 +209,12 @@ internal object AiTutorStorage {
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, sampleOpts)
             ?: throw Exception("Could not decode the selected image.")
 
+        val upright = applyExifOrientation(decoded, exifOrientation)
         return try {
-            val path = saveCompressedBitmap(context, decoded)
+            val path = saveCompressedBitmap(context, upright)
             path to "image/jpeg"
         } finally {
+            if (upright !== decoded) upright.recycle()
             decoded.recycle()
         }
     }
@@ -179,9 +235,14 @@ internal object AiTutorStorage {
 
         val file = File(imagesDir(context), "img_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
         try {
-            file.outputStream().use { out ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            var encodedBytes = ByteArray(0)
+            for (q in intArrayOf(JPEG_QUALITY_DEFAULT, 80, 72, 62)) {
+                val baos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                encodedBytes = baos.toByteArray()
+                if (encodedBytes.size <= MAX_SAVED_JPEG_BYTES) break
             }
+            file.writeBytes(encodedBytes)
             return file.absolutePath
         } catch (e: Exception) {
             runCatching { file.delete() }

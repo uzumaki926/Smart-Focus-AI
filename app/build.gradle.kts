@@ -110,6 +110,13 @@ dependencies {
     // PDF text extraction
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
+    // EXIF auto-rotation for camera & gallery photos
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+
+    // Offline on-device OCR fallback (Latin/English/Math + Devanagari/Hindi)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+
     // Unit tests
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

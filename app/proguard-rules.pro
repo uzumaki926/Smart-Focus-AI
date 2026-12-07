@@ -13,6 +13,11 @@
 -dontwarn javax.xml.**
 -dontwarn org.apache.commons.logging.**
 
+# ML Kit bundled on-device text recognition optional references
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.odml.**
+
 # Keep Android entry points declared in AndroidManifest.xml
 -keep public class * extends android.app.Activity
 -keep public class * extends android.app.Service
