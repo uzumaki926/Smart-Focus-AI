@@ -24,6 +24,21 @@ internal object SecurePrefs {
     private const val GCM_TAG_BITS = 128
     private const val ENCRYPTED_PREFIX = "v1:"
     private const val FALLBACK_PREFIX = "p0:"
+    private val keyLock = Any()
+
+    private fun hasKeyAlias(): Boolean = runCatching {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        keyStore.containsAlias(KEY_ALIAS)
+    }.getOrDefault(true)
+
+    private fun hasOtherEncryptedEntries(
+        prefs: android.content.SharedPreferences,
+        excludingKey: String
+    ): Boolean = runCatching {
+        prefs.all.any { (k, v) ->
+            k != excludingKey && v is String && v.startsWith(ENCRYPTED_PREFIX)
+        }
+    }.getOrDefault(true)
 
     private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -82,13 +97,27 @@ internal object SecurePrefs {
             securePrefs.edit().remove(key).apply()
             return
         }
-        val stored = try {
-            encrypt(value)
-        } catch (_: Exception) {
+        val stored = synchronized(keyLock) {
             try {
-                encrypt(value, forceRecreate = true)
+                encrypt(value)
             } catch (_: Exception) {
-                FALLBACK_PREFIX + value
+                // Retry once without deleting the Keystore master key first (protects against transient errors).
+                try {
+                    encrypt(value)
+                } catch (_: Exception) {
+                    // Only recreate the master key if NO other encrypted secrets exist or the alias is missing —
+                    // never destroy KEY_ALIAS while other v1: API keys / OAuth tokens depend on it!
+                    val safeToRecreate = !hasKeyAlias() || !hasOtherEncryptedEntries(securePrefs, key)
+                    if (safeToRecreate) {
+                        try {
+                            encrypt(value, forceRecreate = true)
+                        } catch (_: Exception) {
+                            FALLBACK_PREFIX + value
+                        }
+                    } else {
+                        FALLBACK_PREFIX + value
+                    }
+                }
             }
         }
         securePrefs.edit().putString(key, stored).apply()
@@ -99,13 +128,15 @@ internal object SecurePrefs {
         val securePrefs = appCtx.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
         val encrypted = securePrefs.getString(key, null)
         if (encrypted != null) {
-            val decoded = decrypt(encrypted).orEmpty()
+            val decoded = synchronized(keyLock) { decrypt(encrypted).orEmpty() }
             // Opportunistically upgrade legacy/fallback p0: secrets back to Keystore AES-GCM if healthy now
             if (encrypted.startsWith(FALLBACK_PREFIX) && decoded.isNotEmpty()) {
-                runCatching {
-                    val upgraded = encrypt(decoded)
-                    if (upgraded.startsWith(ENCRYPTED_PREFIX)) {
-                        securePrefs.edit().putString(key, upgraded).apply()
+                synchronized(keyLock) {
+                    runCatching {
+                        val upgraded = encrypt(decoded)
+                        if (upgraded.startsWith(ENCRYPTED_PREFIX)) {
+                            securePrefs.edit().putString(key, upgraded).apply()
+                        }
                     }
                 }
             }

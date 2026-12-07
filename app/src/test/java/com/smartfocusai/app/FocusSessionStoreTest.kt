@@ -285,14 +285,14 @@ class FocusSessionStoreTest {
     }
 
     @Test
-    fun focusScreenStaysLockedAcrossTimerOnlyAndPausedUntilEndedOrExpired() {
+    fun focusScreenUnlocksForTimerOnlyAndPausedAndLocksWhenRunningWithBlocking() {
         val prefs = InMemorySharedPreferences()
         val wall = 1_700_000_000_000L
         val rt = 50_000L
 
         assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall, nowRealtimeMs = rt))
 
-        // Even started with blockingEnabled = false (Timer-Only), Back/Screen Lock remains active
+        // Timer-Only (blockingEnabled = false) must NOT lock the screen
         FocusSessionStore.startSession(
             prefs = prefs,
             durationMinutes = 10,
@@ -304,15 +304,34 @@ class FocusSessionStoreTest {
             nowWallMs = wall,
             nowRealtimeMs = rt
         )
-        assertTrue(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 1_000L, nowRealtimeMs = rt + 1_000L))
+        assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 1_000L, nowRealtimeMs = rt + 1_000L))
+        FocusSessionStore.cancelSession(prefs, nowWallMs = wall + 2_000L, nowRealtimeMs = rt + 2_000L)
 
-        // Pausing must NOT unlock Back/Home bypass
+        // Active session WITH blockingEnabled = true MUST lock while running
+        FocusSessionStore.startSession(
+            prefs = prefs,
+            durationMinutes = 10,
+            label = "Deep Focus",
+            blockMode = FocusBlockMode.ALLOWLIST_SLOTS,
+            strictMode = false,
+            blockingEnabled = true,
+            blockedAppsCount = 3,
+            nowWallMs = wall + 3_000L,
+            nowRealtimeMs = rt + 3_000L
+        )
+        assertTrue(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 4_000L, nowRealtimeMs = rt + 4_000L))
+
+        // Pausing unlocks screen lock (matches shouldBlockAppsNow & privacy docs)
         FocusSessionStore.pauseSession(prefs, nowWallMs = wall + 5_000L, nowRealtimeMs = rt + 5_000L)
-        assertTrue(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 6_000L, nowRealtimeMs = rt + 6_000L))
+        assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 6_000L, nowRealtimeMs = rt + 6_000L))
+
+        // Resuming re-engages screen lock immediately
+        FocusSessionStore.resumeSession(prefs, nowWallMs = wall + 7_000L, nowRealtimeMs = rt + 7_000L)
+        assertTrue(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 8_000L, nowRealtimeMs = rt + 8_000L))
 
         // Cancelling explicitly unlocks immediately
-        FocusSessionStore.cancelSession(prefs, nowWallMs = wall + 7_000L, nowRealtimeMs = rt + 7_000L)
-        assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 8_000L, nowRealtimeMs = rt + 8_000L))
+        FocusSessionStore.cancelSession(prefs, nowWallMs = wall + 9_000L, nowRealtimeMs = rt + 9_000L)
+        assertFalse(FocusSessionStore.isFocusScreenLocked(prefs, nowWallMs = wall + 10_000L, nowRealtimeMs = rt + 10_000L))
     }
 
     @Test

@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -200,6 +201,7 @@ internal fun PhotoCropRotateDialog(
     onApply: (leftFrac: Float, topFrac: Float, rightFrac: Float, bottomFrac: Float, rotateDegrees: Int) -> Unit
 ) {
     var baseBitmap by remember(imagePath) { mutableStateOf<Bitmap?>(null) }
+    var rotatedBitmap by remember(imagePath) { mutableStateOf<Bitmap?>(null) }
     var rotateDeg by remember(imagePath) { mutableIntStateOf(0) }
     var leftF by remember(imagePath) { mutableFloatStateOf(0f) }
     var topF by remember(imagePath) { mutableFloatStateOf(0f) }
@@ -207,20 +209,58 @@ internal fun PhotoCropRotateDialog(
     var bottomF by remember(imagePath) { mutableFloatStateOf(1f) }
 
     LaunchedEffect(imagePath) {
-        baseBitmap = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             AiTutorStorage.decodeThumbnail(imagePath, maxDimPx = 1440)
+        }
+        val prevBase = baseBitmap
+        val prevRot = rotatedBitmap
+        rotatedBitmap = null
+        baseBitmap = loaded
+        if (prevRot != null && prevRot !== prevBase && !prevRot.isRecycled) {
+            runCatching { prevRot.recycle() }
+        }
+        if (prevBase != null && prevBase !== loaded && !prevBase.isRecycled) {
+            runCatching { prevBase.recycle() }
         }
     }
 
-    val displayBitmap = remember(baseBitmap, rotateDeg) {
-        val src = baseBitmap ?: return@remember null
+    LaunchedEffect(baseBitmap, rotateDeg) {
+        val src = baseBitmap ?: return@LaunchedEffect
         val norm = ((rotateDeg % 360) + 360) % 360
-        if (norm == 0) src
-        else runCatching {
-            val m = Matrix().apply { postRotate(norm.toFloat()) }
-            Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
-        }.getOrDefault(src)
+        val nextRot = if (norm == 0) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                if (src.isRecycled) null
+                else runCatching {
+                    val m = Matrix().apply { postRotate(norm.toFloat()) }
+                    Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+                }.getOrNull()
+            }
+        }
+        val prevRot = rotatedBitmap
+        rotatedBitmap = nextRot
+        if (prevRot != null && prevRot !== src && prevRot !== nextRot && !prevRot.isRecycled) {
+            runCatching { prevRot.recycle() }
+        }
     }
+
+    DisposableEffect(imagePath) {
+        onDispose {
+            val rot = rotatedBitmap
+            val base = baseBitmap
+            rotatedBitmap = null
+            baseBitmap = null
+            if (rot != null && rot !== base && !rot.isRecycled) {
+                runCatching { rot.recycle() }
+            }
+            if (base != null && !base.isRecycled) {
+                runCatching { base.recycle() }
+            }
+        }
+    }
+
+    val displayBitmap = (rotatedBitmap ?: baseBitmap)?.takeUnless { it.isRecycled }
 
     Dialog(
         onDismissRequest = onDismiss,

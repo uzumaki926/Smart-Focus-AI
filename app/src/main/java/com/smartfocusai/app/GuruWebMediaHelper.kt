@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -14,48 +15,57 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val MAX_REMOTE_IMAGE_BYTES = 12 * 1024 * 1024
+private const val MAX_IMAGE_REDIRECT_HOPS = 4
 
 /**
- * Lightweight, pure web-media helper for downloading, decoding, and saving REAL educational
+ * Lightweight web-media helper for downloading, decoding, and saving educational
  * diagrams & photos fetched from the web (Tavily / Wikipedia / Wikimedia Commons / Openverse)
- * as well as existing local chat attachments.
- *
- * Synthetic AI image generation has been completely removed to keep the app fast, focused,
- * and free of broken image API keys.
+ * as well as local chat attachments and ≤720p study diagrams.
  */
 object GuruWebMediaHelper {
 
     fun fetchImageBytes(rawUrl: String, readTimeoutMs: Int = 18_000): ByteArray? {
-        if (!isSafeExternalWebUrl(rawUrl)) return null
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = URL(rawUrl).openConnection() as HttpURLConnection
-            conn.instanceFollowRedirects = true
-            conn.connectTimeout = 12_000
-            conn.readTimeout = readTimeoutMs
-            conn.setRequestProperty("User-Agent", "SmartFocusAI/1.4 (Android Study Tutor)")
-            conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
-            val code = conn.responseCode
-            if (code !in 200..299) return null
-            if (!isAcceptableImageContentType(conn.contentType)) return null
-            conn.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val n = input.read(buf)
-                    if (n == -1) break
-                    total += n
-                    if (total > MAX_REMOTE_IMAGE_BYTES) return null
-                    out.write(buf, 0, n)
+        var currentUrl = rawUrl.trim()
+        for (hop in 0..MAX_IMAGE_REDIRECT_HOPS) {
+            if (!isSafeExternalWebUrl(currentUrl)) return null
+            var conn: HttpURLConnection? = null
+            try {
+                conn = URL(currentUrl).openConnection() as HttpURLConnection
+                // Validate every redirect destination manually to prevent SSRF via open redirects.
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 12_000
+                conn.readTimeout = readTimeoutMs
+                conn.setRequestProperty("User-Agent", "SmartFocusAI/1.2 (Android Study Tutor)")
+                conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (loc.isEmpty() || hop == MAX_IMAGE_REDIRECT_HOPS) return null
+                    currentUrl = runCatching { URL(URL(currentUrl), loc).toString() }.getOrNull() ?: return null
+                    continue
                 }
-                out.toByteArray()
+                if (code !in 200..299) return null
+                if (!isAcceptableImageContentType(conn.contentType)) return null
+                return conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        total += n
+                        if (total > MAX_REMOTE_IMAGE_BYTES) return null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            } catch (_: Exception) {
+                return null
+            } finally {
+                conn?.disconnect()
             }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
         }
+        return null
     }
 
     fun decodeBoundedBitmap(bytes: ByteArray, maxDimPx: Int = 960): Bitmap? {
@@ -152,6 +162,14 @@ object GuruWebMediaHelper {
             if (!dir.exists()) dir.mkdirs()
             val outFile = File(dir, fileName)
             outFile.writeBytes(bytes)
+            runCatching {
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(outFile.absolutePath),
+                    arrayOf(mimeType),
+                    null
+                )
+            }
             Result.success(Uri.fromFile(outFile))
         }
     }

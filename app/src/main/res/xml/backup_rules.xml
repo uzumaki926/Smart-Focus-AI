@@ -5,4 +5,6 @@
     <exclude domain="file" path="guru_chats" />
     <exclude domain="file" path="guru_documents" />
     <exclude domain="file" path="guru_images" />
+    <exclude domain="file" path="guru_ai_images" />
+    <exclude domain="file" path="guru_exports" />
 </full-backup-content>

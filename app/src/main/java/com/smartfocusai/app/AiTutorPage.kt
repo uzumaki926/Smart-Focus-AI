@@ -307,11 +307,12 @@ fun AiTutorPage(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
+            val chatsSnapshot = vm.chats.toList()
             uiScope.launch {
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
                         val json = SmartFocusLocalBackup.buildBackupJson(
-                            chats = vm.chats,
+                            chats = chatsSnapshot,
                             routineTasks = loadSavedRoutineTasks(context)
                         )
                         context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -321,7 +322,7 @@ fun AiTutorPage(
                 }
                 Toast.makeText(
                     context,
-                    if (res.isSuccess) "Backup exported (${vm.chats.size} chats + routine, no API keys)."
+                    if (res.isSuccess) "Backup exported (${chatsSnapshot.size} chats + routine, no API keys)."
                     else "Export failed: ${res.exceptionOrNull()?.message}",
                     Toast.LENGTH_LONG
                 ).show()
@@ -335,8 +336,23 @@ fun AiTutorPage(
             uiScope.launch {
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
-                        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            ?: throw Exception("Could not read backup file.")
+                        val maxBackupBytes = 16 * 1024 * 1024 // 16 MB guard against accidental video/PDF OOM
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n == -1) break
+                                total += n
+                                if (total > maxBackupBytes) {
+                                    throw Exception("Backup file too large (max 16 MB). Please select a Smart Focus AI .json backup.")
+                                }
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        } ?: throw Exception("Could not read backup file.")
+                        val raw = String(bytes, Charsets.UTF_8)
                         val payload = SmartFocusLocalBackup.parseBackupJson(raw).getOrThrow()
                         val tasksAdded = mergeRestoredRoutineTasks(context, payload.routineTasks)
                         payload.chats to tasksAdded
@@ -2372,7 +2388,7 @@ fun AiTutorPage(
                                                 value = vm.draftCustomName,
                                                 onValueChange = { vm.draftCustomName = it },
                                                 modifier = Modifier.fillMaxWidth(),
-                                                placeholder = { Text("e.g. Together AI / DeepSeek", fontSize = 13.5.sp) },
+                                                placeholder = { Text("e.g. DeepSeek / Fireworks / Local", fontSize = 13.5.sp) },
                                                 singleLine = true,
                                                 shape = RoundedCornerShape(14.dp),
                                                 colors = tutorTextFieldColors()

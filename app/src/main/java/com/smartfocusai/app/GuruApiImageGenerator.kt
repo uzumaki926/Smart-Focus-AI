@@ -546,7 +546,8 @@ internal object GuruApiImageGenerator {
                     ?: callOpenAiCompatSmallLlm("https://api.cerebras.ai/v1/chat/completions", key, "qwen-3.8-27b", sysPrompt, userMsg)
                 "mistral" -> callOpenAiCompatSmallLlm("https://api.mistral.ai/v1/chat/completions", key, "mistral-small-latest", sysPrompt, userMsg)
                 "openai" -> callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-6-luna", sysPrompt, userMsg)
-                    ?: callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-4o-mini", sysPrompt, userMsg)
+                    ?: callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-5.4-mini", sysPrompt, userMsg)
+                    ?: callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-4.1-mini", sysPrompt, userMsg)
                 "openrouter" -> callOpenAiCompatSmallLlm(
                     "https://openrouter.ai/api/v1/chat/completions", key,
                     "google/gemma-4-31b-it:free", sysPrompt, userMsg, isOpenRouter = true
@@ -572,7 +573,8 @@ internal object GuruApiImageGenerator {
     }
 
     private fun callCloudflareSmallLlm(accountId: String, token: String, sys: String, user: String): String? {
-        val encodedAcc = URLEncoder.encode(accountId.trim(), "UTF-8")
+        val cleanAcc = extractCloudflareAccountId(accountId) ?: return null
+        val encodedAcc = URLEncoder.encode(cleanAcc, "UTF-8")
         val models = listOf(
             "@cf/zai-org/glm-4.7-flash",
             "@cf/openai/gpt-oss-20b",
@@ -695,6 +697,7 @@ internal object GuruApiImageGenerator {
                     setRequestProperty("X-Title", "Smart Focus AI")
                 }
             }
+            val isOpenAi = usesOpenAiMaxCompletionTokens("", endpoint)
             val payload = JSONObject()
                 .put("model", model)
                 .put(
@@ -703,8 +706,16 @@ internal object GuruApiImageGenerator {
                         .put(JSONObject().put("role", "system").put("content", sys))
                         .put(JSONObject().put("role", "user").put("content", user))
                 )
-                .put("max_tokens", 520)
-                .put("temperature", 0.2)
+                .apply {
+                    if (isOpenAi) {
+                        put("max_completion_tokens", 520)
+                    } else {
+                        put("max_tokens", 520)
+                    }
+                    if (!isOpenAi || !isOpenAiFixedTemperatureModel(model)) {
+                        put("temperature", 0.2)
+                    }
+                }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) return null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -717,6 +728,14 @@ internal object GuruApiImageGenerator {
         }
     }
 
+    private fun trimPromptAtWordBoundary(prompt: String, maxChars: Int): String {
+        val clean = prompt.trim()
+        if (clean.length <= maxChars) return clean
+        val cut = clean.take(maxChars)
+        val lastSpace = cut.lastIndexOf(' ')
+        return if (lastSpace > (maxChars * 0.7).toInt()) cut.substring(0, lastSpace).trimEnd(',', ';') else cut
+    }
+
     private fun generateViaCloudflare(
         context: Context,
         accountId: String,
@@ -726,7 +745,8 @@ internal object GuruApiImageGenerator {
         isCancelled: () -> Boolean,
         anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
-        val cleanAcc = accountId.trim()
+        val cleanAcc = extractCloudflareAccountId(accountId)
+            ?: return Result.failure(Exception("Invalid Cloudflare Account ID. Paste your 32-char hex Account ID or standard api.cloudflare.com endpoint URL."))
         val encodedAcc = URLEncoder.encode(cleanAcc, "UTF-8")
         // FLUX.1-schnell stays #1 (~58–77 neurons = ~130–173 free diagrams/day on 10K free tier).
         // Note: flux-1-schnell has a closed schema & rejects width/height (HTTP 400 code 5006),
@@ -751,9 +771,9 @@ internal object GuruApiImageGenerator {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Authorization", "Bearer $apiToken")
-                    setRequestProperty("User-Agent", "SmartFocusAI/1.5 (Android Study Tutor)")
+                    setRequestProperty("User-Agent", "SmartFocusAI/1.2 (Android Study Tutor)")
                 }
-                val payload = JSONObject().put("prompt", prompt.take(2_000))
+                val payload = JSONObject().put("prompt", trimPromptAtWordBoundary(prompt, 2_000))
                 when {
                     modelId.contains("flux-1-schnell") -> {
                         payload.put("steps", fluxSteps)
@@ -1134,9 +1154,9 @@ internal object GuruApiImageGenerator {
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "image/jpeg, image/png, image/webp")
                     setRequestProperty("Authorization", "Bearer $apiKey")
-                    setRequestProperty("User-Agent", "SmartFocusAI/1.5 (Android Study Tutor)")
+                    setRequestProperty("User-Agent", "SmartFocusAI/1.2 (Android Study Tutor)")
                 }
-                val payload = JSONObject().put("inputs", prompt.take(1_000))
+                val payload = JSONObject().put("inputs", trimPromptAtWordBoundary(prompt, 1_000))
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 val cType = conn.contentType.orEmpty().lowercase()
@@ -1180,7 +1200,7 @@ internal object GuruApiImageGenerator {
         isCancelled: () -> Boolean,
         anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
-        val encoded = URLEncoder.encode(prompt.take(700), "UTF-8").replace("+", "%20")
+        val encoded = URLEncoder.encode(trimPromptAtWordBoundary(prompt, 700), "UTF-8").replace("+", "%20")
         val baseSeed = (System.currentTimeMillis() % 999_999L).toInt()
         val models = listOf("flux" to "FLUX", "zimage" to "Z-Image", "klein" to "FLUX Klein")
         var lastError = "Pollinations API image model unavailable."
@@ -1198,7 +1218,7 @@ internal object GuruApiImageGenerator {
                     readTimeout = 50_000
                     setRequestProperty("Authorization", "Bearer $apiKey")
                     setRequestProperty("Accept", "image/jpeg, image/png, image/webp, image/*")
-                    setRequestProperty("User-Agent", "SmartFocusAI/1.5 (Android Study Tutor)")
+                    setRequestProperty("User-Agent", "SmartFocusAI/1.2 (Android Study Tutor)")
                 }
                 val code = conn.responseCode
                 if (code !in 200..299) {
@@ -1325,7 +1345,7 @@ internal object GuruApiImageGenerator {
                 ) else null
                 "openai" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
                     "https://api.openai.com/v1/chat/completions", key,
-                    listOf("gpt-6-luna", "gpt-5.4-mini", "gpt-4o-mini"),
+                    listOf("gpt-6-luna", "gpt-5.4-mini", "gpt-4.1-mini"),
                     b64, prompt
                 ) else null
                 "mistral" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
@@ -1344,9 +1364,10 @@ internal object GuruApiImageGenerator {
                     b64, prompt
                 ) else null
                 "cloudflare" -> {
-                    val acc = savedChatCfAccountId.trim().ifEmpty {
+                    val rawAcc = savedChatCfAccountId.trim().ifEmpty {
                         if (dedicated?.provider == DedicatedImageProvider.CLOUDFLARE) dedicated.accountId else ""
                     }
+                    val acc = extractCloudflareAccountId(rawAcc).orEmpty()
                     val tok = key.ifEmpty {
                         if (dedicated?.provider == DedicatedImageProvider.CLOUDFLARE) dedicated.token else ""
                     }
@@ -1448,11 +1469,20 @@ internal object GuruApiImageGenerator {
                             .put("type", "image_url")
                             .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64"))
                     )
+                val isOpenAi = usesOpenAiMaxCompletionTokens("", endpoint)
                 val payload = JSONObject()
                     .put("model", model)
-                    .put("temperature", 0.1)
-                    .put("max_tokens", 512)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+                    .apply {
+                        if (!isOpenAi || !isOpenAiFixedTemperatureModel(model)) {
+                            put("temperature", 0.1)
+                        }
+                        if (isOpenAi) {
+                            put("max_completion_tokens", 512)
+                        } else {
+                            put("max_tokens", 512)
+                        }
+                    }
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code == 401 || code == 403) return null

@@ -76,18 +76,27 @@ internal object AiTutorStorage {
         }
     }
 
+    private fun isPathInsideDir(file: File, dir: File): Boolean {
+        val dirCanon = dir.canonicalPath
+        val prefix = if (dirCanon.endsWith(File.separator)) dirCanon else dirCanon + File.separator
+        return file.canonicalPath.startsWith(prefix)
+    }
+
     fun deleteImageFileIfUnreferenced(
         context: Context,
         path: String?,
         chats: List<GuruChat>
     ) {
         if (path.isNullOrBlank()) return
-        val stillUsed = chats.any { chat -> chat.messages.any { path in it.allImagePaths } }
+        val stillUsed = chats.any { chat ->
+            chat.messages.any { m -> path in m.allImagePaths }
+        }
         if (!stillUsed) {
             val file = File(path)
-            val baseDir = imagesDir(context)
+            val userImagesDir = imagesDir(context)
+            val generatedDiagramsDir = File(context.applicationContext.filesDir, "guru_ai_images")
             runCatching {
-                if (file.canonicalPath.startsWith(baseDir.canonicalPath)) {
+                if (isPathInsideDir(file, userImagesDir) || isPathInsideDir(file, generatedDiagramsDir)) {
                     file.delete()
                     GuruImageOcr.invalidateCache(path)
                 }
@@ -99,17 +108,33 @@ internal object AiTutorStorage {
         deleteAttachmentsForChat(context, removedChat, remainingChats)
     }
 
-    /** Deletes unreferenced image, PDF, and PPTX/slide files owned by Smart Focus AI when a chat is deleted. */
+    /** Deletes unreferenced image, generated diagram, PDF, and PPTX/slide files owned by Smart Focus AI when a chat is deleted. */
     fun deleteAttachmentsForChat(context: Context, removedChat: GuruChat, remainingChats: List<GuruChat>) {
-        removedChat.messages.flatMap { it.allImagePaths }.distinct().forEach { path ->
-            deleteImageFileIfUnreferenced(context, path, remainingChats)
-        }
-        val appFilesRoot = runCatching { context.filesDir.canonicalPath }.getOrNull()
-        val appCacheRoot = runCatching { context.cacheDir.canonicalPath }.getOrNull()
-        val extFilesRoot = runCatching { context.getExternalFilesDir(null)?.canonicalPath }.getOrNull()
-        val allowedRoots = listOfNotNull(appFilesRoot, appCacheRoot, extFilesRoot)
+        deleteAttachmentsForMessages(context, removedChat.messages, remainingChats)
+    }
 
-        val candidateDocs = removedChat.messages.flatMap { msg ->
+    /** Deletes unreferenced attachments from truncated/edited or deleted messages safely within app-owned directories. */
+    fun deleteAttachmentsForMessages(
+        context: Context,
+        removedMessages: List<GuruChatMessage>,
+        remainingChats: List<GuruChat>
+    ) {
+        if (removedMessages.isEmpty()) return
+        removedMessages
+            .flatMap { it.allImagePaths }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { path ->
+                deleteImageFileIfUnreferenced(context, path, remainingChats)
+            }
+        val allowedRoots = listOfNotNull(
+            context.applicationContext.filesDir,
+            context.applicationContext.cacheDir,
+            context.applicationContext.getExternalFilesDir(null)
+        )
+
+        val candidateDocs = removedMessages.flatMap { msg ->
             listOfNotNull(msg.pdfFilePath, msg.slidesFilePath)
         }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
@@ -120,11 +145,8 @@ internal object AiTutorStorage {
             if (!stillUsed) {
                 runCatching {
                     val file = File(docPath)
-                    if (file.exists() && file.isFile) {
-                        val canon = file.canonicalPath
-                        if (allowedRoots.any { root -> canon.startsWith(root) }) {
-                            file.delete()
-                        }
+                    if (file.exists() && file.isFile && allowedRoots.any { root -> isPathInsideDir(file, root) }) {
+                        file.delete()
                     }
                 }
             }

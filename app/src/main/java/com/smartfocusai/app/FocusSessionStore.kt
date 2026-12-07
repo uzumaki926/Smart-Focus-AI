@@ -789,9 +789,9 @@ object FocusSessionStore {
     }
 
     /**
-     * Returns true whenever ANY focus session is currently active (running OR paused, even if
-     * started without Accessibility yet) so Back / Home / Recents screen-lock stays engaged
-     * until the user completes or explicitly ends the session.
+     * Returns true only while a focus session is actively running with app blocking enabled
+     * (i.e., NOT paused and NOT Timer-Only) and has time remaining — matches [shouldBlockAppsNow]
+     * and the documented pause/resume privacy contract.
      */
     fun isFocusScreenLocked(context: Context): Boolean = isFocusScreenLocked(
         prefs = prefs(context),
@@ -803,10 +803,7 @@ object FocusSessionStore {
         prefs: SharedPreferences,
         nowWallMs: Long,
         nowRealtimeMs: Long
-    ): Boolean {
-        if (!prefs.getBoolean(KEY_SESSION_ACTIVE, false)) return false
-        return computeRemainingMs(prefs, nowWallMs, nowRealtimeMs) > 0L
-    }
+    ): Boolean = shouldBlockAppsNow(prefs, nowWallMs, nowRealtimeMs)
 
     fun enableBlockingForActiveSession(context: Context, blockedAppsCount: Int = 0) {
         val p = prefs(context)

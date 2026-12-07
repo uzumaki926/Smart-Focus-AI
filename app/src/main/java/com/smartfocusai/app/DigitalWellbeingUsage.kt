@@ -119,14 +119,15 @@ private const val KEY_SAVED_REPORTS = "saved_reports_90d"
 private const val MAX_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
 private const val MAX_SAVED_REPORTS = 270
 
-private val usageBarPalette = listOf(
-    FocusPalette.Emerald,
-    FocusPalette.MarigoldDeep,
-    FocusPalette.Violet,
-    FocusPalette.Terracotta,
-    FocusPalette.Blue,
-    FocusPalette.Olive
-)
+private val usageBarPalette: List<Color>
+    get() = listOf(
+        FocusPalette.Emerald,
+        FocusPalette.MarigoldDeep,
+        FocusPalette.Violet,
+        FocusPalette.Terracotta,
+        FocusPalette.Blue,
+        FocusPalette.Olive
+    )
 
 internal data class RawUsageEvent(
     val packageName: String,

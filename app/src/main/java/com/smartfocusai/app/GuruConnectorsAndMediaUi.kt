@@ -573,9 +573,14 @@ internal fun GeneratedLocalImageCard(
                             val res = withContext(Dispatchers.IO) {
                                 GuruWebMediaHelper.saveLocalImageToGallery(context, localPath, caption.ifBlank { "AI_Image" })
                             }
+                            val savedLabel = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                "Saved to Gallery (Pictures/SmartFocusAI)"
+                            } else {
+                                "Saved to App Pictures/SmartFocusAI"
+                            }
                             Toast.makeText(
                                 context,
-                                if (res.isSuccess) "Saved to Gallery (Pictures/SmartFocusAI)"
+                                if (res.isSuccess) savedLabel
                                 else "Save failed: ${res.exceptionOrNull()?.message}",
                                 Toast.LENGTH_SHORT
                             ).show()
@@ -588,7 +593,17 @@ internal fun GeneratedLocalImageCard(
                     label = "Share",
                     tint = FocusPalette.TextSecondary,
                     onClick = {
-                        GuruPdfGenerator.shareFileExternally(context, File(localPath), imgMime, "Study Diagram")
+                        val file = File(localPath)
+                        val shared = file.exists() &&
+                            GuruPdfGenerator.shareFileExternally(context, file, imgMime, "Study Diagram")
+                        if (!shared) {
+                            Toast.makeText(
+                                context,
+                                if (!file.exists()) "Diagram file is no longer on device."
+                                else "Could not open Share sheet for this diagram.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 )
                 MiniActionChip(
@@ -597,13 +612,22 @@ internal fun GeneratedLocalImageCard(
                     tint = FocusPalette.Cyan,
                     onClick = {
                         val file = File(localPath)
-                        if (isDriveConnected) {
+                        if (!file.exists()) {
+                            Toast.makeText(context, "Diagram file is no longer on device.", Toast.LENGTH_SHORT).show()
+                        } else if (isDriveConnected) {
                             onUploadFileToDrive(file, imgMime, file.name)
                         } else {
-                            GuruPdfGenerator.shareFileExternally(
+                            val shared = GuruPdfGenerator.shareFileExternally(
                                 context, file, imgMime, "Study Diagram",
                                 targetPackage = GoogleCloudConnector.PKG_GOOGLE_DRIVE
                             )
+                            if (!shared) {
+                                Toast.makeText(
+                                    context,
+                                    "Could not share diagram to Google Drive.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                 )

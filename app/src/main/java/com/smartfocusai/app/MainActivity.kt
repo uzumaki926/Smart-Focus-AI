@@ -786,8 +786,10 @@ fun SmartFocusApp(
         AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> systemDark
     }
-    if (FocusPalette.isDarkMode != resolvedDark) {
-        FocusPalette.isDarkMode = resolvedDark
+    SideEffect {
+        if (FocusPalette.isDarkMode != resolvedDark) {
+            FocusPalette.isDarkMode = resolvedDark
+        }
     }
     LaunchedEffect(resolvedDark) {
         (context as? MainActivity)?.applySystemBarsForTheme(resolvedDark)

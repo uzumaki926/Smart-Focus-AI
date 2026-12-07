@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +102,7 @@ internal fun AppIconBadge(
         ) {
             Text(
                 text = appName.trim().take(1).uppercase(Locale.getDefault()).ifBlank { "?" },
-                color = Color.White,
+                color = FocusPalette.TextPrimary,
                 fontSize = (size.value * 0.38f).sp,
                 fontWeight = FontWeight.Bold
             )

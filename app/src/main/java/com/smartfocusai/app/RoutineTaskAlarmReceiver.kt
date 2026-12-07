@@ -29,9 +29,16 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_TASK_TIME = "routine_task_time"
         const val EXTRA_TASK_MINUTES = "routine_task_minutes"
         private const val REQUEST_CODE_BASE = 71_000
+        private const val REQUEST_CODE_SLOTS = 200_000
+        private const val REQUEST_CODE_STRIDE = 4
 
+        /** Base alarm request code for [taskId]. Reserves 4 disjoint IDs per slot (+0 alarm, +1 open, +2 startFocus, +3 notif). */
         internal fun requestCodeForTask(taskId: String): Int =
-            REQUEST_CODE_BASE + (taskId.hashCode() and 0x7FFF) % 18_000
+            REQUEST_CODE_BASE + ((taskId.hashCode() and 0x7FFF_FFFF) % REQUEST_CODE_SLOTS) * REQUEST_CODE_STRIDE
+
+        internal fun contentRequestCodeForTask(taskId: String): Int = requestCodeForTask(taskId) + 1
+        internal fun startFocusRequestCodeForTask(taskId: String): Int = requestCodeForTask(taskId) + 2
+        internal fun notificationIdForTask(taskId: String): Int = requestCodeForTask(taskId) + 3
 
         /** Parses common 12h ("06:30 AM", "7:00 PM") or 24h ("14:15") time strings into (hour24, minute). */
         internal fun parseTaskStartTime(raw: String): Pair<Int, Int>? {
@@ -226,7 +233,7 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
         manager.createNotificationChannel(channel)
 
         if (FocusTimerService.canPostNotifications(context)) {
-            val notifId = requestCodeForTask(taskId)
+            val notifId = notificationIdForTask(taskId)
             val openFocus = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("open_tab", "Focus")
@@ -235,7 +242,7 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             }
             val startFocusPi = PendingIntent.getActivity(
                 context,
-                notifId + 1,
+                startFocusRequestCodeForTask(taskId),
                 openFocus,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -246,7 +253,7 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             }
             val contentPi = PendingIntent.getActivity(
                 context,
-                notifId,
+                contentRequestCodeForTask(taskId),
                 openRoutine,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )

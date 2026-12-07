@@ -141,7 +141,8 @@ private data class WeekDayChip(
     val isPast: Boolean
 )
 
-private val ROUTINE_SECTIONS = listOf(
+private val ROUTINE_SECTIONS: List<RoutineSectionMeta>
+    get() = listOf(
     RoutineSectionMeta(
         key = "Morning",
         label = "Morning",

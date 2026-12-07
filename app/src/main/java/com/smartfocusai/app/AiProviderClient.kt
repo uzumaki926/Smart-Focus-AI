@@ -154,11 +154,36 @@ internal val GURU_PROVIDERS = listOf(
             "gpt-6.1-terra",
             "gpt-6.2-sol",
             "gpt-5.4-mini",
-            "gpt-4.1-mini",
-            "gpt-4o-mini"
+            "gpt-4.1-mini"
         )
     )
 )
+
+private val CLOUDFLARE_ACCOUNT_URL_REGEX =
+    Regex("""^https://[^/]*cloudflare\.com/client/v4/accounts/([a-zA-Z0-9_-]{12,64})(?:/|$)""", RegexOption.IGNORE_CASE)
+
+/**
+ * Extracts a bare Cloudflare Account ID from either a direct ID (12–64 chars) or a full
+ * `https://api.cloudflare.com/client/v4/accounts/<ID>/ai/...` endpoint URL.
+ */
+internal fun extractCloudflareAccountId(accountIdOrUrl: String): String? {
+    val clean = accountIdOrUrl.trim()
+    if (clean.isEmpty() || clean.contains("YOUR_ACCOUNT_ID", ignoreCase = true)) return null
+    if (clean.matches(Regex("^[a-zA-Z0-9_-]{12,64}$"))) return clean
+    return CLOUDFLARE_ACCOUNT_URL_REGEX.find(clean)?.groupValues?.getOrNull(1)
+}
+
+/** True when an OpenAI-format Chat Completions call should send `max_completion_tokens` instead of legacy `max_tokens`. */
+internal fun usesOpenAiMaxCompletionTokens(providerId: String, endpointUrl: String = ""): Boolean =
+    providerId.equals("openai", ignoreCase = true) ||
+        endpointUrl.contains("api.openai.com", ignoreCase = true)
+
+/** True for OpenAI reasoning-family models that may reject custom non-default `temperature` values. */
+internal fun isOpenAiFixedTemperatureModel(model: String): Boolean {
+    val m = model.trim().lowercase()
+    return m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4") ||
+        m.startsWith("gpt-5") || m.startsWith("gpt-6")
+}
 
 /** Builds a safe Cloudflare Workers AI OpenAI-compatible URL from either a bare Account ID or full HTTPS URL. */
 internal fun resolveCloudflareWorkersAiUrl(accountIdOrUrl: String): Result<String> {
@@ -272,10 +297,34 @@ internal fun isSafeExternalWebUrl(rawUrl: String): Boolean {
     return try {
         val uri = URI(trimmed)
         val scheme = uri.scheme?.lowercase()
-        (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+        val host = uri.host?.trim()?.lowercase()?.trim('[', ']').orEmpty()
+        if ((scheme != "https" && scheme != "http") || host.isEmpty()) return false
+        if (isLoopbackOrPrivateHost(host)) return false
+        true
     } catch (_: Exception) {
         false
     }
+}
+
+private fun isLoopbackOrPrivateHost(host: String): Boolean {
+    if (host == "localhost" || host.endsWith(".localhost") || host == "::1" || host == "0.0.0.0") {
+        return true
+    }
+    if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+        // IPv6 link-local / unique-local literal (contains ':')
+        if (':' in host) return true
+    }
+    val ipv4 = host.split('.')
+    if (ipv4.size == 4 && ipv4.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }) {
+        val a = ipv4[0].toInt()
+        val b = ipv4[1].toInt()
+        if (a == 0 || a == 10 || a == 127) return true
+        if (a == 169 && b == 254) return true
+        if (a == 192 && b == 168) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 100 && b in 64..127) return true // CGNAT
+    }
+    return false
 }
 
 internal fun validateCustomApiEndpoint(rawUrl: String): Result<String> {
@@ -565,7 +614,13 @@ internal fun requestAiProvider(
         }
         val useHighDetailImages = providerId == "openai" || providerId == "openrouter"
         val requestJson = if (isGemini) {
-            buildGeminiRequest(systemPrompt, recentMessages, docBudgets, maxOutputTokens = maxTokens)
+            buildGeminiRequest(
+                systemPrompt = systemPrompt,
+                recentMessages = recentMessages,
+                docBudgets = docBudgets,
+                maxOutputTokens = maxTokens,
+                includeImages = includeImages
+            )
         } else {
             buildOpenAiRequest(
                 model = cleanModel,
@@ -575,7 +630,8 @@ internal fun requestAiProvider(
                 maxTokens = maxTokens,
                 includeImages = includeImages,
                 highDetailImages = useHighDetailImages,
-                maxTotalImageBytes = effectiveMaxImgBytes
+                maxTotalImageBytes = effectiveMaxImgBytes,
+                useMaxCompletionTokens = usesOpenAiMaxCompletionTokens(providerId, customApiUrl)
             ).apply {
                 if (wantsStream) put("stream", true)
             }
@@ -741,9 +797,21 @@ internal fun buildGeminiRequest(
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
     docBudgets: Map<Int, Int>,
-    maxOutputTokens: Int = 16_384
+    maxOutputTokens: Int = 16_384,
+    includeImages: Boolean = true,
+    maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
 ): JSONObject {
     val contents = JSONArray()
+    val inlinedImageTurnIndices = if (includeImages) {
+        recentMessages.indices
+            .filter { recentMessages[it].isUser && recentMessages[it].allImagePaths.isNotEmpty() }
+            .takeLast(MAX_RECENT_IMAGE_TURNS_INLINED)
+            .toSet()
+    } else {
+        emptySet()
+    }
+    var hasAnyInlineImage = false
+
     recentMessages.forEachIndexed { idx, message ->
         val parts = JSONArray()
         val budget = docBudgets[idx] ?: 0
@@ -754,15 +822,18 @@ internal fun buildGeminiRequest(
         }
 
         val attachedPaths = if (message.isUser) message.allImagePaths else emptyList()
+        val shouldInlineThisTurn = attachedPaths.isNotEmpty() && idx in inlinedImageTurnIndices
+
         if (formattedText.isNotBlank()) {
             parts.put(JSONObject().put("text", formattedText))
-        } else if (attachedPaths.size > 1) {
+        } else if (shouldInlineThisTurn && attachedPaths.size > 1) {
             parts.put(JSONObject().put("text", "Please analyze these ${attachedPaths.size} attached images together."))
         }
 
-        if (attachedPaths.isNotEmpty()) {
-            val encodedImages = readMultipleImagesBase64(attachedPaths)
+        if (shouldInlineThisTurn) {
+            val encodedImages = readMultipleImagesBase64(attachedPaths, maxTotalBytes = maxTotalImageBytes)
             if (encodedImages.isNotEmpty()) {
+                hasAnyInlineImage = true
                 val mime = message.imageMimeType ?: "image/jpeg"
                 encodedImages.forEach { encoded ->
                     parts.put(
@@ -782,6 +853,9 @@ internal fun buildGeminiRequest(
                 }
                 parts.put(JSONObject().put("text", missingLabel))
             }
+        } else if (attachedPaths.isNotEmpty() && formattedText.isBlank()) {
+            val label = if (attachedPaths.size > 1) "[Attached ${attachedPaths.size} photos]" else "[Attached photo]"
+            parts.put(JSONObject().put("text", label))
         }
 
         if (parts.length() > 0) {
@@ -793,7 +867,6 @@ internal fun buildGeminiRequest(
         }
     }
 
-    val hasAnyInlineImage = recentMessages.any { it.isUser && it.allImagePaths.isNotEmpty() }
     val genConfig = JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 16_384))
     if (hasAnyInlineImage) {
         genConfig.put("mediaResolution", "MEDIA_RESOLUTION_HIGH")
@@ -819,7 +892,8 @@ internal fun buildOpenAiRequest(
     maxTokens: Int = 7_500,
     includeImages: Boolean = true,
     highDetailImages: Boolean = false,
-    maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
+    maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG,
+    useMaxCompletionTokens: Boolean = false
 ): JSONObject {
     val apiMessages = JSONArray()
     apiMessages.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -901,10 +975,19 @@ internal fun buildOpenAiRequest(
         }
     }
 
+    val clampedTokens = maxTokens.coerceIn(512, 12_288)
     return JSONObject()
         .put("model", model)
         .put("messages", apiMessages)
-        .put("temperature", 0.65)
-        .put("max_tokens", maxTokens.coerceIn(512, 12_288))
+        .apply {
+            if (!useMaxCompletionTokens || !isOpenAiFixedTemperatureModel(model)) {
+                put("temperature", 0.65)
+            }
+            if (useMaxCompletionTokens) {
+                put("max_completion_tokens", clampedTokens)
+            } else {
+                put("max_tokens", clampedTokens)
+            }
+        }
 }
 

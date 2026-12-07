@@ -413,7 +413,7 @@ internal fun FocusHubPage(
     LaunchedEffect(pendingPreset?.id) {
         if (pendingPreset != null) {
             if (!snapshot.isActive) {
-                selectedMinutes = pendingPreset.durationMinutes.coerceIn(1, 180)
+                selectedMinutes = pendingPreset.durationMinutes.coerceIn(1, 360)
                 if (pendingPreset.label.isNotBlank()) {
                     selectedLabel = pendingPreset.label.trim().take(32)
                 }
@@ -1359,7 +1359,7 @@ internal fun FocusHubPage(
                 extraNote = null
             )
 
-            // Sleek Horizontal Duration Preset Pills (All 8 presets + Custom 1–180m)
+            // Sleek Horizontal Duration Preset Pills (All 8 presets + Custom 1–360m)
             val isCustom = selectedMinutes !in presetDurations
             Row(
                 modifier = Modifier
@@ -2817,8 +2817,8 @@ private fun CustomDurationDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
-    var sliderVal by remember { mutableFloatStateOf(initialMinutes.coerceIn(1, 180).toFloat()) }
-    val mins = sliderVal.roundToInt().coerceIn(1, 180)
+    var sliderVal by remember { mutableFloatStateOf(initialMinutes.coerceIn(1, 360).toFloat()) }
+    val mins = sliderVal.roundToInt().coerceIn(1, 360)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2841,7 +2841,7 @@ private fun CustomDurationDialog(
                 Slider(
                     value = sliderVal,
                     onValueChange = { sliderVal = it },
-                    valueRange = 1f..180f,
+                    valueRange = 1f..360f,
                     colors = SliderDefaults.colors(
                         thumbColor = FocusPaper.TextPrimary,
                         activeTrackColor = FocusPaper.Coral,
@@ -2852,7 +2852,7 @@ private fun CustomDurationDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    listOf(1, 10, 20, 50, 75).forEach { quick ->
+                    listOf(10, 25, 60, 120, 240).forEach { quick ->
                         TextButton(
                             onClick = { sliderVal = quick.toFloat() },
                             contentPadding = PaddingValues(horizontal = 6.dp)

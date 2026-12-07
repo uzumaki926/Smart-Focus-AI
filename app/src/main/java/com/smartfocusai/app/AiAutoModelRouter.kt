@@ -357,7 +357,8 @@ internal object AiAutoModelRouter {
         apiKey: String,
         taskKind: AiTaskKind,
         allowLiveDiscovery: Boolean = true,
-        maxCandidates: Int = 5
+        maxCandidates: Int = 5,
+        cloudflareAccountId: String = ""
     ): AutoModelResolution {
         val trimmed = configuredModel.orEmpty().trim()
         val auto = isAutoModelSelection(providerId, trimmed)
@@ -374,7 +375,8 @@ internal object AiAutoModelRouter {
             providerId = providerId,
             apiKey = apiKey,
             taskKind = taskKind,
-            allowLiveDiscovery = allowLiveDiscovery
+            allowLiveDiscovery = allowLiveDiscovery,
+            cloudflareAccountId = cloudflareAccountId
         )
 
         if (auto) {
@@ -414,7 +416,8 @@ internal object AiAutoModelRouter {
         providerId: String,
         apiKey: String,
         taskKind: AiTaskKind,
-        allowLiveDiscovery: Boolean
+        allowLiveDiscovery: Boolean,
+        cloudflareAccountId: String = ""
     ): List<String> = when (providerId) {
         "gemini" -> {
             val live = if (allowLiveDiscovery && apiKey.isNotBlank()) {
@@ -473,6 +476,18 @@ internal object AiAutoModelRouter {
             } else emptyList()
             (live + staticFallbackModels("openai", taskKind))
                 .filterNot { isRetiredOrUnavailableModel("openai", it) }
+                .distinct()
+        }
+        "cloudflare" -> {
+            val cleanAcc = extractCloudflareAccountId(cloudflareAccountId)
+            val live = if (allowLiveDiscovery && apiKey.isNotBlank() && cleanAcc != null) {
+                val enc = URLEncoder.encode(cleanAcc, "UTF-8")
+                val url = "https://api.cloudflare.com/client/v4/accounts/$enc/ai/models/search?task=Text+Generation&per_page=100"
+                val raw = getOrFetchCachedProviderJson("cloudflare:$cleanAcc", url, apiKey)
+                if (!raw.isNullOrBlank()) parseAndRankCloudflareModels(raw, taskKind) else emptyList()
+            } else emptyList()
+            (live + staticFallbackModels("cloudflare", taskKind))
+                .filterNot { isRetiredOrUnavailableModel("cloudflare", it) }
                 .distinct()
         }
         else -> staticFallbackModels(providerId, taskKind)
@@ -1034,8 +1049,8 @@ internal object AiAutoModelRouter {
                 }
             }
             "cloudflare" -> {
-                val cleanAcc = cloudflareAccountId.trim()
-                if (apiKey.isBlank() || cleanAcc.isBlank()) emptyList()
+                val cleanAcc = extractCloudflareAccountId(cloudflareAccountId)
+                if (apiKey.isBlank() || cleanAcc == null) emptyList()
                 else {
                     val enc = URLEncoder.encode(cleanAcc, "UTF-8")
                     val url = "https://api.cloudflare.com/client/v4/accounts/$enc/ai/models/search?task=Text+Generation&per_page=100"

@@ -47,7 +47,7 @@ data class GuruWebSearchResponse(
 private const val TAVILY_SEARCH_ENDPOINT = "https://api.tavily.com/search"
 private const val TAVILY_MAX_RESULTS = 6
 private const val TAVILY_MAX_SNIPPET_CHARS = 750
-private const val WEB_USER_AGENT = "SmartFocusAI/1.4 (Android Study Tutor)"
+private const val WEB_USER_AGENT = "SmartFocusAI/1.2 (Android Study Tutor)"
 private const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
@@ -1169,7 +1169,7 @@ fun searchGuruWeb(
 
 /**
  * Searches REAL educational photos & diagrams from Tavily (when key saved) + Wikipedia (EN/HI) +
- * Wikimedia Commons + Openverse CC images (free, no key). Never generates synthetic AI images.
+ * Wikimedia Commons + Openverse CC images (free, no key) for real web study photos & diagrams.
  */
 fun searchWebStudyImages(
     tavilyApiKey: String,

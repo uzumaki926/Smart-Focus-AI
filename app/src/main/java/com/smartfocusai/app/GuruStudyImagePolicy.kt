@@ -1077,15 +1077,17 @@ Rules:
             }
 
             StudyVisualKind.LABELED_DIAGRAM, StudyVisualKind.OPTICS_RAY -> buildString {
+                if (textFreeIllustration) {
+                    append("CRITICAL RULE — COMPLETELY UNLABELED DIAGRAM: absolutely NO text, NO words, NO letters, NO numbers, NO labels, NO titles, NO captions, NO pointer lines, NO arrows, NO callout boxes, NO watermark anywhere in the image. Pure clean illustration only. ")
+                }
                 append("Clean simple 2D NCERT school textbook scientific line-art diagram of ${blueprint.title}: $core. ")
                 append("Style: flat 2D vector educational illustration centered on pure solid white background (#FFFFFF), crisp uniform black ink outlines, distinct soft pastel flat colours for each anatomical/structural part, clear padding around the figure. ")
                 append("NOT photorealistic, NOT 3D render, NOT glossy, NOT microscope photograph, NOT cinematic, no shadows, no decorative scenery. ")
                 if (textFreeIllustration) {
                     val partHints = blueprint.parts.take(6).joinToString(", ") { it.name }
                     if (partHints.isNotBlank()) {
-                        append("Clearly draw these distinct structural parts with clean separated outlines: $partHints. ")
+                        append("Clearly draw these distinct structural parts with clean separated outlines (no labels/text): $partHints. ")
                     }
-                    append("CRITICAL RULE — COMPLETELY UNLABELED DIAGRAM: absolutely NO text, NO words, NO letters, NO numbers, NO labels, NO titles, NO captions, NO pointer lines, NO arrows, NO callout boxes, NO watermark anywhere in the image. Pure clean illustration only.")
                 } else if (blueprint.needsLabels) {
                     val limit = if (compactLabels) 6 else 8
                     val selectedParts = blueprint.parts.take(limit)
@@ -1104,33 +1106,36 @@ Rules:
             }
 
             StudyVisualKind.TIMELINE -> buildString {
+                if (textFreeIllustration) {
+                    append("COMPLETELY UNLABELED graphic — NO text, NO words, NO letters, NO labels, NO watermark. ")
+                }
                 append("Clean simple 2D school textbook horizontal chronological timeline diagram of ${blueprint.title}: $core. ")
                 append("Pure solid white background (#FFFFFF), crisp black line with coloured circular year nodes, short vertical connector lines. ")
-                if (textFreeIllustration) {
-                    append("UNLABELED graphic — NO text, NO garbled letters, NO watermark. ")
-                } else {
+                if (!textFreeIllustration) {
                     append("Bold readable English year headings and concise accurately spelled labels. ")
                 }
                 append("Flat 2D vector educational graphic, NOT photorealistic, NOT 3D, no clutter, no watermark.")
             }
 
             StudyVisualKind.FLOWCHART -> buildString {
+                if (textFreeIllustration) {
+                    append("COMPLETELY UNLABELED graphic — NO text, NO words, NO letters, NO labels, NO watermark. ")
+                }
                 append("Clean simple 2D school textbook vertical flowchart diagram of ${blueprint.title}: $core. ")
                 append("Pure solid white background (#FFFFFF), neat flat pastel geometric boxes (oval Start/End, rectangles for steps, diamond for decision) with dark black outlines, crisp straight downward arrows. ")
-                if (textFreeIllustration) {
-                    append("UNLABELED graphic — NO text, NO garbled letters, NO watermark. ")
-                } else {
+                if (!textFreeIllustration) {
                     append("Clean bold accurately spelled English labels inside each box. ")
                 }
                 append("Flat 2D vector diagram, NOT photorealistic, NOT 3D, no watermark.")
             }
 
             StudyVisualKind.CONCEPT_DIAGRAM -> buildString {
-                append("Clean simple 2D NCERT school textbook educational diagram of ${blueprint.title}: $core. ")
-                append("Pure solid white background (#FFFFFF), flat 2D vector line-art with crisp black outlines, soft pastel flat fills. ")
                 if (textFreeIllustration) {
                     append("COMPLETELY UNLABELED illustration — absolutely NO text, NO words, NO letters, NO labels, NO arrows, NO watermark. ")
-                } else {
+                }
+                append("Clean simple 2D NCERT school textbook educational diagram of ${blueprint.title}: $core. ")
+                append("Pure solid white background (#FFFFFF), flat 2D vector line-art with crisp black outlines, soft pastel flat fills. ")
+                if (!textFreeIllustration) {
                     append("Clear minimal accurately spelled English labels where appropriate with neat pointer lines. ")
                 }
                 append("NOT photorealistic, NOT 3D render, NOT ultra-HD photography, no shadows, no watermark.")

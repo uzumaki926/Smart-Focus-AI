@@ -525,15 +525,20 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     fun finishSettings(): Boolean {
         saveTavilyKey()
-        val imgDraftChanged = normalizeSecretKey(draftImageApiKey) != savedImageApiKey ||
+        val cleanImgDraft = normalizeSecretKey(draftImageApiKey)
+        val imgDraftChanged = cleanImgDraft != savedImageApiKey ||
             draftImageCfAccountId.trim() != savedImageCfAccountId
-        if (imgDraftChanged && normalizeSecretKey(draftImageApiKey).isNotBlank()) {
-            if (!saveDedicatedImageApiKey()) {
-                setErrorNotice(imageKeyStatusMessage)
-                return false
+        if (imgDraftChanged) {
+            if (cleanImgDraft.isNotBlank()) {
+                if (!saveDedicatedImageApiKey()) {
+                    setErrorNotice(imageKeyStatusMessage)
+                    return false
+                }
+            } else if (savedImageApiKey.isNotBlank()) {
+                removeDedicatedImageApiKey()
             }
         }
-        // Validate and persist any provider where the user entered a draft key
+        // Validate and persist any provider where the user entered, changed, or cleared a draft key
         allProviders().forEach { provider ->
             val draft = normalizeSecretKey(draftKeys[provider.id].orEmpty())
             val existing = savedKeys[provider.id].orEmpty()
@@ -547,6 +552,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     statusMessage = providerTestResults[provider.id].orEmpty()
                     return false
                 }
+            } else if (draft.isBlank() && existing.isNotBlank()) {
+                deleteProvider(provider)
             }
         }
 
@@ -636,7 +643,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     apiKey = key,
                     taskKind = AiTaskKind.CHAT,
                     allowLiveDiscovery = true,
-                    maxCandidates = if (isAuto) 4 else 1
+                    maxCandidates = if (isAuto) 4 else 1,
+                    cloudflareAccountId = if (provider.id == "cloudflare") customUrl else ""
                 )
                 val candidates = resolved.candidates.ifEmpty { listOf(provider.defaultModel).filter { it.isNotBlank() } }
                 var lastErr = "No available model found."
@@ -1263,6 +1271,20 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             effectiveQuestion.isNotBlank() &&
             (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
 
+        if (wantsImageGen) {
+            val previewPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
+            val preCheck = GuruStudyImagePolicy.evaluateStudyPrompt(previewPrompt)
+            if (!preCheck.allowed && !preCheck.needsLlmCheck) {
+                // Clearly non-study prompt: inform politely right away instead of sending the user to Settings
+                setErrorNotice(
+                    preCheck.rejectionReason.ifBlank {
+                        "Sirf educational study diagrams, ray diagrams, flowcharts, timelines aur math graphs (≤720p) allow hain."
+                    }
+                )
+                return
+            }
+        }
+
         val canRunImageReq = hasAnyImageGenApiKey() ||
             (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(effectiveQuestion))
         if (wantsImageGen && !canRunImageReq) {
@@ -1357,12 +1379,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val newChatList = listOf(updatedChat) + chats.filterNot { it.id == updatedChat.id }
         updateAndPersistChats(newChatList)
 
-        // Clean up any images from truncated/replaced messages
+        // Clean up any images, generated diagrams, PDFs, and PPTX slides from truncated/replaced messages
         if (discardedMessages.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                discardedMessages.flatMap { it.allImagePaths }.distinct().forEach { path ->
-                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, path, newChatList)
-                }
+                AiTutorStorage.deleteAttachmentsForMessages(appCtx, discardedMessages, newChatList)
             }
         }
 
@@ -1693,7 +1713,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 apiKey = primaryApiKey,
                 taskKind = taskKind,
                 allowLiveDiscovery = true,
-                maxCandidates = 5
+                maxCandidates = 5,
+                cloudflareAccountId = if (primaryProviderId == "cloudflare") savedCloudflareAccountId else ""
             )
         }
         if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
@@ -1771,6 +1792,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
             val allowBinaryImages = hasVisionInput &&
                 !AiAutoModelRouter.isKnownTextOnlyModel(primaryProviderId, candidateModel)
+            val tier1OcrCtx = when {
+                allowBinaryImages -> hybridVisionOcrHint
+                hasVisionInput && cachedOcrResult?.hasReadableText == true ->
+                    GuruImageOcr.formatOcrContextForPrompt(cachedOcrResult)
+                else -> ""
+            }
 
             val res = runCandidateCall(
                 pId = primaryProviderId,
@@ -1778,7 +1805,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 pEndpoint = primaryCustomEndpoint,
                 candidateModel = candidateModel,
                 includeImgs = allowBinaryImages,
-                ocrCtx = if (allowBinaryImages) hybridVisionOcrHint else ""
+                ocrCtx = tier1OcrCtx
             )
             if (res.isSuccess) {
                 val replyText = res.getOrThrow()
@@ -1842,7 +1869,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         apiKey = bKey,
                         taskKind = AiTaskKind.VISION,
                         allowLiveDiscovery = true,
-                        maxCandidates = 2
+                        maxCandidates = 2,
+                        cloudflareAccountId = if (backupId == "cloudflare") savedCloudflareAccountId else ""
                     )
                 }
                 for (bModel in bRes.candidates) {
@@ -1894,7 +1922,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         apiKey = primaryApiKey,
                         taskKind = AiTaskKind.CHAT,
                         allowLiveDiscovery = true,
-                        maxCandidates = 3
+                        maxCandidates = 3,
+                        cloudflareAccountId = if (primaryProviderId == "cloudflare") savedCloudflareAccountId else ""
                     )
                 }
                 for (tModel in textPool.candidates) {
@@ -1930,7 +1959,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         apiKey = primaryApiKey,
                         taskKind = AiTaskKind.CHAT,
                         allowLiveDiscovery = true,
-                        maxCandidates = 3
+                        maxCandidates = 3,
+                        cloudflareAccountId = if (primaryProviderId == "cloudflare") savedCloudflareAccountId else ""
                     )
                 }
                 for (tModel in textPool.candidates) {

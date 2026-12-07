@@ -195,8 +195,8 @@ object GoogleCloudConnector {
         }
         val returnedState = callbackUri.getQueryParameter("state").orEmpty()
         val expectedState = SecurePrefs.getString(context, KEY_OAUTH_STATE)
-        if (expectedState.isNotBlank() && returnedState != expectedState) {
-            return Result.failure(Exception("OAuth state mismatch. Please try signing in again."))
+        if (expectedState.isBlank() || returnedState != expectedState) {
+            return Result.failure(Exception("OAuth state verification failed. Please try signing in again."))
         }
         val code = callbackUri.getQueryParameter("code").orEmpty()
         if (code.isBlank()) {

@@ -10,6 +10,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal data class OcrExtractionResult(
@@ -23,9 +25,8 @@ internal data class OcrExtractionResult(
 
 /**
  * Fully offline on-device OCR (Google ML Kit v2 — Latin + Devanagari).
- * Acts as a reliable fallback when:
- *  - User sends a photo on Built-in Free AI (no API key connected), OR
- *  - Selected API provider is text-only (e.g. Cerebras) or all vision models are temporarily busy/429.
+ * Acts as a hybrid HD reading aid for multimodal Vision models and as a reliable fallback when
+ * the selected API provider is text-only or all vision models are temporarily busy/429.
  */
 internal object GuruImageOcr {
 
@@ -125,14 +126,21 @@ internal object GuruImageOcr {
     }
 
     private fun runOcrOnInputImage(inputImage: InputImage, mtime: Long): CachedOcr {
-        val latinText = runSingleRecognizer(
-            inputImage = inputImage,
-            useDevanagari = false
-        )
-        val devanagariText = runSingleRecognizer(
-            inputImage = inputImage,
-            useDevanagari = true
-        )
+        // Run Latin and Devanagari recognizers concurrently to cut photo OCR latency roughly in half.
+        val pool = Executors.newFixedThreadPool(2)
+        val (latinText, devanagariText) = try {
+            val latinFuture = pool.submit(Callable { runSingleRecognizer(inputImage, useDevanagari = false) })
+            val devFuture = pool.submit(Callable { runSingleRecognizer(inputImage, useDevanagari = true) })
+            val latin = runCatching {
+                latinFuture.get(OCR_TIMEOUT_SECONDS + 2L, TimeUnit.SECONDS)
+            }.getOrDefault("")
+            val dev = runCatching {
+                devFuture.get(OCR_TIMEOUT_SECONDS + 2L, TimeUnit.SECONDS)
+            }.getOrDefault("")
+            latin to dev
+        } finally {
+            pool.shutdownNow()
+        }
 
         val hindiCharCount = countDevanagariChars(devanagariText)
         val preferDevanagari = shouldPreferDevanagariOcr(latinText, devanagariText)

@@ -132,18 +132,31 @@ class AppBlockerService : AccessibilityService() {
         fun requestDisableSelf(context: Context? = null): Boolean {
             val inst = activeInstance?.get()
             val ctx = context?.applicationContext ?: inst?.applicationContext
-            if (ctx != null) {
-                setAutoDisableArmed(ctx, false)
-                TaskRemovalWatcherService.stop(ctx)
-            }
             hasObservedAppTask = false
-            if (inst == null) return false
-            return runCatching {
+            if (inst == null) {
+                // Service is temporarily unbound: keep auto-disable armed only if Accessibility is
+                // still enabled in Android Settings so onServiceConnected() calls disableSelf() on rebind.
+                if (ctx != null) {
+                    if (AccessibilityHelper.isEnabled(ctx)) {
+                        setAutoDisableArmed(ctx, true)
+                    } else {
+                        setAutoDisableArmed(ctx, false)
+                        TaskRemovalWatcherService.stop(ctx)
+                    }
+                }
+                return false
+            }
+            val disabled = runCatching {
                 isLiveConnected = false
                 inst.lastBlockedPackage = null
                 inst.disableSelf()
                 true
             }.getOrDefault(false)
+            if (ctx != null && disabled) {
+                setAutoDisableArmed(ctx, false)
+                TaskRemovalWatcherService.stop(ctx)
+            }
+            return disabled
         }
 
         internal fun hasNoAppTasksInRecents(context: Context): Boolean? = runCatching {

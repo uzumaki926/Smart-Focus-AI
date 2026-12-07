@@ -151,8 +151,10 @@ class FocusBlockActivity : ComponentActivity() {
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.SYSTEM -> sysDarkNow
             }
-            if (FocusPalette.isDarkMode != resolvedDark) {
-                FocusPalette.isDarkMode = resolvedDark
+            androidx.compose.runtime.SideEffect {
+                if (FocusPalette.isDarkMode != resolvedDark) {
+                    FocusPalette.isDarkMode = resolvedDark
+                }
             }
             LaunchedEffect(resolvedDark) {
                 applySystemBarsForTheme(resolvedDark)
