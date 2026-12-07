@@ -159,7 +159,7 @@ class AiPhotoAndAutoModelTest {
         )
         assertEquals("@cf/meta/llama-4-scout-17b-16e-instruct", cfVision.candidates.first())
 
-        // Cerebras returns empty list on VISION so caller cleanly falls back to backup provider or OCR
+        // Cerebras Dec 2026 free tier includes multimodal qwen-3.8-27b for VISION
         val cerebrasVision = AiAutoModelRouter.resolveCandidates(
             providerId = "cerebras",
             configuredModel = AUTO_MODEL_ID,
@@ -167,7 +167,7 @@ class AiPhotoAndAutoModelTest {
             taskKind = AiTaskKind.VISION,
             allowLiveDiscovery = false
         )
-        assertTrue(cerebrasVision.candidates.isEmpty())
+        assertEquals(listOf("qwen-3.8-27b"), cerebrasVision.candidates)
     }
 
     @Test
@@ -377,5 +377,208 @@ class AiPhotoAndAutoModelTest {
         assertTrue(GuruIntentRouter.looksLikePhotoFollowUp("ab 1 ka 3 wala bhi solve karo"))
         assertTrue(GuruIntentRouter.looksLikePhotoFollowUp("next question batao"))
         assertFalse(GuruIntentRouter.looksLikePhotoFollowUp("latest cricket score today"))
+    }
+
+    @Test
+    fun geminiLiveDiscoveryExcludesPaidRetiredAndNonChatModels() {
+        val sample = """
+            {
+              "models": [
+                { "name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-4-carbon", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-4-neon", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-nano-banana-2.1", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/gemini-3.1-flash-image", "supportedGenerationMethods": ["generateContent"] },
+                { "name": "models/veo-3.0-generate", "supportedGenerationMethods": ["predictLongRunning"] },
+                { "name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"] }
+              ]
+            }
+        """.trimIndent()
+
+        val freeChat = AiAutoModelRouter.parseAndRankGeminiModels(sample, AiTaskKind.CHAT, includePaid = false)
+        assertEquals("gemini-4-hydrogen", freeChat.first())
+        assertTrue("gemini-3.8-flash" in freeChat)
+        assertTrue("gemini-3.5-flash-lite" in freeChat)
+        assertTrue("gemini-2.5-flash-lite" in freeChat)
+        assertFalse("Deprecated 2.5-flash must be excluded", "gemini-2.5-flash" in freeChat)
+        assertFalse("Deprecated 2.5-pro must be excluded", "gemini-2.5-pro" in freeChat)
+        assertFalse("Shut down 2.0-flash must be excluded", "gemini-2.0-flash" in freeChat)
+        assertFalse("Paid-only 4-carbon excluded from free Auto pool", "gemini-4-carbon" in freeChat)
+        assertFalse("Paid-only 4-neon excluded from free Auto pool", "gemini-4-neon" in freeChat)
+        assertFalse("Image model excluded from chat pool", "gemini-nano-banana-2.1" in freeChat)
+        assertFalse("Image model excluded from chat pool", "gemini-3.1-flash-image" in freeChat)
+        assertFalse("Embedding model excluded", "text-embedding-004" in freeChat)
+    }
+
+    @Test
+    fun cerebrasMistralOpenAiAndCloudflareLiveParsersWork() {
+        val cerebrasJson = """
+            { "data": [
+              { "id": "llama-3.3-70b" },
+              { "id": "qwen-3-32b" },
+              { "id": "gpt-oss-120b" },
+              { "id": "qwen-3.8-27b" }
+            ] }
+        """.trimIndent()
+        val cbChat = AiAutoModelRouter.parseAndRankOpenAiCompatModels("cerebras", cerebrasJson, AiTaskKind.CHAT)
+        assertEquals(listOf("gpt-oss-120b", "qwen-3.8-27b"), cbChat)
+        val cbVision = AiAutoModelRouter.parseAndRankOpenAiCompatModels("cerebras", cerebrasJson, AiTaskKind.VISION)
+        assertEquals(listOf("qwen-3.8-27b"), cbVision)
+
+        val mistralJson = """
+            { "data": [
+              { "id": "open-mistral-nemo" },
+              { "id": "mistral-small-2506" },
+              { "id": "mistral-embed" },
+              { "id": "mistral-small-latest" },
+              { "id": "mistral-large-latest" },
+              { "id": "ministral-8b-latest" }
+            ] }
+        """.trimIndent()
+        val mChat = AiAutoModelRouter.parseAndRankOpenAiCompatModels("mistral", mistralJson, AiTaskKind.CHAT)
+        assertEquals("mistral-small-latest", mChat.first())
+        assertTrue("mistral-large-latest" in mChat)
+        assertTrue("ministral-8b-latest" in mChat)
+        assertFalse("open-mistral-nemo" in mChat)
+        assertFalse("mistral-embed" in mChat)
+
+        val cfJson = """
+            { "result": [
+              { "name": "@cf/meta/llama-4-scout-17b-16e-instruct", "properties": [] },
+              { "name": "@cf/qwen/qwen3.8-27b", "properties": [] },
+              { "name": "@cf/qwen/qwq-32b", "properties": [] },
+              { "name": "@cf/meta/old-deprecated", "properties": [{"property_id":"deprecated","value":"true"}] },
+              { "name": "@cf/black-forest-labs/flux-1-schnell", "properties": [] }
+            ] }
+        """.trimIndent()
+        val cfVision = AiAutoModelRouter.parseAndRankCloudflareModels(cfJson, AiTaskKind.VISION)
+        assertEquals("@cf/meta/llama-4-scout-17b-16e-instruct", cfVision.first())
+        assertTrue("@cf/qwen/qwen3.8-27b" in cfVision)
+        assertFalse("@cf/qwen/qwq-32b" in cfVision)
+        assertFalse("@cf/meta/old-deprecated" in cfVision)
+        assertFalse("@cf/black-forest-labs/flux-1-schnell" in cfVision)
+    }
+
+    @Test
+    fun noRetiredDec2026ModelsRemainInPresetsOrStaticFallbacks() {
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("gemini", "gemini-2.5-flash"))
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("gemini", "gemini-2.5-pro"))
+        assertFalse(AiAutoModelRouter.isRetiredOrUnavailableModel("gemini", "gemini-4-hydrogen"))
+        assertFalse(AiAutoModelRouter.isRetiredOrUnavailableModel("gemini", "gemini-2.5-flash-lite"))
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("cerebras", "llama-3.3-70b"))
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("cerebras", "llama3.1-8b"))
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("groq", "qwen/qwen3-32b"))
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("mistral", "open-mistral-nemo"))
+        assertTrue(AiAutoModelRouter.isRetiredOrUnavailableModel("openai", "gpt-5"))
+
+        for (provider in GURU_PROVIDERS) {
+            assertFalse(
+                "Default model for ${provider.id} must not be retired: ${provider.defaultModel}",
+                AiAutoModelRouter.isRetiredOrUnavailableModel(provider.id, provider.defaultModel)
+            )
+            for (m in provider.suggestedModels) {
+                assertFalse(
+                    "Preset model for ${provider.id} must not be retired: $m",
+                    AiAutoModelRouter.isRetiredOrUnavailableModel(provider.id, m)
+                )
+            }
+            for (kind in AiTaskKind.entries) {
+                for (m in AiAutoModelRouter.staticFallbackModels(provider.id, kind)) {
+                    assertFalse(
+                        "Static fallback for ${provider.id}/$kind must not be retired: $m",
+                        AiAutoModelRouter.isRetiredOrUnavailableModel(provider.id, m)
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun textFreeDiffusionPromptAndVisionAnchorJsonGuaranteeZeroTypos() {
+        val parts = listOf(
+            StudyDiagramPart("Guard Cell"),
+            StudyDiagramPart("Stomatal Pore"),
+            StudyDiagramPart("Chloroplast"),
+            StudyDiagramPart("Nucleus")
+        )
+        val bp = StudyDiagramBlueprint(
+            allowed = true,
+            kind = StudyVisualKind.LABELED_DIAGRAM,
+            subject = "Biology",
+            title = "Structure of Stomata",
+            needsLabels = true,
+            parts = parts,
+            visualPrompt = "open stomata cross section"
+        )
+        val textFree = GuruStudyImagePolicy.composeImageApiPrompt(bp, compactLabels = true, textFreeIllustration = true)
+        assertTrue(textFree.contains("NO text"))
+        assertTrue(textFree.contains("NO labels"))
+        assertTrue(textFree.contains("NO arrows"))
+
+        val rawVision = """
+            <thought>Inspecting image carefully...</thought>
+            ```json
+            {
+              "anchors": [
+                {"name": "guard cell", "x": 0.35, "y": 0.45},
+                {"name": "Stomatal Pore", "x": 50, "y": 50},
+                {"name": "Chloroplast", "x": 380, "y": 620},
+                {"name": "Chloroplast", "x": 0.41, "y": 0.61},
+                {"name": "InventedHallucinatedPart", "x": 0.5, "y": 0.5},
+                {"name": "Nucleus", "x": 0.99, "y": 0.99}
+              ]
+            }
+            ```
+        """.trimIndent()
+        val parsed = GuruStudyImagePolicy.parseVisionAnchorsJson(rawVision, parts)
+        assertEquals(3, parsed.size)
+        // Canonical exact casing preserved from allowedParts (zero typos!)
+        assertEquals("Guard Cell", parsed[0].name)
+        assertEquals(0.35f, parsed[0].xNorm, 0.001f)
+        assertEquals("Stomatal Pore", parsed[1].name)
+        assertEquals(0.50f, parsed[1].xNorm, 0.001f)
+        assertEquals("Chloroplast", parsed[2].name)
+        assertEquals(0.38f, parsed[2].xNorm, 0.001f)
+        assertEquals(0.62f, parsed[2].yNorm, 0.001f)
+    }
+
+    @Test
+    fun ncertVectorCatalogMatchesAll16TopicsAndDynamicBohrElements() {
+        assertEquals(NcertDiagramKey.STOMATA, GuruNcertVectorCatalog.matchTopicKey("Draw labeled diagram of stomata"))
+        assertEquals(NcertDiagramKey.PLANT_CELL, GuruNcertVectorCatalog.matchTopicKey("plant cell diagram class 9"))
+        assertEquals(NcertDiagramKey.ANIMAL_CELL, GuruNcertVectorCatalog.matchTopicKey("labeled animal cell"))
+        assertEquals(NcertDiagramKey.HUMAN_HEART, GuruNcertVectorCatalog.matchTopicKey("human heart internal structure"))
+        assertEquals(NcertDiagramKey.NEURON, GuruNcertVectorCatalog.matchTopicKey("structure of neuron nerve cell"))
+        assertEquals(NcertDiagramKey.NEPHRON, GuruNcertVectorCatalog.matchTopicKey("nephron diagram class 10"))
+        assertEquals(NcertDiagramKey.ATOM_STRUCTURE, GuruNcertVectorCatalog.matchTopicKey("Bohr atomic structure of sodium"))
+        assertEquals(NcertDiagramKey.PHOTOSYNTHESIS, GuruNcertVectorCatalog.matchTopicKey("diagram of photosynthesis in leaf"))
+        assertEquals(NcertDiagramKey.WATER_CYCLE, GuruNcertVectorCatalog.matchTopicKey("water cycle hydrological diagram"))
+        assertEquals(NcertDiagramKey.FLOWER_PARTS, GuruNcertVectorCatalog.matchTopicKey("longitudinal section of a flower"))
+        assertEquals(NcertDiagramKey.ELECTRIC_CIRCUIT, GuruNcertVectorCatalog.matchTopicKey("simple electric circuit diagram"))
+        assertEquals(NcertDiagramKey.RESPIRATORY_SYSTEM, GuruNcertVectorCatalog.matchTopicKey("human respiratory system lungs"))
+        assertEquals(NcertDiagramKey.DIGESTIVE_SYSTEM, GuruNcertVectorCatalog.matchTopicKey("human digestive system"))
+        assertEquals(NcertDiagramKey.DNA_DOUBLE_HELIX, GuruNcertVectorCatalog.matchTopicKey("DNA double helix structure"))
+        assertEquals(NcertDiagramKey.EARTH_LAYERS, GuruNcertVectorCatalog.matchTopicKey("internal layers of the earth"))
+        assertEquals(NcertDiagramKey.SOLAR_SYSTEM, GuruNcertVectorCatalog.matchTopicKey("diagram of solar system planets"))
+        assertEquals(null, GuruNcertVectorCatalog.matchTopicKey("mitochondria cristae ultrastructure"))
+
+        val sodium = GuruNcertVectorCatalog.parseBohrElement("Bohr model of Sodium")
+        assertEquals("Na", sodium.symbol)
+        assertEquals(11, sodium.atomicNumber)
+        assertEquals(listOf(2, 8, 1), sodium.shells)
+
+        val carbon = GuruNcertVectorCatalog.parseBohrElement("atomic structure of carbon")
+        assertEquals("C", carbon.symbol)
+        assertEquals(listOf(2, 4), carbon.shells)
+
+        val calcium = GuruNcertVectorCatalog.parseBohrElement("Bohr diagram of calcium")
+        assertEquals("Ca", calcium.symbol)
+        assertEquals(listOf(2, 8, 8, 2), calcium.shells)
     }
 }

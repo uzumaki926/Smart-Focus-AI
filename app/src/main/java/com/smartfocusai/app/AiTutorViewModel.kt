@@ -82,6 +82,46 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var draftCloudflareAccountId by mutableStateOf("")
 
+    /** Live-discovered active model IDs per provider for the manual model chip row in Settings. */
+    val liveModelsByProvider = mutableStateMapOf<String, List<String>>()
+    val refreshingModelsForProvider = mutableStateMapOf<String, Boolean>()
+
+    fun refreshLiveModelsForProvider(providerId: String, forceRefresh: Boolean = true) {
+        if (!AiAutoModelRouter.supportsAutoMode(providerId)) return
+        if (refreshingModelsForProvider[providerId] == true) return
+        val key = draftKeys[providerId]?.trim().orEmpty().ifEmpty { savedKeys[providerId]?.trim().orEmpty() }
+        val cfAcc = draftCloudflareAccountId.trim().ifEmpty { savedCloudflareAccountId.trim() }
+        if (providerId != "openrouter" && key.isBlank()) {
+            if (forceRefresh) setInfoNotice("Pehle is provider ki API key paste karein, phir live active models sync honge.")
+            return
+        }
+        if (providerId == "cloudflare" && cfAcc.isBlank()) {
+            if (forceRefresh) setInfoNotice("Cloudflare Account ID bhi daalein live models sync karne ke liye.")
+            return
+        }
+        refreshingModelsForProvider[providerId] = true
+        viewModelScope.launch {
+            try {
+                val models = withContext(Dispatchers.IO) {
+                    AiAutoModelRouter.fetchAllActiveModelsForUi(
+                        providerId = providerId,
+                        apiKey = key,
+                        cloudflareAccountId = cfAcc,
+                        forceRefresh = forceRefresh
+                    )
+                }
+                if (models.isNotEmpty()) {
+                    liveModelsByProvider[providerId] = models
+                    if (forceRefresh) {
+                        setInfoNotice("${models.size} active models synced for ${providerId.replaceFirstChar { it.uppercase() }}.")
+                    }
+                }
+            } finally {
+                refreshingModelsForProvider[providerId] = false
+            }
+        }
+    }
+
     var recentWebSearches by mutableStateOf<List<String>>(emptyList())
         private set
     private var webSearchJob: kotlinx.coroutines.Job? = null
@@ -192,9 +232,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val obj = root.optJSONObject(provider.id)
                     val key = normalizeSecretKey(obj?.optString("key", "").orEmpty())
                     val rawModel = obj?.optString("model", "").orEmpty().trim()
-                    val isRetiredModel = rawModel.equals("gemini-2.0-flash", ignoreCase = true) ||
-                        rawModel.equals("qwen/qwen3.8-27b:free", ignoreCase = true) ||
-                        rawModel.equals("google/gemini-2.0-flash-exp:free", ignoreCase = true)
+                    val isRetiredModel = AiAutoModelRouter.isRetiredOrUnavailableModel(provider.id, rawModel)
                     val model = when {
                         rawModel.isBlank() || rawModel.equals(AUTO_MODEL_ID, ignoreCase = true) -> AUTO_MODEL_ID
                         isRetiredModel -> {

@@ -1,126 +1,73 @@
 # Smart Focus AI
 
-A sleek, local-first Android productivity and study companion built with **Kotlin** and **Jetpack Compose** (Material 3). Smart Focus AI combines a tamper-resistant focus timer, an optional Accessibility-based app-blocking shield, daily routines with reminders, on-device Digital Wellbeing screen-time analytics, and a bring-your-own-key **AI Tutor**.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Platform: Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026--35)-3DDC84)
+![Language: Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF)
+![UI: Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)
+
+**Smart Focus AI** is a privacy-first, open-source Android study app combining a **distraction-blocking Focus Timer (App Shield)** with a **bring-your-own-key (BYOK) AI Study Tutor**, **zero-typo ≤720p textbook diagram & math graph engine**, and **offline English + Hindi OCR**.
 
 ---
 
 ## Key Features
 
-### 1. Focus Hub & App Blocker
-- **Precision Focus Timer**: Glowing circular dial, session labels (*Deep Study*, *Exam Prep*, *Coding*, *Reading*, *Writing*, *Revision*), quick presets (`15m`, `25m`, `45m`, `60m`, `90m`), custom slider (`1–180m`), and `+5m` live extension.
-- **Anti-Bypass Monotonic Engine**: Tracks remaining time with `SystemClock.elapsedRealtime()` (with graceful reboot fallback) and a Doze-safe backup alarm so changing the system clock cannot bypass an active lock.
-- **Two Lock Modes**:
-  - **Study Slots**: Blocks all distracting apps while allowing up to **6 chosen study apps** plus essential system apps.
-  - **Deep Lock**: Blocks every non-essential third-party app for pure distraction-free sessions.
-- **Strict Mode**: Disables Pause and adds a **3-second hold-to-end** friction dialog to stop impulsive quitting.
-- **Safe Dynamic Allowlist**: Automatically permits Smart Focus AI, System UI, Settings, your device's active home launchers, input methods (keyboards), and dialer/SMS/emergency apps so you are never locked out of urgent calls or home navigation.
-- **Live Foreground Notification**: Shows real-time countdown, status, Pause/Resume, `+5m`, and End controls (Pause/End automatically locked out in Strict Mode).
-- **Streaks, Daily Goal & Session History**: Tracks daily minutes vs. your configurable goal, consecutive-day streaks, blocked distractions, completion celebration view, and full local session history.
-- **Motivating Shield Overlay (`FocusBlockActivity`)**: Edge-to-edge full-screen shield showing the blocked app, live countdown ring, shielded attempts count, rotating focus quote, and quick-launch pills for your allowed study apps. Includes a safe **Preview Shield** mode.
+### Focus & Distraction Shield
+- **Focus Timer & Study Routines:** Customizable Pomodoro/deep-work countdowns, streaks, reminders, and local screen-time analytics (optional `UsageStatsManager`, up to 90 days on-device).
+- **On-Demand App Shield (`AppBlockerService`):**
+  - Never prompts for Accessibility on app launch — requested **only** when starting a Focus Timer.
+  - Strictly declared with `canRetrieveWindowContent="false"` (reads only the foreground package name during active timers — zero keylogging, zero text reading).
+  - **Pause & Resume** cleanly toggles blocking without bouncing back to permission screens.
+  - **Recents Swipe Auto-Disable:** Calls `disableSelf()` automatically when swiped away from Android Recents.
+  - Always-safe system packages (Home launcher, keyboard, Phone, SMS, Emergency `112`, Android Settings) are never blocked.
+- **Calm Focus Lock Overlay:** Clean Material 3 block screen via `SYSTEM_ALERT_WINDOW`.
 
-### 2. Guided Accessibility Setup (Google Play Friendly)
-- **3-Step Prominent Disclosure Wizard**: Clearly explains *what* is monitored (only foreground app package names), *what is never read* (no screen text, passwords, messages, or keystrokes), and includes an explicit **"Use Timer Only"** fallback.
-- **Android 13–15 "Restricted Setting" Guide**: Collapsible step-by-step instructions with a one-tap **App Info** launcher for sideloaded APKs.
-- **Multi-OEM Detection & Live Status Pill**: Verifies both `ACCESSIBILITY_ENABLED` and `AccessibilityManager`, refreshes automatically on `ON_RESUME`, and deep-links directly into Smart Focus AI's Accessibility toggle when supported by the OS.
+### Strictly API-Key-Only AI Tutor (Dec 2026 Active Models)
+- **AES-256-GCM Encrypted Keys:** Stored locally with Android Keystore (`allowBackup="false"`). No tracking servers, no ads, no hidden keyless relay proxies.
+- **7 Built-In Providers + Custom HTTPS:**
+  - **Google Gemini:** `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`
+  - **OpenRouter (`:free`):** `nvidia/nemotron-3.5-super-vl:free`, `google/gemma-4-31b-it:free`, `google/gemma-4-26b-a4b-it:free`, `recursive/flint-v1.1:free`, `particle-ai/particle-1:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, `baidu/ernie-5.5-flash-preview:free`, `inclusionai/ling-3.2-flash:free`, `dots-studio/dots-3-note-preview:free`, `openrouter/free`
+  - **Groq:** `llama-3.3-70b-versatile`, `qwen/qwen3.8-27b` (vision), `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `llama-3.1-8b-instant`
+  - **Cerebras:** `gpt-oss-120b`, `qwen-3.8-27b` (vision)
+  - **Cloudflare Workers AI:** `@cf/meta/llama-4-scout-17b-16e-instruct`, `@cf/qwen/qwen3.8-27b`, `@cf/openai/gpt-oss-20b`, `@cf/openai/gpt-oss-120b`, `@cf/zai-org/glm-4.7-flash`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, `@cf/meta/llama-3.2-11b-vision-instruct`
+  - **Mistral AI:** `mistral-small-latest`, `mistral-large-latest`, `mistral-medium-latest`, `ministral-14b-latest`, `ministral-8b-latest`, `ministral-3b-latest`
+  - **OpenAI:** `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-5.4-mini`, `gpt-4.1-mini`, `gpt-4o-mini`
+- **Smart Auto-Select + Live Model Discovery:** Auto-selects the best active model per message (`CHAT`, `VISION`, `DOCUMENT`, `DEEP_REASONING`), auto-retries on quota/errors, auto-migrates retired model IDs to `auto`, and lets you manually tap any active model chip (with `↻ Sync live` `/models` discovery).
 
-### 3. Daily Routine & Reminders
-- Organize tasks across **Morning**, **Deep Work**, **Afternoon**, and **Evening** sections with quick-start templates, estimated durations, edit/delete actions, and a **"Focus Now"** shortcut that launches the timer directly with the task's label and duration.
-- Automatic daily checkbox rollover at midnight plus a manual reset option.
-- Dedicated **Daily Focus Reminder** notification channel that persists across device reboots.
+### Zero-Typo Study-Only Diagrams & Graphs (≤ 720p)
+- Rejects non-educational prompts before spending API credits.
+- **16 Native NCERT Vector Diagrams (`720×520` Android Canvas PNG):** Real system fonts + straight dot-anchored leader lines (`Stomata`, `Plant Cell`, `Animal Cell`, `Human Heart`, `Neuron`, `Nephron`, dynamic `Bohr Atom Z=1..20`, `Photosynthesis`, `Water Cycle`, `Flower Parts`, `Electric Circuit`, `Respiratory System`, `Digestive System`, `DNA Double Helix`, `Earth Layers`, `Solar System`) — **0% spelling mistakes**.
+- **Exact Math Equation Graphs (`720×540`):** Grid, axes, tick numbers & equation only.
+- **Physics Optics Ray Diagrams (`720×480`):** Formula-accurate mirrors, lenses, glass slab & prism.
+- **Timelines & Flowcharts (`≤720p`):** LLM JSON blueprint → crisp vector Canvas plates.
+- **Text-Free AI Diagrams + Vision-LLM Label Anchoring:** Diffusion models (`Cloudflare FLUX.1-schnell`, `Hugging Face`, `Pollinations`, `OpenRouter`, `Gemini`, `OpenAI`) render clean **unlabeled** 2D line-art; any connected Vision key locates `(x, y)` coordinates so Android Canvas draws exact-spelling system-font callouts.
 
-### 4. Screen Time & Usage Insights
-- On-device Digital Wellbeing analytics across **Daily**, **Weekly**, and **Monthly** views (`queryEvents()` for accurate Daily/Weekly foreground durations, `INTERVAL_WEEKLY` for Monthly).
-- Consistent home-launcher filtering across totals, previous-period deltas, and DST-safe 7-day trend bars.
-- Deduplicated 90-day local snapshot history, `<1%` share precision, `ON_RESUME` auto-refresh, and manual refresh.
-
-### 5. AI Tutor (Bring Your Own Key)
-- Supports **Google Gemini**, **OpenAI**, **Groq**, **OpenRouter**, **Together AI**, and custom **HTTPS** OpenAI-compatible endpoints.
-- **Hardware-Backed API Key Encryption**: Stores provider and Tavily API keys using Android Keystore **AES-256-GCM** encryption (`SecurePrefs`) with `android:allowBackup="false"` and backup exclusion rules.
-- **Document Study Reader**: Extracts text from **PDF** (page-bounded via PDFBox), **DOCX** (zip-bomb-safe bounded XML parser preserving paragraphs and tables), and **TXT** files up to 15 MB.
-- **Image Attachments**: Downscales images off the main thread (max 1280px JPEG, 20 MB input limit) with automatic unreferenced-image garbage collection.
-- **Optional Web Search**: Supports **Tavily** search keys (masked in settings, honest error reporting) plus a free **DuckDuckGo Instant Answers** fallback, with tappable verified `http`/`https` source cards.
-- **Survives Rotation & Tab Switches**: Powered by `AiTutorViewModel` (`viewModelScope`) and atomic file-based JSON persistence (`filesDir/guru_chats/chats.json`).
-
----
-
-## Privacy & Permissions
-
-Smart Focus AI is **100% local-first** with no analytics SDKs, no ads, and no first-party backend server. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for the complete policy and Google Play Accessibility disclosure.
-
-| Permission | Purpose | Optional? |
-|---|---|---|
-| `AccessibilityService` (`typeWindowStateChanged` only) | Detects foreground app package name during an active focus session to show the lock shield. `canRetrieveWindowContent="false"`. | Yes (Timer Only mode available) |
-| `PACKAGE_USAGE_STATS` | Reads on-device app foreground usage for the Screen Time tab. | Yes |
-| `POST_NOTIFICATIONS` | Ongoing timer countdown, session completion alert, and optional daily routine reminder. | Yes |
-| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keeps the active focus countdown notification reliable in the background. | Active only while timer runs |
-| `RECEIVE_BOOT_COMPLETED` | Re-schedules your daily reminder and reconciles expired focus sessions after reboot. | Automatic |
-| `INTERNET` | Used only when you invoke the AI Tutor or Web Search with your chosen provider. | Only when using AI Tutor |
+### Photo Reading, Offline OCR, Docs & Exports
+- Full-resolution camera capture with EXIF rotation fix + multi-image support.
+- **Offline ML Kit Text Recognition v2** (Latin + Devanagari, bundled for `arm64-v8a` & `armeabi-v7a`, signed release APK `~28.3 MB`).
+- Local PDF, DOCX, TXT, Markdown & CSV reader + **PDF / PPTX export** + optional Google Drive/Docs/Sheets/Slides OAuth connectors & optional Tavily web search.
 
 ---
 
-## Building from Source
+## Documentation
 
-### Prerequisites
-- **JDK 17** (Temurin recommended)
-- **Android SDK 35** (`platforms;android-35`, `build-tools;35.0.0`)
-- **Gradle 8.9** (or Android Studio Ladybug+)
+- 📖 **[User Guide](USER_GUIDE.md)** — Setup, free API keys, diagram examples & troubleshooting
+- 🔒 **[Privacy Policy](PRIVACY_POLICY.md)** — Local-first storage, permissions & third-party disclosures
+- ⚖️ **[License (MIT)](LICENSE)** — Open-source license
 
-### Commands
+---
+
+## Tech Stack & Build
+
+- **Min / Target SDK:** `26` (Android 8.0) / `35` (Android 15)
+- **Tooling:** AGP `8.7.3`, Kotlin `2.0.21`, Jetpack Compose BOM `2024.12.01`, Gradle `8.9`, R8 + resource shrinking
+- **ABIs:** `arm64-v8a`, `armeabi-v7a`
+
 ```bash
-# Run JVM unit tests
-gradle testDebugUnitTest
+# Run JVM unit tests & Android Lint
+./gradlew testDebugUnitTest lintDebug
 
-# Run Android Lint checks
-gradle lintDebug
-
-# Build debug APK
-gradle assembleDebug
-
-# Build R8-minified release APK (unsigned unless signing env vars are set)
-gradle assembleRelease
+# Build debug & release APKs
+./gradlew assembleDebug assembleRelease
 ```
 
-### Signed Release Environment Variables
-To produce a signed `app-release.apk`, export:
-- `ANDROID_KEYSTORE_PATH` — path to your `.jks` / `.keystore` file
-- `ANDROID_KEYSTORE_PASSWORD` — keystore password
-- `ANDROID_KEY_ALIAS` — upload key alias
-- `ANDROID_KEY_PASSWORD` — *(optional)* key password; defaults to `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_VERSION_CODE` / `ANDROID_VERSION_NAME` — *(optional)* CI version overrides
-
-In GitHub Actions (`.github/workflows/android.yml`), store `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` as repository secrets.
-
----
-
-## Architecture Overview
-
-```text
-app/src/main/java/com/smartfocusai/app/
-├── MainActivity.kt               # Edge-to-edge host, splash gate, floating bottom nav, routine reminders
-├── FocusTheme.kt                 # Obsidian/cyan/emerald Material 3 design tokens & formatters
-├── FocusSessionStore.kt          # Single source of truth for timer, monotonic clock, streaks, logs & migration
-├── FocusTimerService.kt          # Crash-proof foreground service with interactive notification controls
-├── FocusTimerCompleteReceiver.kt # Doze backup completion alarm receiver
-├── TimerNotificationReceiver.kt  # Daily focus reminder receiver
-├── BootReceiver.kt               # Boot/update reminder reschedule & session reconciliation
-├── AccessibilityHelper.kt        # Dynamic cached safe allowlist, multi-OEM detection & Settings deep-links
-├── AppBlockerService.kt          # Lightweight TYPE_WINDOW_STATE_CHANGED-only app blocker
-├── FocusBlockActivity.kt         # Full-screen motivating shield overlay with preview mode
-├── AccessibilitySetupScreens.kt  # 3-step prominent disclosure wizard & Restricted Setting guide
-├── FocusHubScreen.kt             # Focus dial, modes, Strict Mode hold-to-end, 6 slots, stats & history
-├── RoutineScreen.kt              # Daily routine sections, templates, Focus Now & reminder card
-├── DigitalWellbeingUsage.kt      # On-device UsageStats queries, 7-day trend & 90-day snapshots
-├── AppIconLoader.kt              # Shared LruCache async app icon decoder
-├── SecurePrefs.kt                # Android Keystore AES-256-GCM encrypted preference wrapper
-├── AiProviderClient.kt           # Multi-provider AI client, key redaction, HTTPS checks & response parsers
-├── GuruDocumentReader.kt         # Zip-bomb-safe DOCX, page-bounded PDFBox & bounded TXT reader
-├── GuruWebSearchClient.kt        # Tavily & DuckDuckGo Instant web search client
-├── AiTutorStorage.kt             # Atomic JSON chat storage, image downscaling & unreferenced image GC
-└── AiTutorPage.kt                # AiTutorViewModel & Jetpack Compose UI (chat, docs, search, settings)
-```
-
----
-
-## License
-
-Licensed under the [MIT License](LICENSE).
+CI workflow (`.github/workflows/android.yml`) runs unit tests, lint checks, and builds debug + signed release APKs via manual `workflow_dispatch`.

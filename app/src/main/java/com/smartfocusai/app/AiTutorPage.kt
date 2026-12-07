@@ -2556,7 +2556,7 @@ fun AiTutorPage(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 placeholder = {
                                                     Text(
-                                                        if (supportsAuto) "auto (or type manual model ID)" else "e.g. gpt-4o-mini",
+                                                        if (supportsAuto) "auto (or type manual model ID)" else "e.g. gpt-6-luna",
                                                         fontSize = 13.5.sp
                                                     )
                                                 },
@@ -2566,7 +2566,17 @@ fun AiTutorPage(
                                             )
                                         }
 
-                                        if (provider.suggestedModels.isNotEmpty() || supportsAuto) {
+                                        val displayModels = vm.liveModelsByProvider[provider.id]
+                                            ?.takeIf { it.isNotEmpty() }
+                                            ?: provider.suggestedModels
+                                        val isSyncingModels = vm.refreshingModelsForProvider[provider.id] == true
+                                        val hasProviderKeyNow = draftKeyNow.isNotBlank() || !vm.savedKeys[provider.id].isNullOrBlank()
+                                        LaunchedEffect(provider.id, hasProviderKeyNow) {
+                                            if (supportsAuto && (provider.id == "openrouter" || hasProviderKeyNow) && vm.liveModelsByProvider[provider.id] == null) {
+                                                vm.refreshLiveModelsForProvider(provider.id, forceRefresh = false)
+                                            }
+                                        }
+                                        if (displayModels.isNotEmpty() || supportsAuto) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -2587,7 +2597,11 @@ fun AiTutorPage(
                                                         }
                                                     ) {
                                                         Text(
-                                                            text = if (provider.id == "openrouter") "★ Auto (Best Free)" else "★ Auto",
+                                                            text = if (provider.id == "openrouter" || provider.id == "gemini" || provider.id == "groq" || provider.id == "cerebras" || provider.id == "cloudflare") {
+                                                                "★ Auto (Best Free)"
+                                                            } else {
+                                                                "★ Auto"
+                                                            },
                                                             color = if (isAutoSelected) FocusPalette.Emerald else FocusPalette.TextSecondary,
                                                             fontSize = 10.5.sp,
                                                             fontWeight = if (isAutoSelected) FontWeight.Bold else FontWeight.Medium,
@@ -2595,7 +2609,7 @@ fun AiTutorPage(
                                                         )
                                                     }
                                                 }
-                                                provider.suggestedModels.forEach { preset ->
+                                                displayModels.forEach { preset ->
                                                     val isSel = !isAutoSelected && draftModelRaw.equals(preset, ignoreCase = true)
                                                     val shortLabel = preset.substringAfterLast('/').removeSuffix(":free")
                                                     val isVision = AiAutoModelRouter.isKnownVisionModel(preset)
@@ -2621,6 +2635,24 @@ fun AiTutorPage(
                                                             color = if (isSel) accent else FocusPalette.TextSecondary,
                                                             fontSize = 10.5.sp,
                                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (supportsAuto && (provider.id == "openrouter" || hasProviderKeyNow)) {
+                                                    Surface(
+                                                        color = FocusPalette.CardSoft,
+                                                        shape = RoundedCornerShape(99.dp),
+                                                        border = BorderStroke(1.dp, FocusPalette.Border),
+                                                        modifier = Modifier.clickable(enabled = !isSyncingModels) {
+                                                            vm.refreshLiveModelsForProvider(provider.id, forceRefresh = true)
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = if (isSyncingModels) "Syncing…" else "↻ Sync live",
+                                                            color = FocusPalette.TextMuted,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Medium,
                                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                                         )
                                                     }
@@ -3186,6 +3218,66 @@ fun AiTutorPage(
                             Icon(Icons.Default.Extension, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Open Connectors (15 GB Drive, Keep, Slides)", color = FocusPalette.Cyan, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        var settingsInfoTab by remember { mutableStateOf<Int?>(null) }
+                        Surface(
+                            color = FocusPalette.CardSoft,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Privacy Policy, Terms & Study Guide",
+                                    color = FocusPalette.TextPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Keys are encrypted on-device (AES-256-GCM). Tap below for full policy, API setup guide, or permission details.",
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        0 to "Privacy",
+                                        1 to "Terms",
+                                        2 to "User Guide",
+                                        3 to "Permissions"
+                                    ).forEach { (tabIdx, tabLabel) ->
+                                        Surface(
+                                            color = FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(1.dp, FocusPalette.Border),
+                                            modifier = Modifier.clickable { settingsInfoTab = tabIdx }
+                                        ) {
+                                            Text(
+                                                text = tabLabel,
+                                                color = FocusPalette.Cyan,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        settingsInfoTab?.let { startTab ->
+                            FullPrivacyPolicyDialog(
+                                initialTab = startTab,
+                                onDismiss = { settingsInfoTab = null }
+                            )
                         }
                     }
                 }

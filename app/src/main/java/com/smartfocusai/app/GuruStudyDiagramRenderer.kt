@@ -1447,12 +1447,16 @@ internal object GuruStudyDiagramRenderer {
     fun composeStudyDiagramPlate(
         context: Context,
         rawBitmap: Bitmap,
-        blueprint: StudyDiagramBlueprint
+        blueprint: StudyDiagramBlueprint,
+        anchoredLabels: List<AnchoredDiagramLabel> = emptyList()
     ): RenderedBitmapFile {
         val headerH = 44
-        val showPartsStrip = blueprint.kind == StudyVisualKind.LABELED_DIAGRAM && blueprint.parts.isNotEmpty()
+        val useCalloutMargins = anchoredLabels.size >= 2 && blueprint.kind == StudyVisualKind.LABELED_DIAGRAM
+        val showPartsStrip = !useCalloutMargins &&
+            blueprint.kind == StudyVisualKind.LABELED_DIAGRAM &&
+            blueprint.parts.isNotEmpty()
         val partsText = if (showPartsStrip) {
-            "Labels: " + blueprint.parts.take(7).joinToString("  •  ") { it.name }
+            "Key Parts: " + blueprint.parts.take(7).joinToString("  •  ") { it.name }
         } else ""
         val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = colorInk
@@ -1461,10 +1465,18 @@ internal object GuruStudyDiagramRenderer {
         }
         val maxPlateW = MAX_STUDY_IMAGE_DIM_PX
         val wrappedKey = if (showPartsStrip) wrapText(partsText, keyPaint, (maxPlateW - 28).toFloat(), maxLines = 2) else emptyList()
-        val footerH = if (wrappedKey.isNotEmpty()) 14 + wrappedKey.size * 15 else 0
+        val footerH = when {
+            wrappedKey.isNotEmpty() -> 14 + wrappedKey.size * 15
+            useCalloutMargins -> 24
+            else -> 0
+        }
         val pad = 8
+        val leftAnchors = if (useCalloutMargins) anchoredLabels.filter { it.xNorm < 0.5f }.sortedBy { it.yNorm } else emptyList()
+        val rightAnchors = if (useCalloutMargins) anchoredLabels.filter { it.xNorm >= 0.5f }.sortedBy { it.yNorm } else emptyList()
+        val leftMargin = if (leftAnchors.isNotEmpty()) 136 else pad
+        val rightMargin = if (rightAnchors.isNotEmpty()) 136 else pad
 
-        val maxImgW = maxPlateW - pad * 2
+        val maxImgW = maxPlateW - leftMargin - rightMargin
         val maxImgH = MAX_STUDY_IMAGE_DIM_PX - headerH - footerH - pad * 2
         val scale = min(
             1.0,
@@ -1472,8 +1484,16 @@ internal object GuruStudyDiagramRenderer {
         )
         val drawW = max(120, (rawBitmap.width * scale).roundToInt())
         val drawH = max(120, (rawBitmap.height * scale).roundToInt())
-        val plateW = min(MAX_STUDY_IMAGE_DIM_PX, max(drawW + pad * 2, 480))
-        val plateH = min(MAX_STUDY_IMAGE_DIM_PX, headerH + footerH + drawH + pad * 2)
+        val plateW = if (useCalloutMargins) {
+            MAX_STUDY_IMAGE_DIM_PX
+        } else {
+            min(MAX_STUDY_IMAGE_DIM_PX, max(drawW + pad * 2, 480))
+        }
+        val minCalloutH = if (useCalloutMargins) {
+            max(leftAnchors.size, rightAnchors.size) * 34 + 36
+        } else 0
+        val contentH = max(drawH, minCalloutH)
+        val plateH = min(MAX_STUDY_IMAGE_DIM_PX, headerH + footerH + contentH + pad * 2)
 
         val scaled = if (drawW != rawBitmap.width || drawH != rawBitmap.height) {
             Bitmap.createScaledBitmap(rawBitmap, drawW, drawH, true)
@@ -1495,13 +1515,101 @@ internal object GuruStudyDiagramRenderer {
                 height = headerH.toFloat()
             )
 
-            // Centered ≤720p diagram bitmap
-            val imgLeft = (plateW - drawW) / 2f
-            val imgTop = headerH + pad.toFloat()
+            // Centered ≤720p diagram bitmap inside available core area
+            val coreWidth = plateW - leftMargin - rightMargin
+            val imgLeft = leftMargin + (coreWidth - drawW) / 2f
+            val imgTop = headerH + pad + (contentH - drawH) / 2f
             canvas.drawBitmap(scaled, imgLeft, imgTop, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
-            // Clean exact-spelling parts key strip at bottom (for LABELED_DIAGRAM only — omitted for MATH_GRAPH!)
-            if (wrappedKey.isNotEmpty()) {
+            // Draw real-font anti-overlapping straight/elbow leader-line labels (0% AI spelling errors!)
+            if (useCalloutMargins) {
+                fun distributeY(list: List<AnchoredDiagramLabel>, topBound: Float, botBound: Float): List<Float> {
+                    if (list.isEmpty()) return emptyList()
+                    val ys = list.map { (imgTop + it.yNorm * drawH).coerceIn(topBound, botBound) }.toMutableList()
+                    val minGap = min(32f, ((botBound - topBound) / max(1, list.size)).coerceAtLeast(18f))
+                    for (i in 1 until ys.size) {
+                        if (ys[i] - ys[i - 1] < minGap) ys[i] = ys[i - 1] + minGap
+                    }
+                    if (ys.last() > botBound) {
+                        val overflow = ys.last() - botBound
+                        for (i in ys.indices) ys[i] -= overflow
+                        for (i in ys.lastIndex - 1 downTo 0) {
+                            if (ys[i + 1] - ys[i] < minGap) ys[i] = ys[i + 1] - minGap
+                        }
+                    }
+                    return ys.map { it.coerceIn(topBound, botBound) }
+                }
+
+                val lblTop = headerH + 22f
+                val lblBot = (plateH - footerH - 16f).coerceAtLeast(lblTop + 20f)
+                val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#1E293B")
+                    strokeWidth = 1.45f
+                    style = Paint.Style.STROKE
+                }
+                val haloP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    strokeWidth = 3.2f
+                    style = Paint.Style.STROKE
+                }
+                val lblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colorInk
+                    textSize = 11.2f
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                }
+
+                val leftYs = distributeY(leftAnchors, lblTop, lblBot)
+                leftAnchors.forEachIndexed { idx, anc ->
+                    val dx = imgLeft + anc.xNorm * drawW
+                    val dy = imgTop + anc.yNorm * drawH
+                    val ly = leftYs[idx]
+                    val elbowX = (imgLeft - 8f).coerceAtLeast(118f)
+                    val path = Path().apply {
+                        moveTo(dx, dy)
+                        lineTo(elbowX, ly)
+                        lineTo(elbowX - 8f, ly)
+                    }
+                    canvas.drawPath(path, haloP)
+                    canvas.drawPath(path, lineP)
+                    canvas.drawCircle(dx, dy, 4.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    canvas.drawCircle(dx, dy, 2.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") })
+                    val shown = truncateToWidth(anc.name, lblP, (elbowX - 18f).coerceAtLeast(60f))
+                    lblP.textAlign = Paint.Align.RIGHT
+                    canvas.drawText(shown, elbowX - 12f, ly + 4f, lblP)
+                }
+
+                val rightYs = distributeY(rightAnchors, lblTop, lblBot)
+                rightAnchors.forEachIndexed { idx, anc ->
+                    val dx = imgLeft + anc.xNorm * drawW
+                    val dy = imgTop + anc.yNorm * drawH
+                    val ly = rightYs[idx]
+                    val elbowX = (imgLeft + drawW + 8f).coerceAtMost(plateW - 118f)
+                    val path = Path().apply {
+                        moveTo(dx, dy)
+                        lineTo(elbowX, ly)
+                        lineTo(elbowX + 8f, ly)
+                    }
+                    canvas.drawPath(path, haloP)
+                    canvas.drawPath(path, lineP)
+                    canvas.drawCircle(dx, dy, 4.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    canvas.drawCircle(dx, dy, 2.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") })
+                    val shown = truncateToWidth(anc.name, lblP, (plateW - elbowX - 18f).coerceAtLeast(60f))
+                    lblP.textAlign = Paint.Align.LEFT
+                    canvas.drawText(shown, elbowX + 12f, ly + 4f, lblP)
+                }
+
+                val fTop = (plateH - footerH).toFloat()
+                canvas.drawRect(0f, fTop, plateW.toFloat(), plateH.toFloat(), Paint().apply { color = colorHeaderBg })
+                canvas.drawLine(0f, fTop, plateW.toFloat(), fTop, Paint().apply { color = colorBorder; strokeWidth = 1f })
+                val footP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colorMuted
+                    textSize = 9.8f
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                }
+                canvas.drawText("Clean 2D diagram with verified textbook labels (re-verify key parts for exams)", plateW / 2f, fTop + 15.5f, footP)
+            } else if (wrappedKey.isNotEmpty()) {
+                // Clean exact-spelling parts key strip at bottom (for LABELED_DIAGRAM only — omitted for MATH_GRAPH!)
                 val fTop = (plateH - footerH).toFloat()
                 canvas.drawRect(0f, fTop, plateW.toFloat(), plateH.toFloat(), Paint().apply { color = colorHeaderBg })
                 canvas.drawLine(0f, fTop, plateW.toFloat(), fTop, Paint().apply { color = colorBorder; strokeWidth = 1f })

@@ -49,6 +49,12 @@ internal data class StudyDiagramPart(
     val hint: String = ""
 )
 
+internal data class AnchoredDiagramLabel(
+    val name: String,
+    val xNorm: Float,
+    val yNorm: Float
+)
+
 internal data class StudyImageDecision(
     val allowed: Boolean,
     val needsLlmCheck: Boolean,
@@ -970,14 +976,95 @@ Keep all text concise and 100% scientifically/mathematically accurate.
     }.getOrNull()
 
     /**
+     * Exact normalized `[0.0..1.0]` anatomical/diagram part anchor returned by Vision-LLM so
+     * Android [Canvas] draws **100% exact-spelling real-font labels** and straight dot-anchored
+     * pointer lines onto a text-free AI textbook illustration (eliminating diffusion text typos).
+     */
+    fun buildVisionAnchorPrompt(title: String, parts: List<StudyDiagramPart>): String {
+        val listText = parts.take(8).joinToString("\n") { "- ${it.name}" }
+        return """You are a precise science textbook diagram labeler inspecting a clean unlabeled 2D diagram of "$title".
+Locate the EXACT visual center of each visible part below in normalized image coordinates where x=0.0 is left edge, x=1.0 is right edge, y=0.0 is top edge, y=1.0 is bottom edge.
+Parts to locate (use these EXACT spellings only):
+$listText
+
+Respond with STRICT JSON ONLY (no markdown, no explanation):
+{"anchors":[{"name":"Exact Part Name","x":0.42,"y":0.35}]}
+Rules:
+- Omit any part that is NOT clearly visible inside the illustration.
+- Pick a point strictly INSIDE the actual organ/structure (not on blank white margin).
+- Copy each "name" character-for-character from the list above.""".trimIndent()
+    }
+
+    /**
+     * Parses Vision-LLM JSON into verified [AnchoredDiagramLabel]s, mapping every name back to the
+     * canonical spelling in [allowedParts] so zero typos can ever appear on the rendered plate.
+     */
+    fun parseVisionAnchorsJson(
+        rawText: String,
+        allowedParts: List<StudyDiagramPart>
+    ): List<AnchoredDiagramLabel> {
+        if (rawText.isBlank() || allowedParts.isEmpty()) return emptyList()
+        val stripped = rawText
+            .replace(Regex("""<(?:think|thought|reasoning)>[\s\S]*?</(?:think|thought|reasoning)>""", RegexOption.IGNORE_CASE), "")
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
+            .trim()
+        val start = stripped.indexOf('{')
+        val end = stripped.lastIndexOf('}')
+        if (start < 0 || end <= start) return emptyList()
+        val obj = runCatching { JSONObject(stripped.substring(start, end + 1)) }.getOrNull() ?: return emptyList()
+        val arr = obj.optJSONArray("anchors") ?: obj.optJSONArray("labels") ?: obj.optJSONArray("parts") ?: return emptyList()
+
+        fun normKey(s: String) = s.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+        val canonicalByNorm = allowedParts.associateBy { normKey(it.name) }
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<AnchoredDiagramLabel>()
+
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val rawName = item.optString("name", "").ifBlank { item.optString("label", "") }.trim()
+            if (rawName.isEmpty()) continue
+            val key = normKey(rawName)
+            val matched = canonicalByNorm[key]
+                ?: allowedParts.firstOrNull {
+                    val nk = normKey(it.name)
+                    nk.length >= 4 && (nk.contains(key) || key.contains(nk))
+                }
+                ?: continue
+            if (!seen.add(matched.name)) continue
+
+            var x = item.optDouble("x", Double.NaN)
+            var y = item.optDouble("y", Double.NaN)
+            if (!x.isFinite() || !y.isFinite()) continue
+            // Tolerate 0..100 or 0..1000 percentage/grid outputs returned by some vision models
+            if (x > 1.0 && x <= 100.0 && y >= 0.0 && y <= 100.0) {
+                x /= 100.0; y /= 100.0
+            } else if (x > 100.0 && x <= 1000.0 && y >= 0.0 && y <= 1000.0) {
+                x /= 1000.0; y /= 1000.0
+            }
+            if (x !in 0.05..0.95 || y !in 0.05..0.95) continue
+            out.add(AnchoredDiagramLabel(matched.name, x.toFloat(), y.toFloat()))
+            if (out.size >= 8) break
+        }
+        return out
+    }
+
+    /**
      * Builds a **flat 2D NCERT school textbook style** prompt tailored to the provider.
      * - Explicitly strips photorealism, 3D rendering, glossy/ultra-HD photography & dark backgrounds.
-     * - For `LABELED_DIAGRAM`: requests **straight thin black pointer lines** with exact quoted part names.
+     * - When [textFreeIllustration] is `true` (default for diffusion models like FLUX.1-schnell,
+     *   SDXL, Phoenix, Hugging Face & Pollinations), asks for a **100% unlabeled, ZERO-TEXT**
+     *   2D diagram so AI models never produce misspelled/garbled scientific words; our Android
+     *   `Canvas` compositor then draws real crisp system-font labels & pointer lines!
+     * - For `LABELED_DIAGRAM` with `textFreeIllustration = false`: requests exact quoted part names
+     *   with straight thin black pointer lines.
      * - For `MATH_GRAPH`: requests **ONLY numbers, coordinate axes, grid & equation** (zero part labels!).
-     * - `compactLabels = true` (diffusion models like Cloudflare FLUX.1-schnell) focuses on 4–6 short
-     *   labels in bold uppercase so text stays large and legible inside ≤720p!
      */
-    fun composeImageApiPrompt(blueprint: StudyDiagramBlueprint, compactLabels: Boolean = true): String {
+    fun composeImageApiPrompt(
+        blueprint: StudyDiagramBlueprint,
+        compactLabels: Boolean = true,
+        textFreeIllustration: Boolean = false
+    ): String {
         val core = blueprint.visualPrompt.trim().ifBlank { blueprint.title }
         return when (blueprint.kind) {
             StudyVisualKind.MATH_GRAPH -> buildString {
@@ -991,9 +1078,15 @@ Keep all text concise and 100% scientifically/mathematically accurate.
 
             StudyVisualKind.LABELED_DIAGRAM, StudyVisualKind.OPTICS_RAY -> buildString {
                 append("Clean simple 2D NCERT school textbook scientific line-art diagram of ${blueprint.title}: $core. ")
-                append("Style: flat 2D vector educational illustration on pure solid white background (#FFFFFF), crisp uniform black ink outlines, minimal soft pastel flat colours, generous white left and right margins. ")
+                append("Style: flat 2D vector educational illustration centered on pure solid white background (#FFFFFF), crisp uniform black ink outlines, distinct soft pastel flat colours for each anatomical/structural part, clear padding around the figure. ")
                 append("NOT photorealistic, NOT 3D render, NOT glossy, NOT microscope photograph, NOT cinematic, no shadows, no decorative scenery. ")
-                if (blueprint.needsLabels) {
+                if (textFreeIllustration) {
+                    val partHints = blueprint.parts.take(6).joinToString(", ") { it.name }
+                    if (partHints.isNotBlank()) {
+                        append("Clearly draw these distinct structural parts with clean separated outlines: $partHints. ")
+                    }
+                    append("CRITICAL RULE — COMPLETELY UNLABELED DIAGRAM: absolutely NO text, NO words, NO letters, NO numbers, NO labels, NO titles, NO captions, NO pointer lines, NO arrows, NO callout boxes, NO watermark anywhere in the image. Pure clean illustration only.")
+                } else if (blueprint.needsLabels) {
                     val limit = if (compactLabels) 6 else 8
                     val selectedParts = blueprint.parts.take(limit)
                     if (selectedParts.isNotEmpty()) {
@@ -1002,7 +1095,7 @@ Keep all text concise and 100% scientifically/mathematically accurate.
                             "\"$label\""
                         }
                         append("Accurately label each visible part using thin straight horizontal black pointer lines ending with a small dot directly on the part, with large crisp bold black sans-serif English textbook labels in the white side margins reading exactly: $quoted. ")
-                        append("Keep every pointer line non-overlapping, neat, and spelled accurately. ")
+                        append("Keep every pointer line non-overlapping, neat, and spelled accurately character-for-character with zero typos. ")
                     } else {
                         append("Include 4 to 6 key accurate part names written in clear bold black sans-serif English textbook font in the white side margins, each connected to its exact part by a thin straight black pointer line with a dot at the tip. ")
                     }
@@ -1012,19 +1105,34 @@ Keep all text concise and 100% scientifically/mathematically accurate.
 
             StudyVisualKind.TIMELINE -> buildString {
                 append("Clean simple 2D school textbook horizontal chronological timeline diagram of ${blueprint.title}: $core. ")
-                append("Pure solid white background (#FFFFFF), crisp black line with coloured circular year nodes, short vertical connector lines, bold readable English year headings and concise labels. ")
+                append("Pure solid white background (#FFFFFF), crisp black line with coloured circular year nodes, short vertical connector lines. ")
+                if (textFreeIllustration) {
+                    append("UNLABELED graphic — NO text, NO garbled letters, NO watermark. ")
+                } else {
+                    append("Bold readable English year headings and concise accurately spelled labels. ")
+                }
                 append("Flat 2D vector educational graphic, NOT photorealistic, NOT 3D, no clutter, no watermark.")
             }
 
             StudyVisualKind.FLOWCHART -> buildString {
                 append("Clean simple 2D school textbook vertical flowchart diagram of ${blueprint.title}: $core. ")
-                append("Pure solid white background (#FFFFFF), neat flat pastel geometric boxes (oval Start/End, rectangles for steps, diamond for decision) with dark black outlines, crisp straight downward arrows, and clean bold English labels. ")
+                append("Pure solid white background (#FFFFFF), neat flat pastel geometric boxes (oval Start/End, rectangles for steps, diamond for decision) with dark black outlines, crisp straight downward arrows. ")
+                if (textFreeIllustration) {
+                    append("UNLABELED graphic — NO text, NO garbled letters, NO watermark. ")
+                } else {
+                    append("Clean bold accurately spelled English labels inside each box. ")
+                }
                 append("Flat 2D vector diagram, NOT photorealistic, NOT 3D, no watermark.")
             }
 
             StudyVisualKind.CONCEPT_DIAGRAM -> buildString {
                 append("Clean simple 2D NCERT school textbook educational diagram of ${blueprint.title}: $core. ")
-                append("Pure solid white background (#FFFFFF), flat 2D vector line-art with crisp black outlines, soft pastel flat fills, clear minimal English labels where appropriate with neat pointer lines. ")
+                append("Pure solid white background (#FFFFFF), flat 2D vector line-art with crisp black outlines, soft pastel flat fills. ")
+                if (textFreeIllustration) {
+                    append("COMPLETELY UNLABELED illustration — absolutely NO text, NO words, NO letters, NO labels, NO arrows, NO watermark. ")
+                } else {
+                    append("Clear minimal accurately spelled English labels where appropriate with neat pointer lines. ")
+                }
                 append("NOT photorealistic, NOT 3D render, NOT ultra-HD photography, no shadows, no watermark.")
             }
         }.trim().take(1_600)

@@ -3,6 +3,7 @@ package com.smartfocusai.app
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 internal const val AUTO_MODEL_ID = "auto"
 
@@ -38,37 +39,104 @@ internal object AiAutoModelRouter {
 
     /** Exact untouched default strings from earlier app versions (eligible for one-time migration to "auto"). */
     internal val LEGACY_STATIC_DEFAULT_MODELS: Map<String, Set<String>> = mapOf(
-        "gemini" to setOf("gemini-2.5-flash", "gemini-2.0-flash"),
-        "groq" to setOf("llama-3.3-70b-versatile"),
-        "cerebras" to setOf("llama-3.3-70b"),
-        "mistral" to setOf("mistral-small-latest"),
+        "gemini" to setOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-1.5-flash"),
+        "groq" to setOf("llama-3.3-70b-versatile", "qwen/qwen3-32b"),
+        "cerebras" to setOf("llama-3.3-70b", "qwen-3-32b", "llama3.1-8b"),
+        "mistral" to setOf("mistral-small-latest", "open-mistral-nemo"),
         "cloudflare" to setOf("@cf/openai/gpt-oss-20b"),
         "openrouter" to setOf(
             "meta-llama/llama-3.3-70b-instruct:free",
             "google/gemini-2.0-flash-exp:free",
-            "qwen/qwen3.8-27b:free"
+            "qwen/qwen3.8-27b:free",
+            "recursive/flint-v1.0:free"
         ),
-        "openai" to setOf("gpt-4o-mini")
+        "openai" to setOf("gpt-4o-mini", "gpt-4o")
     )
+
+    /** Models verified shut down / 404 / deprecated as of Dec 2026 (auto-migrated to `"auto"` and excluded from Auto pools). */
+    private val RETIRED_MODELS_BY_PROVIDER: Map<String, Set<String>> = mapOf(
+        "gemini" to setOf(
+            "gemini-2.5-flash", "gemini-2.5-pro",
+            "gemini-2.0-flash", "gemini-2.0-flash-001", "gemini-2.0-flash-lite",
+            "gemini-2.0-flash-exp", "gemini-2.0-pro-exp",
+            "gemini-1.5-flash", "gemini-1.5-pro", "gemini-1.5-flash-8b", "gemini-1.0-pro",
+            "gemini-3-pro-preview", "gemini-3.1-flash-lite-preview", "gemini-pro"
+        ),
+        "cerebras" to setOf(
+            "llama-3.3-70b", "qwen-3-32b", "llama3.1-8b",
+            "llama-4-scout-17b-16e-instruct", "llama-4-maverick-17b-128e-instruct",
+            "gemma-4-31b", "zai-glm-4.7"
+        ),
+        "groq" to setOf(
+            "qwen/qwen3-32b", "llama3-70b-8192", "llama3-8b-8192",
+            "mixtral-8x7b-32768", "gemma2-9b-it", "deepseek-r1-distill-llama-70b",
+            "llama-3.2-11b-vision-preview", "llama-3.2-90b-vision-preview"
+        ),
+        "mistral" to setOf(
+            "open-mistral-nemo", "mistral-small-2506",
+            "magistral-small-1.2", "magistral-medium-1.2",
+            "open-mistral-7b", "open-mixtral-8x7b", "open-mixtral-8x22b"
+        ),
+        "openrouter" to setOf(
+            "qwen/qwen3.8-27b:free",
+            "google/gemini-2.0-flash-exp:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "recursive/flint-v1.0:free",
+            "stepfun/s2.1-pro-free"
+        ),
+        "cloudflare" to setOf(
+            "@cf/qwen/qwen3-30b-a3b-fp8",
+            "@cf/qwen/qwq-32b",
+            "@cf/deepseek-ai/deepseek-v4-pro-0813"
+        ),
+        "openai" to setOf(
+            "gpt-5", "gpt-5-mini", "gpt-5-nano",
+            "o3", "o3-mini", "o1", "o1-mini", "gpt-3.5-turbo"
+        )
+    )
+
+    /** Paid-only Gemini models excluded from the Free Tier Auto pool so free API keys don't hit quota 429s. */
+    private val GEMINI_PAID_ONLY_PREFIXES = listOf(
+        "gemini-4-carbon", "gemini-4-neon", "gemini-4-argon"
+    )
+
+    fun isRetiredOrUnavailableModel(providerId: String, modelId: String?): Boolean {
+        val clean = modelId.orEmpty().trim().lowercase()
+        if (clean.isEmpty()) return false
+        val exact = RETIRED_MODELS_BY_PROVIDER[providerId.lowercase()] ?: return false
+        if (clean in exact) return true
+        if (providerId.equals("gemini", ignoreCase = true)) {
+            if (clean.startsWith("gemini-1.0") || clean.startsWith("gemini-1.5") || clean.startsWith("gemini-2.0")) return true
+            if (clean == "gemini-2.5-flash-preview-05-20" || clean == "gemini-2.5-pro-preview-06-05") return true
+        }
+        return false
+    }
 
     private val EXCLUDED_NON_CHAT_TOKENS = listOf(
         "guard", "safeguard", "safety", "shield", "moderation",
         "embed", "embedding", "rerank", "whisper", "tts",
         "orpheus", "playai", "transcribe", "speech", "audio-only",
         "flux", "dall-e", "stable-diffusion", "midjourney", "imagen",
-        "content-safety"
+        "content-safety", "toolcall", "decider", "computer-use",
+        "veo", "lyria", "nano-banana", "-image", "realtime",
+        "live-", "-live", "aqa", "bison", "gecko",
+        "s2.1-pro", "s3-pro", "sora", "robotics", "deep-research",
+        "voxtral", "ocr-", "codestral-embed", "mistral-embed", "moderation",
+        "bge-", "melotts", "deepgram", "lucid-origin", "phoenix-1", "sdxl", "resnet", "detr"
     )
 
     private val VISION_NAME_TOKENS = listOf(
-        "gemini-2", "gemini-1.5", "gemini-3",
-        "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-5", "o4-mini", "o3",
+        "gemini-4", "gemini-3", "gemini-2", "gemini-1.5",
+        "gpt-6", "gpt-5", "gpt-4o", "gpt-4.1", "gpt-4-turbo", "o4-mini", "o3",
         "claude-3", "claude-4", "claude-sonnet-4", "claude-opus-4",
         "mistral-small-latest", "mistral-small-25", "mistral-small-26",
-        "mistral-medium-latest", "mistral-medium-3", "mistral-large-3",
+        "mistral-medium-latest", "mistral-medium-3",
+        "mistral-large-latest", "mistral-large-3", "mistral-large-4",
         "ministral", "pixtral",
         "llama-4-scout", "llama-4-maverick",
         "gemma-4", "gemma-3-27b", "gemma-3-12b", "gemma-3-4b",
-        "qwen3.8", "qwen3.6", "qwen2.5-vl", "qwen3-vl", "qwen-vl",
+        "qwen3.8", "qwen-3.8", "qwen3.6", "qwen2.5-vl", "qwen3-vl", "qwen-vl",
+        "ling-3.2", "ernie-5.5",
         "-vl", "_vl", "vision", "multimodal", "omni",
         "inkling", "particle-1", "dots-3", "internvl", "molmo", "kimi-vl", "glm-4.5v", "glm-4v"
     )
@@ -78,13 +146,18 @@ internal object AiAutoModelRouter {
         "gpt-oss-", "qwen3-32b", "qwen-3-32b", "qwen3-14b", "qwen3-8b",
         "open-mistral-nemo", "codestral",
         "deepseek-r1", "deepseek-chat", "deepseek-v3",
-        "cohere/north", "liquid/lfm", "nemotron-3-ultra", "nemotron-3-lightning",
+        "cohere/north", "liquid/lfm", "nemotron-3-ultra", "nemotron-3-lightning", "nemotron-3.5-lightning",
+        "flint-v1", "glm-4.7-flash",
         "gemma-2-", "mixtral-8x7b", "mixtral-8x22b", "compound-beta"
     )
 
     internal val VISION_PROVIDER_FALLBACK_ORDER = listOf(
-        "gemini", "openrouter", "mistral", "openai", "cloudflare", "groq"
+        "gemini", "openrouter", "mistral", "openai", "cloudflare", "groq", "cerebras"
     )
+
+    private val providerLiveCacheLock = Any()
+    private data class LiveCacheEntry(val keyHash: Int, val rawJson: String, val timestampMs: Long)
+    private val providerLiveCache = mutableMapOf<String, LiveCacheEntry>()
 
     private val openRouterCacheLock = Any()
     private var openRouterModelsRawJson: String? = null
@@ -128,13 +201,13 @@ internal object AiAutoModelRouter {
     }
 
     fun autoModeDescription(providerId: String): String = when (providerId) {
-        "openrouter" -> "Live :free models se Photo/OCR (Nemotron 3.5 Super VL / Gemma 4), Long Docs aur Chat ke liye best free model apne aap pick & retry hoga."
-        "gemini" -> "Chat, HD Photo/Vision (high media resolution) aur large PDFs ke liye gemini-2.5-flash + automatic backup (2.5-pro / 2.5-flash-lite)."
-        "cloudflare" -> "Chat ke liye fast model, aur Photo/Docs ke liye Llama 4 Scout Vision apne aap select hoga."
-        "groq" -> "Live active Groq models check karke Chat, Docs & Vision ke liye best available model pick hoga."
-        "mistral" -> "Chat, Photo/Vision aur long Docs ke liye mistral-small-latest + medium backup."
-        "openai" -> "Chat, Photo/Vision aur Docs ke liye gpt-4o-mini + automatic fallback (4.1-mini / 4o)."
-        "cerebras" -> "Ultra-fast Llama 3.3 for Chat/Docs. Photo aane par connected Vision provider ya offline OCR fallback chalega."
+        "openrouter" -> "Live :free models se Photo/OCR (Nemotron 3.5 Super VL / Gemma 4), Long Docs aur Chat ke liye best active free model auto-select & retry hoga."
+        "gemini" -> "Live free-tier Gemini models (4-hydrogen, 3.8-flash, 3.6-flash, 3.5-flash-lite, 3.1-flash-lite, 2.5-flash-lite) se Chat, HD Photo & PDFs ke liye auto-select & backup."
+        "cloudflare" -> "10K free Neurons/day: Photo/Docs ke liye Llama 4 Scout / Qwen 3.8 Vision aur Chat ke liye fast models auto-select honge."
+        "groq" -> "Live active Groq models (Llama 3.3 70B, Qwen 3.8 27B Vision, GPT-OSS 120B/20B, Llama 3.1 8B) se best model auto-select hoga."
+        "mistral" -> "Active Mistral aliases (Small 4, Large 4, Medium, Ministral 14B/8B/3B) se Chat, Vision & long Docs auto-select honge."
+        "openai" -> "Active OpenAI models (GPT-6 Luna, 6.1 Terra, 6.2 Sol, 5.4 Mini, 4.1 Mini, 4o Mini) me auto-select & fallback."
+        "cerebras" -> "Ultra-fast GPT-OSS 120B (Chat/Docs) aur Qwen 3.8 27B (Vision + Chat) auto-select & backup."
         else -> "Automatically selects the best available model for each message."
     }
 
@@ -143,7 +216,9 @@ internal object AiAutoModelRouter {
         val lower = modelId.trim().lowercase()
         return listOf(
             "gemma-4", "nemotron-3.5", "nemotron-3-ultra", "nemotron-3-nano",
-            "qwen3", "qwen-3", "deepseek-r1", "inkling", "gemini-2.5", "gemini-3",
+            "qwen3", "qwen-3", "deepseek-r1", "inkling", "flint-v1",
+            "gemini-4", "gemini-3", "gemini-2.5",
+            "gpt-6", "gpt-oss-", "glm-4.7", "ernie-5.5",
             "o3", "o4-mini", "reasoning", "magistral"
         ).any { lower.contains(it) }
     }
@@ -341,12 +416,23 @@ internal object AiAutoModelRouter {
         taskKind: AiTaskKind,
         allowLiveDiscovery: Boolean
     ): List<String> = when (providerId) {
+        "gemini" -> {
+            val live = if (allowLiveDiscovery && apiKey.isNotBlank()) {
+                val raw = getOrFetchGeminiModelsJson(apiKey)
+                if (!raw.isNullOrBlank()) parseAndRankGeminiModels(raw, taskKind, includePaid = false) else emptyList()
+            } else emptyList()
+            (live + staticFallbackModels("gemini", taskKind))
+                .filterNot { isRetiredOrUnavailableModel("gemini", it) }
+                .distinct()
+        }
         "openrouter" -> {
             val live = if (allowLiveDiscovery) {
                 val raw = getOrFetchOpenRouterModelsJson()
                 if (!raw.isNullOrBlank()) parseAndRankOpenRouterFreeModels(raw, taskKind) else emptyList()
             } else emptyList()
-            (live + staticFallbackModels("openrouter", taskKind)).distinct()
+            (live + staticFallbackModels("openrouter", taskKind))
+                .filterNot { isRetiredOrUnavailableModel("openrouter", it) }
+                .distinct()
         }
         "groq" -> {
             val live = if (allowLiveDiscovery && apiKey.isNotBlank()) {
@@ -356,31 +442,84 @@ internal object AiAutoModelRouter {
             when {
                 live == null -> staticFallbackModels("groq", taskKind)
                 taskKind == AiTaskKind.VISION -> live // exact live vision models only (zero wasted 404s!)
-                live.isNotEmpty() -> (live + staticFallbackModels("groq", taskKind)).distinct()
+                live.isNotEmpty() -> (live + staticFallbackModels("groq", taskKind))
+                    .filterNot { isRetiredOrUnavailableModel("groq", it) }
+                    .distinct()
                 else -> staticFallbackModels("groq", taskKind)
             }
+        }
+        "cerebras" -> {
+            val live = if (allowLiveDiscovery && apiKey.isNotBlank()) {
+                val raw = getOrFetchCachedProviderJson("cerebras", "https://api.cerebras.ai/v1/models", apiKey)
+                if (!raw.isNullOrBlank()) parseAndRankOpenAiCompatModels("cerebras", raw, taskKind) else emptyList()
+            } else emptyList()
+            (live + staticFallbackModels("cerebras", taskKind))
+                .filterNot { isRetiredOrUnavailableModel("cerebras", it) }
+                .distinct()
+        }
+        "mistral" -> {
+            val live = if (allowLiveDiscovery && apiKey.isNotBlank()) {
+                val raw = getOrFetchCachedProviderJson("mistral", "https://api.mistral.ai/v1/models", apiKey)
+                if (!raw.isNullOrBlank()) parseAndRankOpenAiCompatModels("mistral", raw, taskKind) else emptyList()
+            } else emptyList()
+            (staticFallbackModels("mistral", taskKind) + live)
+                .filterNot { isRetiredOrUnavailableModel("mistral", it) }
+                .distinct()
+        }
+        "openai" -> {
+            val live = if (allowLiveDiscovery && apiKey.isNotBlank()) {
+                val raw = getOrFetchCachedProviderJson("openai", "https://api.openai.com/v1/models", apiKey)
+                if (!raw.isNullOrBlank()) parseAndRankOpenAiCompatModels("openai", raw, taskKind) else emptyList()
+            } else emptyList()
+            (live + staticFallbackModels("openai", taskKind))
+                .filterNot { isRetiredOrUnavailableModel("openai", it) }
+                .distinct()
         }
         else -> staticFallbackModels(providerId, taskKind)
     }
 
     internal fun staticFallbackModels(providerId: String, taskKind: AiTaskKind): List<String> = when (providerId) {
         "gemini" -> when (taskKind) {
-            AiTaskKind.DEEP_REASONING -> listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
-            else -> listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro")
+            AiTaskKind.DEEP_REASONING -> listOf(
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-2.5-flash-lite"
+            )
+            AiTaskKind.VISION, AiTaskKind.DOCUMENT -> listOf(
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-2.5-flash-lite"
+            )
+            AiTaskKind.CHAT -> listOf(
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.6-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-2.5-flash-lite"
+            )
         }
         "openrouter" -> when (taskKind) {
             AiTaskKind.VISION -> listOf(
                 "nvidia/nemotron-3.5-super-vl:free",
                 "google/gemma-4-31b-it:free",
                 "google/gemma-4-26b-a4b-it:free",
-                "dots-studio/dots-3-note-preview:free",
                 "particle-ai/particle-1:free",
-                "thinkingmachines/inkling:free"
+                "inclusionai/ling-3.2-flash:free",
+                "dots-studio/dots-3-note-preview:free"
             )
             AiTaskKind.DOCUMENT -> listOf(
                 "nvidia/nemotron-3.5-super-vl:free",
                 "google/gemma-4-31b-it:free",
                 "google/gemma-4-26b-a4b-it:free",
+                "particle-ai/particle-1:free",
+                "recursive/flint-v1.1:free",
                 "dots-studio/dots-3-note-preview:free",
                 "openrouter/free"
             )
@@ -388,6 +527,9 @@ internal object AiAutoModelRouter {
                 "google/gemma-4-31b-it:free",
                 "nvidia/nemotron-3.5-super-vl:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "recursive/flint-v1.1:free",
+                "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                "baidu/ernie-5.5-flash-preview:free",
                 "google/gemma-4-26b-a4b-it:free",
                 "openrouter/free"
             )
@@ -395,28 +537,38 @@ internal object AiAutoModelRouter {
                 "google/gemma-4-31b-it:free",
                 "nvidia/nemotron-3.5-super-vl:free",
                 "google/gemma-4-26b-a4b-it:free",
+                "recursive/flint-v1.1:free",
+                "nvidia/nemotron-3.5-lightning:free",
+                "baidu/ernie-5.5-flash-preview:free",
                 "openrouter/free"
             )
         }
         "cloudflare" -> when (taskKind) {
             AiTaskKind.VISION -> listOf(
                 "@cf/meta/llama-4-scout-17b-16e-instruct",
+                "@cf/qwen/qwen3.8-27b",
                 "@cf/meta/llama-3.2-11b-vision-instruct"
             )
             AiTaskKind.DOCUMENT -> listOf(
                 "@cf/meta/llama-4-scout-17b-16e-instruct",
+                "@cf/qwen/qwen3.8-27b",
                 "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "@cf/openai/gpt-oss-120b",
                 "@cf/openai/gpt-oss-20b"
             )
             AiTaskKind.DEEP_REASONING -> listOf(
                 "@cf/openai/gpt-oss-120b",
+                "@cf/qwen/qwen3.8-27b",
                 "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "@cf/zai-org/glm-4.7-flash",
                 "@cf/openai/gpt-oss-20b"
             )
             AiTaskKind.CHAT -> listOf(
+                "@cf/zai-org/glm-4.7-flash",
                 "@cf/openai/gpt-oss-20b",
                 "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-                "@cf/meta/llama-4-scout-17b-16e-instruct"
+                "@cf/meta/llama-4-scout-17b-16e-instruct",
+                "@cf/qwen/qwen3.8-27b"
             )
         }
         "groq" -> when (taskKind) {
@@ -424,28 +576,62 @@ internal object AiAutoModelRouter {
             AiTaskKind.DEEP_REASONING -> listOf(
                 "openai/gpt-oss-120b",
                 "llama-3.3-70b-versatile",
-                "qwen/qwen3-32b",
+                "qwen/qwen3.8-27b",
+                "openai/gpt-oss-20b",
                 "llama-3.1-8b-instant"
             )
             else -> listOf(
                 "llama-3.3-70b-versatile",
-                "qwen/qwen3-32b",
+                "qwen/qwen3.8-27b",
+                "openai/gpt-oss-120b",
                 "openai/gpt-oss-20b",
                 "llama-3.1-8b-instant"
             )
         }
         "mistral" -> when (taskKind) {
-            AiTaskKind.VISION -> listOf("mistral-small-latest", "mistral-medium-latest")
-            AiTaskKind.DEEP_REASONING -> listOf("mistral-medium-latest", "mistral-small-latest")
-            else -> listOf("mistral-small-latest", "mistral-medium-latest", "open-mistral-nemo")
+            AiTaskKind.VISION -> listOf(
+                "mistral-small-latest",
+                "mistral-large-latest",
+                "mistral-medium-latest",
+                "ministral-14b-latest",
+                "ministral-8b-latest"
+            )
+            AiTaskKind.DEEP_REASONING -> listOf(
+                "mistral-large-latest",
+                "mistral-medium-latest",
+                "mistral-small-latest",
+                "ministral-14b-latest"
+            )
+            else -> listOf(
+                "mistral-small-latest",
+                "mistral-large-latest",
+                "mistral-medium-latest",
+                "ministral-14b-latest",
+                "ministral-8b-latest",
+                "ministral-3b-latest"
+            )
         }
         "openai" -> when (taskKind) {
-            AiTaskKind.DEEP_REASONING -> listOf("gpt-4.1-mini", "gpt-4o-mini", "gpt-4o")
-            else -> listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o")
+            AiTaskKind.DEEP_REASONING -> listOf(
+                "gpt-6.2-sol",
+                "gpt-6.1-terra",
+                "gpt-6-luna",
+                "gpt-5.4-mini",
+                "gpt-4.1-mini",
+                "gpt-4o-mini"
+            )
+            else -> listOf(
+                "gpt-6-luna",
+                "gpt-6.1-terra",
+                "gpt-5.4-mini",
+                "gpt-4.1-mini",
+                "gpt-4o-mini",
+                "gpt-6.2-sol"
+            )
         }
         "cerebras" -> when (taskKind) {
-            AiTaskKind.VISION -> emptyList()
-            else -> listOf("llama-3.3-70b", "qwen-3-32b", "llama3.1-8b")
+            AiTaskKind.VISION -> listOf("qwen-3.8-27b")
+            else -> listOf("gpt-oss-120b", "qwen-3.8-27b")
         }
         else -> emptyList()
     }
@@ -593,6 +779,7 @@ internal object AiAutoModelRouter {
             if (item.has("active") && !item.optBoolean("active", true)) continue
             val lower = id.lowercase()
             if (EXCLUDED_NON_CHAT_TOKENS.any { lower.contains(it) }) continue
+            if (isRetiredOrUnavailableModel("groq", id)) continue
 
             val vision = isKnownVisionModel(id)
             if (taskKind == AiTaskKind.VISION && !vision) continue
@@ -622,6 +809,248 @@ internal object AiAutoModelRouter {
             .take(5)
     }
 
+    /**
+     * Parses Google Gemini `GET /v1beta/models` JSON and ranks active `generateContent` chat/vision models.
+     * Excludes deprecated/retired versions, image/audio/video/embedding models, and (when `includePaid = false`)
+     * paid-only Gemini 4 tiers (`carbon`/`neon`/`argon`) so Free Tier API keys never hit quota errors in Auto mode.
+     */
+    internal fun parseAndRankGeminiModels(
+        rawJson: String,
+        taskKind: AiTaskKind,
+        includePaid: Boolean = false
+    ): List<String> {
+        val arr = runCatching { JSONObject(rawJson).optJSONArray("models") }.getOrNull() ?: return emptyList()
+        data class Scored(val id: String, val score: Int)
+        val scored = mutableListOf<Scored>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rawName = obj.optString("name", "").trim()
+            val id = rawName.removePrefix("models/").trim()
+            if (id.isEmpty()) continue
+            val lower = id.lowercase()
+            if (!lower.startsWith("gemini-") && !lower.startsWith("gemma-")) continue
+            if (EXCLUDED_NON_CHAT_TOKENS.any { lower.contains(it) }) continue
+            if (isRetiredOrUnavailableModel("gemini", id)) continue
+            if (lower.contains("-exp") || lower.endsWith("-latest")) continue
+            if (!includePaid && GEMINI_PAID_ONLY_PREFIXES.any { lower.startsWith(it) }) continue
+
+            val methods = obj.optJSONArray("supportedGenerationMethods")
+            if (methods != null) {
+                var canGenerate = false
+                for (m in 0 until methods.length()) {
+                    if (methods.optString(m) == "generateContent") {
+                        canGenerate = true
+                        break
+                    }
+                }
+                if (!canGenerate) continue
+            }
+
+            var score = when {
+                lower == "gemini-4-hydrogen" -> 200
+                lower.startsWith("gemini-4-hydrogen") -> 185
+                lower == "gemini-3.8-flash" -> 180
+                lower == "gemini-3.6-flash" -> 170
+                lower == "gemini-3.5-flash-lite" -> if (taskKind == AiTaskKind.CHAT) 172 else 160
+                lower == "gemini-3.1-flash-lite" -> 152
+                lower == "gemini-2.5-flash-lite" -> 140
+                lower.startsWith("gemini-4-carbon") -> 132
+                lower.startsWith("gemini-4-neon") -> 128
+                lower.startsWith("gemini-4-") -> 150
+                lower.startsWith("gemini-3.") && lower.contains("flash") -> 145
+                lower.startsWith("gemma-4") -> 115
+                else -> 80
+            }
+            if (lower.contains("preview")) score -= 6
+            scored.add(Scored(id, score))
+        }
+        return scored.sortedByDescending { it.score }.map { it.id }.distinct().take(12)
+    }
+
+    /**
+     * Parses OpenAI-compatible `GET /v1/models` JSON for **Cerebras**, **Mistral**, or **OpenAI**.
+     */
+    internal fun parseAndRankOpenAiCompatModels(
+        providerId: String,
+        rawJson: String,
+        taskKind: AiTaskKind
+    ): List<String> {
+        val arr = runCatching { JSONObject(rawJson).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        data class Scored(val id: String, val score: Int)
+        val scored = mutableListOf<Scored>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val lower = id.lowercase()
+            if (EXCLUDED_NON_CHAT_TOKENS.any { lower.contains(it) }) continue
+            if (isRetiredOrUnavailableModel(providerId, id)) continue
+            if (taskKind == AiTaskKind.VISION && !isKnownVisionModel(id)) continue
+
+            // Filter provider-specific noisy dated snapshots so chips stay crisp & current
+            val skipSnapshot = when (providerId) {
+                "openai" -> !lower.startsWith("gpt-") && !lower.startsWith("o4") ||
+                    Regex("""-\d{4}-\d{2}-\d{2}$""").containsMatchIn(lower) ||
+                    lower.contains("audio") || lower.contains("search") || lower.contains("instruct") || lower.contains("codex")
+                "mistral" -> Regex("""-\d{4}$""").containsMatchIn(lower) &&
+                    !lower.contains("latest")
+                else -> false
+            }
+            if (skipSnapshot) continue
+
+            val score = when (providerId) {
+                "cerebras" -> when {
+                    lower == "qwen-3.8-27b" -> if (taskKind == AiTaskKind.VISION) 200 else 160
+                    lower == "gpt-oss-120b" -> 185
+                    else -> 100
+                }
+                "mistral" -> when {
+                    lower == "mistral-small-latest" -> if (taskKind == AiTaskKind.DEEP_REASONING) 165 else 190
+                    lower == "mistral-large-latest" -> if (taskKind == AiTaskKind.DEEP_REASONING) 195 else 182
+                    lower == "mistral-medium-latest" -> 174
+                    lower == "ministral-14b-latest" -> 155
+                    lower == "ministral-8b-latest" -> 145
+                    lower == "ministral-3b-latest" -> 130
+                    lower.endsWith("-latest") -> 120
+                    else -> 80
+                }
+                "openai" -> when {
+                    lower == "gpt-6-luna" -> 195
+                    lower == "gpt-6.1-terra" -> 188
+                    lower == "gpt-6.2-sol" -> if (taskKind == AiTaskKind.DEEP_REASONING) 200 else 182
+                    lower == "gpt-5.4-mini" -> 170
+                    lower == "gpt-4.1-mini" -> 158
+                    lower == "gpt-4o-mini" -> 150
+                    lower.startsWith("gpt-6") -> 165
+                    else -> 85
+                }
+                else -> 90
+            }
+            scored.add(Scored(id, score))
+        }
+        return scored.sortedByDescending { it.score }.map { it.id }.distinct().take(12)
+    }
+
+    /**
+     * Parses Cloudflare Workers AI `GET /ai/models/search?task=Text+Generation` JSON into active `@cf/...` IDs.
+     */
+    internal fun parseAndRankCloudflareModels(rawJson: String, taskKind: AiTaskKind): List<String> {
+        val arr = runCatching { JSONObject(rawJson).optJSONArray("result") }.getOrNull() ?: return emptyList()
+        data class Scored(val id: String, val score: Int)
+        val scored = mutableListOf<Scored>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("name", "").trim()
+            if (!id.startsWith("@cf/")) continue
+            val lower = id.lowercase()
+            if (EXCLUDED_NON_CHAT_TOKENS.any { lower.contains(it) }) continue
+            if (isRetiredOrUnavailableModel("cloudflare", id)) continue
+            if (lower.contains("lora") || lower.contains("awq") || lower.contains("fp16-legacy")) continue
+            if (taskKind == AiTaskKind.VISION && !isKnownVisionModel(id)) continue
+
+            val props = obj.optJSONArray("properties")
+            var deprecated = false
+            if (props != null) {
+                for (p in 0 until props.length()) {
+                    val po = props.optJSONObject(p) ?: continue
+                    if (po.optString("property_id") == "deprecated" && po.optString("value").equals("true", true)) {
+                        deprecated = true
+                        break
+                    }
+                }
+            }
+            if (deprecated) continue
+
+            val score = when {
+                lower.contains("llama-4-scout") -> if (taskKind == AiTaskKind.VISION) 200 else 172
+                lower.contains("qwen3.8-27b") -> if (taskKind == AiTaskKind.VISION) 190 else 175
+                lower.contains("gpt-oss-120b") -> if (taskKind == AiTaskKind.DEEP_REASONING) 195 else 168
+                lower.contains("glm-4.7-flash") -> 178
+                lower.contains("gpt-oss-20b") -> 170
+                lower.contains("llama-3.3-70b") -> 165
+                lower.contains("llama-3.2-11b-vision") -> 150
+                lower.contains("gemma-4") -> 160
+                else -> 80
+            }
+            scored.add(Scored(id, score))
+        }
+        return scored.sortedByDescending { it.score }.map { it.id }.distinct().take(12)
+    }
+
+    /**
+     * Fetches ALL currently active free/available models for a provider to display as selectable
+     * manual chips below `★ Auto` in AI Tutor Settings. Always merges safely with curated defaults.
+     */
+    fun fetchAllActiveModelsForUi(
+        providerId: String,
+        apiKey: String,
+        cloudflareAccountId: String = "",
+        forceRefresh: Boolean = false
+    ): List<String> {
+        val curated = GURU_PROVIDERS.firstOrNull { it.id == providerId }?.suggestedModels.orEmpty()
+        val live: List<String> = when (providerId) {
+            "openrouter" -> {
+                val raw = getOrFetchOpenRouterModelsJson(forceRefresh)
+                if (!raw.isNullOrBlank()) {
+                    val v = parseAndRankOpenRouterFreeModels(raw, AiTaskKind.VISION)
+                    val c = parseAndRankOpenRouterFreeModels(raw, AiTaskKind.CHAT)
+                    val r = parseAndRankOpenRouterFreeModels(raw, AiTaskKind.DEEP_REASONING)
+                    (v + c + r).distinct()
+                } else emptyList()
+            }
+            "gemini" -> {
+                if (apiKey.isBlank()) emptyList()
+                else {
+                    val raw = getOrFetchGeminiModelsJson(apiKey, forceRefresh)
+                    if (!raw.isNullOrBlank()) parseAndRankGeminiModels(raw, AiTaskKind.CHAT, includePaid = false) else emptyList()
+                }
+            }
+            "groq" -> {
+                if (apiKey.isBlank()) emptyList()
+                else {
+                    val raw = getOrFetchGroqModelsJson(apiKey, forceRefresh)
+                    if (!raw.isNullOrBlank()) parseAndRankGroqModels(raw, AiTaskKind.CHAT) else emptyList()
+                }
+            }
+            "cerebras" -> {
+                if (apiKey.isBlank()) emptyList()
+                else {
+                    val raw = getOrFetchCachedProviderJson("cerebras", "https://api.cerebras.ai/v1/models", apiKey, forceRefresh)
+                    if (!raw.isNullOrBlank()) parseAndRankOpenAiCompatModels("cerebras", raw, AiTaskKind.CHAT) else emptyList()
+                }
+            }
+            "mistral" -> {
+                if (apiKey.isBlank()) emptyList()
+                else {
+                    val raw = getOrFetchCachedProviderJson("mistral", "https://api.mistral.ai/v1/models", apiKey, forceRefresh)
+                    if (!raw.isNullOrBlank()) parseAndRankOpenAiCompatModels("mistral", raw, AiTaskKind.CHAT) else emptyList()
+                }
+            }
+            "openai" -> {
+                if (apiKey.isBlank()) emptyList()
+                else {
+                    val raw = getOrFetchCachedProviderJson("openai", "https://api.openai.com/v1/models", apiKey, forceRefresh)
+                    if (!raw.isNullOrBlank()) parseAndRankOpenAiCompatModels("openai", raw, AiTaskKind.CHAT) else emptyList()
+                }
+            }
+            "cloudflare" -> {
+                val cleanAcc = cloudflareAccountId.trim()
+                if (apiKey.isBlank() || cleanAcc.isBlank()) emptyList()
+                else {
+                    val enc = URLEncoder.encode(cleanAcc, "UTF-8")
+                    val url = "https://api.cloudflare.com/client/v4/accounts/$enc/ai/models/search?task=Text+Generation&per_page=100"
+                    val raw = getOrFetchCachedProviderJson("cloudflare:$cleanAcc", url, apiKey, forceRefresh)
+                    if (!raw.isNullOrBlank()) parseAndRankCloudflareModels(raw, AiTaskKind.CHAT) else emptyList()
+                }
+            }
+            else -> emptyList()
+        }
+        return (curated + live)
+            .filterNot { isRetiredOrUnavailableModel(providerId, it) }
+            .distinct()
+            .take(18)
+    }
+
     private fun isZeroPrice(raw: String?): Boolean {
         val clean = raw.orEmpty().trim()
         if (clean.isEmpty()) return false
@@ -629,12 +1058,69 @@ internal object AiAutoModelRouter {
         return num == 0.0
     }
 
-    private fun getOrFetchOpenRouterModelsJson(): String? {
+    private fun getOrFetchGeminiModelsJson(apiKey: String, forceRefresh: Boolean = false): String? {
+        val cleanKey = normalizeSecretKey(apiKey)
+        if (cleanKey.isBlank()) return null
+        val keyHash = cleanKey.hashCode()
         val now = System.currentTimeMillis()
-        synchronized(openRouterCacheLock) {
-            val cached = openRouterModelsRawJson
-            if (!cached.isNullOrBlank() && (now - openRouterCacheTimestampMs) < LIVE_CACHE_TTL_MS) {
-                return cached
+        if (!forceRefresh) {
+            synchronized(providerLiveCacheLock) {
+                val e = providerLiveCache["gemini"]
+                if (e != null && e.keyHash == keyHash && (now - e.timestampMs) < LIVE_CACHE_TTL_MS) return e.rawJson
+            }
+        }
+        val fetched = httpGetJson(
+            url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+            bearerToken = null,
+            extraHeaders = mapOf("x-goog-api-key" to cleanKey)
+        )
+        if (!fetched.isNullOrBlank()) {
+            synchronized(providerLiveCacheLock) {
+                providerLiveCache["gemini"] = LiveCacheEntry(keyHash, fetched, System.currentTimeMillis())
+            }
+            return fetched
+        }
+        return synchronized(providerLiveCacheLock) {
+            providerLiveCache["gemini"]?.takeIf { it.keyHash == keyHash }?.rawJson
+        }
+    }
+
+    private fun getOrFetchCachedProviderJson(
+        cacheKey: String,
+        url: String,
+        apiKey: String,
+        forceRefresh: Boolean = false
+    ): String? {
+        val cleanKey = normalizeSecretKey(apiKey)
+        if (cleanKey.isBlank()) return null
+        val keyHash = cleanKey.hashCode()
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            synchronized(providerLiveCacheLock) {
+                val e = providerLiveCache[cacheKey]
+                if (e != null && e.keyHash == keyHash && (now - e.timestampMs) < LIVE_CACHE_TTL_MS) return e.rawJson
+            }
+        }
+        val fetched = httpGetJson(url = url, bearerToken = cleanKey)
+        if (!fetched.isNullOrBlank()) {
+            synchronized(providerLiveCacheLock) {
+                providerLiveCache[cacheKey] = LiveCacheEntry(keyHash, fetched, System.currentTimeMillis())
+            }
+            return fetched
+        }
+        return synchronized(providerLiveCacheLock) {
+            providerLiveCache[cacheKey]?.takeIf { it.keyHash == keyHash }?.rawJson
+        }
+    }
+
+    private fun getOrFetchOpenRouterModelsJson(forceRefresh: Boolean = false): String? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            synchronized(openRouterCacheLock) {
+                val cached = openRouterModelsRawJson
+                if (!cached.isNullOrBlank() && (now - openRouterCacheTimestampMs) < LIVE_CACHE_TTL_MS) {
+                    return cached
+                }
             }
         }
         val fetched = httpGetJson(
@@ -651,18 +1137,20 @@ internal object AiAutoModelRouter {
         return synchronized(openRouterCacheLock) { openRouterModelsRawJson }
     }
 
-    private fun getOrFetchGroqModelsJson(apiKey: String): String? {
+    private fun getOrFetchGroqModelsJson(apiKey: String, forceRefresh: Boolean = false): String? {
         val cleanKey = normalizeSecretKey(apiKey)
         if (cleanKey.isBlank()) return null
         val keyHash = cleanKey.hashCode()
         val now = System.currentTimeMillis()
-        synchronized(groqCacheLock) {
-            val cached = groqModelsRawJson
-            if (!cached.isNullOrBlank() &&
-                groqCachedKeyHash == keyHash &&
-                (now - groqCacheTimestampMs) < LIVE_CACHE_TTL_MS
-            ) {
-                return cached
+        if (!forceRefresh) {
+            synchronized(groqCacheLock) {
+                val cached = groqModelsRawJson
+                if (!cached.isNullOrBlank() &&
+                    groqCachedKeyHash == keyHash &&
+                    (now - groqCacheTimestampMs) < LIVE_CACHE_TTL_MS
+                ) {
+                    return cached
+                }
             }
         }
         val fetched = httpGetJson(
@@ -682,7 +1170,11 @@ internal object AiAutoModelRouter {
         }
     }
 
-    private fun httpGetJson(url: String, bearerToken: String?): String? {
+    private fun httpGetJson(
+        url: String,
+        bearerToken: String?,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): String? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(url).openConnection() as? HttpURLConnection) ?: return null
@@ -693,6 +1185,7 @@ internal object AiAutoModelRouter {
             if (!bearerToken.isNullOrBlank()) {
                 conn.setRequestProperty("Authorization", "Bearer $bearerToken")
             }
+            extraHeaders.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {

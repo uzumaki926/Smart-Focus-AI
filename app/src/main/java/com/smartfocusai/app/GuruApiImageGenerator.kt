@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -57,7 +58,7 @@ internal data class GeneratedImageResult(
 
 private const val MAX_API_GEN_IMAGE_BYTES = 12 * 1024 * 1024
 private const val NEGATIVE_TEXTBOOK_PROMPT =
-    "photorealistic, 3d render, photography, camera lens, ultra hd photo, glossy, dark background, shadows, neon, blurry text, watermark, signature, frame clutter"
+    "text, words, letters, typography, labels, captions, titles, numbers, annotations, handwriting, gibberish, misspelled text, watermark, signature, arrows, callout lines, photorealistic, 3d render, photography, camera lens, ultra hd photo, glossy, dark background, shadows, neon, frame clutter"
 
 /**
  * Strictly **API-Key-Only & Study-Only (≤720p)** Textbook Diagram & Graph Generator.
@@ -148,10 +149,11 @@ internal object GuruApiImageGenerator {
         }
     }
 
-    /** True if the prompt can be rendered directly as an exact structured vector graph/ray/timeline/flowchart using any connected API key. */
+    /** True if the prompt can be rendered directly as an exact structured vector NCERT diagram/graph/ray/timeline/flowchart using any connected API key. */
     fun isStructuredVectorStudyPrompt(prompt: String): Boolean {
         val decision = GuruStudyImagePolicy.evaluateStudyPrompt(prompt)
         if (!decision.allowed) return false
+        if (GuruNcertVectorCatalog.matchTopicKey(prompt) != null) return true
         return when (decision.kind) {
             StudyVisualKind.OPTICS_RAY -> OpticsRaySpecParser.parse(prompt) != null
             StudyVisualKind.MATH_GRAPH -> MathExprParser.extractEquations(prompt).isNotEmpty()
@@ -264,6 +266,40 @@ internal object GuruApiImageGenerator {
             }
         }
 
+        // Step 3b: Core NCERT Vector Diagrams (720×520 PNG — real Android font labels & exact dot-anchored pointer lines, 0% spelling mistakes!)
+        val ncertKey = if (decision.allowed) GuruNcertVectorCatalog.matchTopicKey(cleanPrompt) else null
+        if (ncertKey != null) {
+            onStageUpdate("Drawing labeled ${ncertKey.subject} NCERT diagram (720×520)...")
+            val rendered = GuruNcertVectorDiagrams.render(context, ncertKey, cleanPrompt)
+            val titleShown = if (ncertKey == NcertDiagramKey.ATOM_STRUCTURE) {
+                val el = GuruNcertVectorCatalog.parseBohrElement(cleanPrompt)
+                "Bohr Atomic Model — ${el.name} (${el.symbol}, Z = ${el.atomicNumber})"
+            } else ncertKey.title
+            val bp = StudyDiagramBlueprint(
+                allowed = true,
+                kind = StudyVisualKind.LABELED_DIAGRAM,
+                subject = ncertKey.subject,
+                title = titleShown,
+                needsLabels = true,
+                parts = ncertKey.partsSummary,
+                visualPrompt = cleanPrompt
+            )
+            val caption = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
+                blueprint = bp,
+                resolutionLabel = "${rendered.width}×${rendered.height}",
+                extraSummary = rendered.summaryMarkdown
+            )
+            return Result.success(
+                GeneratedImageResult(
+                    localPath = rendered.path,
+                    engineLabel = "NCERT Vector Diagram · ${rendered.width}×${rendered.height}",
+                    revisedPrompt = caption,
+                    widthPx = rendered.width,
+                    heightPx = rendered.height
+                )
+            )
+        }
+
         if (isCancelled()) return Result.failure(Exception("Generation stopped."))
 
         // Step 4: Fast LLM Study Blueprint planning (verifies ambiguous topics + supplies exact NCERT part names / curves / timeline / flowchart)
@@ -362,22 +398,47 @@ internal object GuruApiImageGenerator {
         }
 
         // Step 6: Flat 2D NCERT Textbook Diagram via user's connected Image API (strictly ≤ 720px!)
-        val compactPrompt = GuruStudyImagePolicy.composeImageApiPrompt(blueprint, compactLabels = true)
-        val fullPrompt = GuruStudyImagePolicy.composeImageApiPrompt(blueprint, compactLabels = false)
+        // ALWAYS request a clean **TEXT-FREE** illustration for diffusion models (and whenever Vision
+        // anchoring is available) so AI image models NEVER bake misspelled/garbled labels — instead
+        // our Android Canvas compositor places 100% accurately spelled real-font labels & pointer lines!
+        val textFreePrompt = GuruStudyImagePolicy.composeImageApiPrompt(
+            blueprint,
+            compactLabels = true,
+            textFreeIllustration = true
+        )
+        val anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? =
+            if (blueprint.kind == StudyVisualKind.LABELED_DIAGRAM && blueprint.parts.isNotEmpty()) {
+                { rawBmp ->
+                    if (isCancelled()) emptyList()
+                    else {
+                        onStageUpdate("Placing exact textbook labels...")
+                        locateDiagramPartAnchorsViaVision(
+                            bitmap = rawBmp,
+                            blueprint = blueprint,
+                            preferredProviderId = preferredProviderId,
+                            savedKeys = savedKeys,
+                            savedChatCfAccountId = savedChatCfAccountId,
+                            dedicated = dedicated,
+                            isCancelled = isCancelled
+                        )
+                    }
+                }
+            } else null
+
         val errors = mutableListOf<String>()
 
-        onStageUpdate("Generating 2D ${blueprint.subject} diagram (≤720p)...")
+        onStageUpdate("Generating clean 2D ${blueprint.subject} diagram (≤720p)...")
 
         // 6a. Dedicated Image Generation API Key (highest priority)
         if (dedicated != null && dedicated.isComplete) {
             if (isCancelled()) return Result.failure(Exception("Generation stopped."))
             val res = when (dedicated.provider) {
                 DedicatedImageProvider.CLOUDFLARE ->
-                    generateViaCloudflare(context, dedicated.accountId, dedicated.token, compactPrompt, blueprint, isCancelled)
+                    generateViaCloudflare(context, dedicated.accountId, dedicated.token, textFreePrompt, blueprint, isCancelled, anchorLocator)
                 DedicatedImageProvider.HUGGINGFACE ->
-                    generateViaHuggingFace(context, dedicated.token, compactPrompt, blueprint, isCancelled)
+                    generateViaHuggingFace(context, dedicated.token, textFreePrompt, blueprint, isCancelled, anchorLocator)
                 DedicatedImageProvider.POLLINATIONS ->
-                    generateViaPollinationsKey(context, dedicated.token, compactPrompt, blueprint, isCancelled)
+                    generateViaPollinationsKey(context, dedicated.token, textFreePrompt, blueprint, isCancelled, anchorLocator)
             }
             if (res.isSuccess) return res
             errors.add("${dedicated.provider.displayName}: ${res.exceptionOrNull()?.message.orEmpty()}")
@@ -403,11 +464,11 @@ internal object GuruApiImageGenerator {
                     if (dedicated?.provider == DedicatedImageProvider.CLOUDFLARE &&
                         dedicated.token == key && dedicated.accountId == acc
                     ) continue
-                    generateViaCloudflare(context, acc, key, compactPrompt, blueprint, isCancelled)
+                    generateViaCloudflare(context, acc, key, textFreePrompt, blueprint, isCancelled, anchorLocator)
                 }
-                "gemini" -> generateViaGemini(context, key, fullPrompt, blueprint, isCancelled)
-                "openai" -> generateViaOpenAi(context, key, fullPrompt, blueprint, isCancelled)
-                "openrouter" -> generateViaOpenRouter(context, key, fullPrompt, blueprint, isCancelled)
+                "gemini" -> generateViaGemini(context, key, textFreePrompt, blueprint, isCancelled, anchorLocator)
+                "openai" -> generateViaOpenAi(context, key, textFreePrompt, blueprint, isCancelled, anchorLocator)
+                "openrouter" -> generateViaOpenRouter(context, key, textFreePrompt, blueprint, isCancelled, anchorLocator)
                 else -> continue
             }
             if (res.isSuccess) return res
@@ -480,12 +541,18 @@ internal object GuruApiImageGenerator {
             val raw = when (pid) {
                 "gemini" -> callGeminiSmallLlm(key, sysPrompt, userMsg)
                 "groq" -> callOpenAiCompatSmallLlm("https://api.groq.com/openai/v1/chat/completions", key, "llama-3.1-8b-instant", sysPrompt, userMsg)
-                "cerebras" -> callOpenAiCompatSmallLlm("https://api.cerebras.ai/v1/chat/completions", key, "llama3.1-8b", sysPrompt, userMsg)
+                    ?: callOpenAiCompatSmallLlm("https://api.groq.com/openai/v1/chat/completions", key, "openai/gpt-oss-20b", sysPrompt, userMsg)
+                "cerebras" -> callOpenAiCompatSmallLlm("https://api.cerebras.ai/v1/chat/completions", key, "gpt-oss-120b", sysPrompt, userMsg)
+                    ?: callOpenAiCompatSmallLlm("https://api.cerebras.ai/v1/chat/completions", key, "qwen-3.8-27b", sysPrompt, userMsg)
                 "mistral" -> callOpenAiCompatSmallLlm("https://api.mistral.ai/v1/chat/completions", key, "mistral-small-latest", sysPrompt, userMsg)
-                "openai" -> callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-4o-mini", sysPrompt, userMsg)
+                "openai" -> callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-6-luna", sysPrompt, userMsg)
+                    ?: callOpenAiCompatSmallLlm("https://api.openai.com/v1/chat/completions", key, "gpt-4o-mini", sysPrompt, userMsg)
                 "openrouter" -> callOpenAiCompatSmallLlm(
                     "https://openrouter.ai/api/v1/chat/completions", key,
                     "google/gemma-4-31b-it:free", sysPrompt, userMsg, isOpenRouter = true
+                ) ?: callOpenAiCompatSmallLlm(
+                    "https://openrouter.ai/api/v1/chat/completions", key,
+                    "openrouter/free", sysPrompt, userMsg, isOpenRouter = true
                 )
                 else -> null
             }
@@ -507,8 +574,9 @@ internal object GuruApiImageGenerator {
     private fun callCloudflareSmallLlm(accountId: String, token: String, sys: String, user: String): String? {
         val encodedAcc = URLEncoder.encode(accountId.trim(), "UTF-8")
         val models = listOf(
-            "@cf/meta/llama-3.1-8b-instruct-fast",
-            "@cf/meta/llama-3.1-8b-instruct"
+            "@cf/zai-org/glm-4.7-flash",
+            "@cf/openai/gpt-oss-20b",
+            "@cf/meta/llama-3.1-8b-instruct-fast"
         )
         for (m in models) {
             var conn: HttpURLConnection? = null
@@ -551,44 +619,58 @@ internal object GuruApiImageGenerator {
     }
 
     private fun callGeminiSmallLlm(apiKey: String, sys: String, user: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 14_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("x-goog-api-key", apiKey)
-            }
-            val payload = JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
-                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", user)))))
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("temperature", 0.2)
-                        .put("maxOutputTokens", 640)
-                        .put("responseMimeType", "application/json")
-                )
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode !in 200..299) return null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val parts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts") ?: return null
-            buildString {
-                for (i in 0 until parts.length()) {
-                    val p = parts.optJSONObject(i) ?: continue
-                    if (p.optBoolean("thought", false)) continue
-                    append(p.optString("text"))
+        // Active Dec 2026 free-tier Gemini models (skipping deprecated 2.5-flash that 404s on new keys)
+        val models = listOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash-lite"
+        )
+        for (modelId in models) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 14_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("x-goog-api-key", apiKey)
                 }
-            }.trim().takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn?.disconnect()
+                val payload = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
+                    .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", user)))))
+                    .put(
+                        "generationConfig",
+                        JSONObject()
+                            .put("temperature", 0.2)
+                            .put("maxOutputTokens", 1_024)
+                            .put("responseMimeType", "application/json")
+                    )
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == 401 || code == 403) return null
+                if (code !in 200..299) continue
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val parts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts") ?: continue
+                val text = buildString {
+                    for (i in 0 until parts.length()) {
+                        val p = parts.optJSONObject(i) ?: continue
+                        if (p.optBoolean("thought", false)) continue
+                        append(p.optString("text"))
+                    }
+                }.trim()
+                if (text.isNotBlank()) return text
+            } catch (_: Exception) {
+                // try next active Gemini model
+            } finally {
+                conn?.disconnect()
+            }
         }
+        return null
     }
 
     private fun callOpenAiCompatSmallLlm(
@@ -641,7 +723,8 @@ internal object GuruApiImageGenerator {
         apiToken: String,
         prompt: String,
         blueprint: StudyDiagramBlueprint,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
         val cleanAcc = accountId.trim()
         val encodedAcc = URLEncoder.encode(cleanAcc, "UTF-8")
@@ -720,7 +803,7 @@ internal object GuruApiImageGenerator {
                     rawBytes
                 }
                 if (imgBytes == null || imgBytes.isEmpty()) continue
-                val rendered = decodeAndSaveStudyPlate(context, imgBytes, blueprint)
+                val rendered = decodeAndSaveStudyPlate(context, imgBytes, blueprint, anchorLocator)
                 if (rendered != null) {
                     val cap = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
                         blueprint, "${rendered.width}×${rendered.height}"
@@ -750,7 +833,8 @@ internal object GuruApiImageGenerator {
         apiKey: String,
         prompt: String,
         blueprint: StudyDiagramBlueprint,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
         val models = listOf(
             "gemini-nano-banana-2.1" to "Nano Banana 2.1",
@@ -805,7 +889,7 @@ internal object GuruApiImageGenerator {
                 val parsed = extractGeminiImageBase64(body)
                 if (parsed != null) {
                     val bytes = Base64.getMimeDecoder().decode(parsed.first)
-                    val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint)
+                    val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint, anchorLocator)
                     if (rendered != null) {
                         val cap = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
                             blueprint,
@@ -832,9 +916,12 @@ internal object GuruApiImageGenerator {
         apiKey: String,
         prompt: String,
         blueprint: StudyDiagramBlueprint,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
         val models = listOf(
+            "gpt-image-2.6-flare",
+            "gpt-image-2.6-sunburst",
             "gpt-image-2.5-flare",
             "gpt-image-2.5-sunburst",
             "gpt-image-2",
@@ -883,7 +970,7 @@ internal object GuruApiImageGenerator {
                     GuruWebMediaHelper.fetchImageBytes(dataObj.optString("url"), readTimeoutMs = 30_000)
                 }
                 if (bytes != null) {
-                    val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint)
+                    val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint, anchorLocator)
                     if (rendered != null) {
                         val cap = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
                             blueprint, "${rendered.width}×${rendered.height}"
@@ -912,7 +999,8 @@ internal object GuruApiImageGenerator {
         apiKey: String,
         prompt: String,
         blueprint: StudyDiagramBlueprint,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
         val candidates = discoverOpenRouterImageModels(apiKey).ifEmpty {
             listOf(
@@ -959,7 +1047,7 @@ internal object GuruApiImageGenerator {
                     GuruWebMediaHelper.fetchImageBytes(dataObj.optString("url"), readTimeoutMs = 30_000)
                 }
                 if (bytes != null) {
-                    val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint)
+                    val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint, anchorLocator)
                     if (rendered != null) {
                         val short = AiAutoModelRouter.shortModelName(modelId)
                         val cap = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
@@ -1024,7 +1112,8 @@ internal object GuruApiImageGenerator {
         apiKey: String,
         prompt: String,
         blueprint: StudyDiagramBlueprint,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
         val models = listOf(
             "black-forest-labs/FLUX.1-schnell" to "FLUX.1-schnell",
@@ -1064,7 +1153,7 @@ internal object GuruApiImageGenerator {
                     continue
                 }
                 val bytes = readBoundedStream(conn)
-                val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint)
+                val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint, anchorLocator)
                 if (rendered != null) {
                     val cap = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
                         blueprint, "${rendered.width}×${rendered.height}"
@@ -1088,7 +1177,8 @@ internal object GuruApiImageGenerator {
         apiKey: String,
         prompt: String,
         blueprint: StudyDiagramBlueprint,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): Result<GeneratedImageResult> {
         val encoded = URLEncoder.encode(prompt.take(700), "UTF-8").replace("+", "%20")
         val baseSeed = (System.currentTimeMillis() % 999_999L).toInt()
@@ -1126,7 +1216,7 @@ internal object GuruApiImageGenerator {
                     continue
                 }
                 val bytes = readBoundedStream(conn)
-                val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint)
+                val rendered = decodeAndSaveStudyPlate(context, bytes, blueprint, anchorLocator)
                 if (rendered != null) {
                     val cap = GuruStudyImagePolicy.buildDiagramCaptionMarkdown(
                         blueprint, "${rendered.width}×${rendered.height}"
@@ -1183,11 +1273,209 @@ internal object GuruApiImageGenerator {
             out.toByteArray()
         }
 
+    /**
+     * Uses any connected **vision-capable** user API key to locate normalized `(x, y)` coordinates
+     * of the expected diagram parts on a clean text-free AI illustration, so Android `Canvas` draws
+     * **100% accurately spelled real-font labels** and straight dot-anchored pointer lines.
+     *
+     * Fast & fail-safe: shrinks bitmap to `<= 512px` JPEG, strict 10s read timeout, returns
+     * `emptyList()` on any failure or `< 2` valid anchors (never draws guessed/wrong arrows!).
+     */
+    private fun locateDiagramPartAnchorsViaVision(
+        bitmap: Bitmap,
+        blueprint: StudyDiagramBlueprint,
+        preferredProviderId: String,
+        savedKeys: Map<String, String>,
+        savedChatCfAccountId: String,
+        dedicated: ParsedImageApiConfig?,
+        isCancelled: () -> Boolean
+    ): List<AnchoredDiagramLabel> {
+        if (blueprint.parts.size < 2 || isCancelled()) return emptyList()
+        val maxDim = 512
+        val scale = kotlin.math.min(1.0, maxDim.toDouble() / kotlin.math.max(1, kotlin.math.max(bitmap.width, bitmap.height)))
+        val sw = kotlin.math.max(64, (bitmap.width * scale).toInt())
+        val sh = kotlin.math.max(64, (bitmap.height * scale).toInt())
+        val small = if (sw != bitmap.width || sh != bitmap.height) Bitmap.createScaledBitmap(bitmap, sw, sh, true) else bitmap
+        val b64 = try {
+            val baos = ByteArrayOutputStream()
+            small.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+            Base64.getEncoder().encodeToString(baos.toByteArray())
+        } catch (_: Exception) {
+            return emptyList()
+        } finally {
+            if (small !== bitmap) small.recycle()
+        }
+
+        val prompt = GuruStudyImagePolicy.buildVisionAnchorPrompt(blueprint.title, blueprint.parts)
+        val visionOrder = listOf("gemini", "openrouter", "openai", "mistral", "groq", "cerebras", "cloudflare")
+        val ordered = buildList {
+            if (preferredProviderId in visionOrder) add(preferredProviderId)
+            visionOrder.forEach { if (it !in this) add(it) }
+        }
+
+        for (pid in ordered) {
+            if (isCancelled()) return emptyList()
+            val key = savedKeys[pid]?.trim().orEmpty()
+            val raw = when (pid) {
+                "gemini" -> if (key.isNotEmpty()) callGeminiVisionAnchor(key, b64, prompt) else null
+                "openrouter" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
+                    "https://openrouter.ai/api/v1/chat/completions", key,
+                    listOf("nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"),
+                    b64, prompt, isOpenRouter = true
+                ) else null
+                "openai" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
+                    "https://api.openai.com/v1/chat/completions", key,
+                    listOf("gpt-6-luna", "gpt-5.4-mini", "gpt-4o-mini"),
+                    b64, prompt
+                ) else null
+                "mistral" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
+                    "https://api.mistral.ai/v1/chat/completions", key,
+                    listOf("mistral-small-latest", "mistral-large-latest"),
+                    b64, prompt
+                ) else null
+                "groq" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
+                    "https://api.groq.com/openai/v1/chat/completions", key,
+                    listOf("qwen/qwen3.8-27b"),
+                    b64, prompt
+                ) else null
+                "cerebras" -> if (key.isNotEmpty()) callOpenAiCompatVisionAnchor(
+                    "https://api.cerebras.ai/v1/chat/completions", key,
+                    listOf("qwen-3.8-27b"),
+                    b64, prompt
+                ) else null
+                "cloudflare" -> {
+                    val acc = savedChatCfAccountId.trim().ifEmpty {
+                        if (dedicated?.provider == DedicatedImageProvider.CLOUDFLARE) dedicated.accountId else ""
+                    }
+                    val tok = key.ifEmpty {
+                        if (dedicated?.provider == DedicatedImageProvider.CLOUDFLARE) dedicated.token else ""
+                    }
+                    if (acc.isNotEmpty() && tok.isNotEmpty()) {
+                        val encAcc = URLEncoder.encode(acc, "UTF-8")
+                        callOpenAiCompatVisionAnchor(
+                            "https://api.cloudflare.com/client/v4/accounts/$encAcc/ai/v1/chat/completions",
+                            tok,
+                            listOf("@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/qwen/qwen3.8-27b"),
+                            b64, prompt
+                        )
+                    } else null
+                }
+                else -> null
+            } ?: continue
+
+            val parsed = GuruStudyImagePolicy.parseVisionAnchorsJson(raw, blueprint.parts)
+            if (parsed.size >= 2) return parsed
+        }
+        return emptyList()
+    }
+
+    private fun callGeminiVisionAnchor(apiKey: String, imageBase64: String, prompt: String): String? {
+        val models = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
+        for (m in models) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 6_000
+                    readTimeout = 10_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("x-goog-api-key", apiKey)
+                }
+                val parts = JSONArray()
+                    .put(JSONObject().put("text", prompt))
+                    .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", imageBase64)))
+                val payload = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+                    .put(
+                        "generationConfig",
+                        JSONObject()
+                            .put("temperature", 0.1)
+                            .put("maxOutputTokens", 512)
+                            .put("responseMimeType", "application/json")
+                    )
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == 401 || code == 403) return null
+                if (code !in 200..299) continue
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val outParts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts") ?: continue
+                val text = buildString {
+                    for (i in 0 until outParts.length()) {
+                        val p = outParts.optJSONObject(i) ?: continue
+                        if (p.optBoolean("thought", false)) continue
+                        append(p.optString("text"))
+                    }
+                }.trim()
+                if (text.isNotBlank()) return text
+            } catch (_: Exception) {
+                // try next active vision model
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun callOpenAiCompatVisionAnchor(
+        endpoint: String,
+        apiKey: String,
+        models: List<String>,
+        imageBase64: String,
+        prompt: String,
+        isOpenRouter: Boolean = false
+    ): String? {
+        for (model in models) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 6_000
+                    readTimeout = 10_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    if (isOpenRouter) {
+                        setRequestProperty("HTTP-Referer", "https://smartfocusai.app")
+                        setRequestProperty("X-Title", "Smart Focus AI")
+                    }
+                }
+                val contentArr = JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", prompt))
+                    .put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64"))
+                    )
+                val payload = JSONObject()
+                    .put("model", model)
+                    .put("temperature", 0.1)
+                    .put("max_tokens", 512)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == 401 || code == 403) return null
+                if (code !in 200..299) continue
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val msg = JSONObject(body).optJSONArray("choices")?.optJSONObject(0)
+                    ?.optJSONObject("message")?.optString("content", "")?.trim().orEmpty()
+                if (msg.isNotBlank()) return msg
+            } catch (_: Exception) {
+                // try next model
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return null
+    }
+
     /** Decodes raw bytes and frames/scales strictly to **≤ 720p** (`width <= 720 && height <= 720`). */
     private fun decodeAndSaveStudyPlate(
         context: Context,
         bytes: ByteArray,
-        blueprint: StudyDiagramBlueprint
+        blueprint: StudyDiagramBlueprint,
+        anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? = null
     ): RenderedBitmapFile? {
         val bmp = GuruWebMediaHelper.decodeBoundedBitmap(bytes, MAX_STUDY_IMAGE_DIM_PX * 2) ?: return null
         if (bmp.width < 32 || bmp.height < 32) {
@@ -1195,7 +1483,10 @@ internal object GuruApiImageGenerator {
             return null
         }
         return try {
-            GuruStudyDiagramRenderer.composeStudyDiagramPlate(context, bmp, blueprint)
+            val anchors = if (anchorLocator != null) {
+                runCatching { anchorLocator(bmp) }.getOrDefault(emptyList())
+            } else emptyList()
+            GuruStudyDiagramRenderer.composeStudyDiagramPlate(context, bmp, blueprint, anchors)
         } finally {
             bmp.recycle()
         }

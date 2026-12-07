@@ -861,6 +861,8 @@ private fun SetupStepRow(
 internal fun AccessibilityPrivacyView(
     onBack: () -> Unit
 ) {
+    var infoCenterTab by remember { mutableStateOf<Int?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -876,9 +878,9 @@ internal fun AccessibilityPrivacyView(
             bullets = listOf(
                 "No passwords, keystrokes, or typed text (zero keylogging).",
                 "No personal messages, notifications, contacts, banking, or browsing screens are ever read.",
-                "Window text and screen controls are NEVER read (`canRetrieveWindowContent = false`). Only the active foreground app's package name is checked strictly during your Focus timer session.",
-                "No screenshots or audio/video capture.",
-                "No telemetry: foreground app events, usage stats, and session logs are never sent to any Smart Focus AI server."
+                "Window text and screen controls are NEVER read (`canRetrieveWindowContent = false`). Only the active foreground app's package name is checked strictly during an active Focus timer.",
+                "Requested ON-DEMAND only when you tap Start (never at app launch), and automatically disables itself (`disableSelf()`) when you swipe Smart Focus AI from Recents.",
+                "No screenshots, audio/video capture, or telemetry uploaded to any Smart Focus AI server."
             )
         )
 
@@ -887,20 +889,52 @@ internal fun AccessibilityPrivacyView(
             accent = FocusPalette.Cyan,
             bullets = listOf(
                 "Window state package names are checked in memory only during active focus sessions.",
-                "Focus timer history, streaks, routine tasks, and usage summaries live locally.",
-                "Android Cloud Backup is disabled and API keys are encrypted via Android Keystore (AES-256-GCM)."
+                "Focus timer history, streaks, routine tasks, generated study diagrams, and usage summaries live locally.",
+                "Offline ML Kit OCR (English & Hindi Devanagari) runs 100% on-device with zero internet.",
+                "Android Cloud Backup is disabled (`allowBackup = false`) and all API keys are encrypted via Android Keystore (AES-256-GCM)."
             )
         )
 
         PrivacySectionCard(
-            title = "Optional AI Tutor & Web Search",
+            title = "API-Key-Only AI Tutor & Web Search",
             accent = FocusPalette.Violet,
             bullets = listOf(
-                "AI Tutor is bring-your-own-key (BYOK) and completely separate from App Shield.",
-                "Only prompts, images, or documents you explicitly send are transmitted directly to the AI provider you configure (Gemini, OpenAI, Groq, OpenRouter, or your HTTPS endpoint).",
-                "Web Search queries go directly to Tavily (if you enter a key) or DuckDuckGo Instant Answers."
+                "AI Tutor is strictly bring-your-own-key (BYOK) — zero hidden keyless relay servers, completely separate from App Shield.",
+                "Only prompts, images, or documents you explicitly send go over HTTPS directly to the provider you connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint).",
+                "Image generation is restricted to ≤720p study-only diagrams & math graphs; 16 core NCERT diagrams & exact math graphs render locally on Canvas.",
+                "Optional Web Search uses Tavily (if you enter a key) or DuckDuckGo Instant Answers."
             )
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { infoCenterTab = 0 },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.55f))
+            ) {
+                Text("Full Policy", color = FocusPalette.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = { infoCenterTab = 2 },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FocusPalette.Emerald.copy(alpha = 0.55f))
+            ) {
+                Text("User Guide", color = FocusPalette.Emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = { infoCenterTab = 1 },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.55f))
+            ) {
+                Text("Terms", color = FocusPalette.Violet, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
 
         Button(
             onClick = onBack,
@@ -915,6 +949,10 @@ internal fun AccessibilityPrivacyView(
         ) {
             Text("Got It", fontWeight = FontWeight.Bold)
         }
+    }
+
+    infoCenterTab?.let { startTab ->
+        FullPrivacyPolicyDialog(initialTab = startTab, onDismiss = { infoCenterTab = null })
     }
 }
 
@@ -998,7 +1036,7 @@ internal fun AccessibilityDisableGuideView(
                 }
 
                 Text(
-                    text = "When a Focus session ends or is paused, app blocking stops automatically right away. Always-safe packages—your Home screen, active keyboard, Phone dialer, SMS, Emergency (112), and Android Settings—are never blocked.",
+                    text = "When a Focus session ends or is paused, app blocking stops automatically right away — and resuming continues straight back into your timer. For extra privacy, swiping Smart Focus AI away from Android Recents also turns off the Accessibility permission automatically (`disableSelf()`). Always-safe packages—your Home screen, active keyboard, Phone dialer, SMS, Emergency (112), and Android Settings—are never blocked.",
                     color = FocusPalette.TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp

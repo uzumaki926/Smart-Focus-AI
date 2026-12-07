@@ -1807,7 +1807,7 @@ private fun FocusOverflowMenuButton(
                 }
             )
             DropdownMenuItem(
-                text = { Text("Privacy & Data Safety", color = FocusPaper.TextPrimary, fontWeight = FontWeight.Medium) },
+                text = { Text("Privacy, Terms & Guide", color = FocusPaper.TextPrimary, fontWeight = FontWeight.Medium) },
                 onClick = {
                     onExpandedChange(false)
                     onOpenPrivacy()

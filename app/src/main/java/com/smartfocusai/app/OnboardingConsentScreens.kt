@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -422,49 +424,147 @@ fun PrivacyPolicyConsentGateScreen(
 }
 
 @Composable
-private fun FullPrivacyPolicyDialog(onDismiss: () -> Unit) {
+internal fun FullPrivacyPolicyDialog(
+    initialTab: Int = 0,
+    onDismiss: () -> Unit
+) {
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    val tabs = listOf("Privacy", "Terms", "Guide", "Permissions")
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = FocusPalette.Card,
         titleContentColor = FocusPalette.TextPrimary,
         textContentColor = FocusPalette.TextSecondary,
         title = {
-            Column {
-                Text("Privacy Policy — Smart Focus AI", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                Text("Effective: December 5, 2026 · Local-First App", color = FocusPalette.Cyan, fontSize = 11.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
+                    Text("Smart Focus AI · Info Center", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text(
+                        "Effective: December 5, 2026 · Local-First & API-Key-Only",
+                        color = FocusPalette.Cyan,
+                        fontSize = 10.5.sp
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tabs.forEachIndexed { idx, label ->
+                        val active = selectedTab == idx
+                        Surface(
+                            color = if (active) FocusPalette.Cyan.copy(alpha = 0.20f) else FocusPalette.CardSoft,
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, if (active) FocusPalette.Cyan else FocusPalette.Border),
+                            modifier = Modifier.clickable { selectedTab = idx }
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) FocusPalette.Cyan else FocusPalette.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         },
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 400.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PolicySection(
-                    "1. Data Stored Locally",
-                    "Focus sessions, routines, reminders, screen-time snapshots (up to 90 days if Usage Access is enabled), AI Tutor chats, and attachments stay privately inside your device's sandboxed storage. Third-party API keys you enter are encrypted on-device with Android Keystore AES-256-GCM. Cloud backups are disabled for sensitive data."
-                )
-                PolicySection(
-                    "2. No Selling Data / No Ads",
-                    "Smart Focus AI does not operate a tracking server, sell personal data, collect personal analytics, or embed third-party advertising SDKs."
-                )
-                PolicySection(
-                    "3. Accessibility & Usage Permissions",
-                    "Both permissions are optional. Accessibility Service detects the foreground app package during active Focus Sessions to show your Focus Lock shield and protect allowed Study Slots. Usage Access reads Android's local UsageStatsManager strictly to display on-device charts."
-                )
-                PolicySection(
-                    "4. AI Tutor & Third-Party Requests",
-                    "Network traffic is triggered only when you send a prompt or web/video search query in AI Tutor. Queries go over HTTPS to either your configured AI provider (BYOK: Gemini, OpenAI, Groq, OpenRouter, Together, custom HTTPS), optional Tavily web search, or free keyless web/AI endpoints (LLM7, Pollinations, AI Horde, Google News RSS, Wikipedia, DuckDuckGo, Wikimedia, Openverse). Review the privacy policy of the AI service you choose."
-                )
-                PolicySection(
-                    "5. Sensitive Data Safety (सुरक्षा चेतावनी)",
-                    "Never share passwords, OTPs, bank/UPI details, Aadhaar/PAN, or private personal data in AI chats. AI answers can be wrong — always verify critical facts."
-                )
-                PolicySection(
-                    "6. Data Deletion",
-                    "You can delete chats, clear saved API keys, or clear session history anytime inside the app. Uninstalling or clearing app storage permanently removes all local data."
-                )
+                when (selectedTab) {
+                    0 -> {
+                        PolicySection(
+                            "1. Local-First Data Storage · डेटा आपके फ़ोन में",
+                            "Focus sessions, streaks, routines, screen-time snapshots (up to 90 days if Usage Access is enabled), AI Tutor chats, exported PDFs/slides, and ≤720p study diagrams stay privately inside your device's sandboxed storage. All API keys and optional Google OAuth tokens are encrypted on-device with Android Keystore AES-256-GCM. Cloud backups are disabled (`allowBackup=false`)."
+                        )
+                        PolicySection(
+                            "2. Zero Ads, Zero Tracking Servers",
+                            "Smart Focus AI does not operate a central user database, sell personal data, collect personal analytics/telemetry, or include any advertising SDKs."
+                        )
+                        PolicySection(
+                            "3. Strictly API-Key-Only AI (BYOK)",
+                            "Network AI requests run ONLY when you send a message, sync live `/models`, generate a diagram, or run web search. Prompts go directly over HTTPS to the provider YOU connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint) — never through hidden third-party relay servers."
+                        )
+                        PolicySection(
+                            "4. Offline Photo OCR & Study Diagrams",
+                            "Bundled ML Kit OCR (English & Hindi Devanagari) extracts text 100% offline inside your phone. Core NCERT vector diagrams, exact math equation graphs, and physics ray diagrams are also rendered locally. For custom AI diagrams, a text-free 2D image is requested and (if a Vision key is connected) a compact ≤512px copy is analyzed solely to place exact-spelling textbook labels."
+                        )
+                        PolicySection(
+                            "5. Optional Web Search & Google Connectors",
+                            "Web searches go to Tavily (if you enter a Tavily key) or DuckDuckGo Instant Answers / Wikipedia. Google Drive, Docs, Sheets & Slides export works only when you explicitly sign in with Google."
+                        )
+                        PolicySection(
+                            "6. Data Deletion · डेटा डिलीट करें",
+                            "Delete chats, clear saved API keys, or disconnect Google anytime inside the app. Uninstalling or clearing app storage permanently removes all local records and encrypted keys."
+                        )
+                    }
+                    1 -> {
+                        PolicySection(
+                            "1. Study-Focused Usage Guidelines",
+                            "Smart Focus AI is built for students and focused learners. Diagram generation strictly enforces a Study-Only filter (≤720p flat 2D textbook style) — non-academic prompts such as wallpapers, anime, cars, logos, or celebrities are blocked to protect your free API quota."
+                        )
+                        PolicySection(
+                            "2. Verify AI Answers · जवाब दोबारा जाँचें",
+                            "AI models can occasionally make factual, mathematical, or labeling mistakes. Always cross-check formulas, definitions, diagrams, and exam answers against NCERT or official textbooks."
+                        )
+                        PolicySection(
+                            "3. Never Share Sensitive Data (सुरक्षा चेतावनी)",
+                            "Do NOT send passwords, OTPs, bank/UPI details, Aadhaar/PAN, or private personal photos in AI chats. Free-tier third-party API providers may log or review prompts under their own privacy policies."
+                        )
+                        PolicySection(
+                            "4. Third-Party API Terms & Free Quotas",
+                            "Your API keys, rate limits, and billing (if any) are governed by the respective provider (Google, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Tavily). Open-source app provided as-is under the MIT License."
+                        )
+                    }
+                    2 -> {
+                        PolicySection(
+                            "1. Quick API Key Setup (Free Tier)",
+                            "Open AI Tutor → ⚙️ Settings and connect ANY free key:\n• Gemini (aistudio.google.com/apikey): 4-hydrogen, 3.8-flash, 3.6-flash, 3.5-flash-lite\n• OpenRouter (openrouter.ai): Nemotron 3.5 Super VL, Gemma 4, Flint v1.1 (:free)\n• Groq (console.groq.com): Llama 3.3 70B, Qwen 3.8 27B Vision, GPT-OSS 120B\n• Cloudflare (dash.cloudflare.com): 10K free Neurons/day + 2D Study Diagrams\n• Cerebras (cloud.cerebras.ai): GPT-OSS 120B & Qwen 3.8 27B Vision\n• Mistral (console.mistral.ai): Small 4, Large 4, Medium & Ministral aliases"
+                        )
+                        PolicySection(
+                            "2. Auto-Select vs Manual Models",
+                            "★ Auto (Best Free) stays ON by default to automatically choose the best active model for Chat, HD Photo, Long PDFs, or Deep Reasoning — and skips retired models automatically. Scroll the chips right underneath to pick any model manually, or tap ↻ Sync live to pull the freshest active models."
+                        )
+                        PolicySection(
+                            "3. Zero-Typo Diagrams & Math Graphs",
+                            "• 16 instant NCERT vector diagrams (Stomata, Plant/Animal Cell, Heart, Neuron, Nephron, dynamic Bohr Atom Z=1..20, Photosynthesis, Water Cycle, Flower, Circuit, Respiratory, Digestive, DNA, Earth Layers, Solar System) render in 720×520 with 0% spelling mistakes using ANY connected API key.\n• Type equations like 'graph y = x^2 - 4' for exact axes, grid & numbers only.\n• Type optics prompts like 'concave mirror beyond C' for exact ray diagrams."
+                        )
+                        PolicySection(
+                            "4. HD Photo Reading, PDFs & Exports",
+                            "Attach textbook photos (auto EXIF-rotated, with offline English/Hindi OCR fallback) or PDF/DOCX/TXT/CSV files. Ask 'create PDF' or 'make slides' to export study notes directly on your device."
+                        )
+                    }
+                    else -> {
+                        PolicySection(
+                            "• Display Over Other Apps (Overlay)",
+                            "Shows your calm Focus Lock Shield screen if you open a blocked distracting app while a timer is running. Never captures screenshots."
+                        )
+                        PolicySection(
+                            "• Accessibility Service (On-Demand + Auto-Off)",
+                            "NOT requested at app launch — asked ONLY when you tap Start on a Focus Timer. Declared with `canRetrieveWindowContent=false`: checks ONLY the active app package name (zero keylogging, zero password or text reading). Automatically turns itself OFF (`disableSelf()`) when you swipe Smart Focus AI from Recents. Android 13+ sideload tip: App Info → ⋮ → Allow restricted settings."
+                        )
+                        PolicySection(
+                            "• Pause & Resume + Safe Apps",
+                            "Pausing stops blocking immediately; resuming continues without setup popups. Home screen, keyboard, Phone, SMS, Emergency (112), and Android Settings are NEVER blocked."
+                        )
+                        PolicySection(
+                            "• Usage Access (Optional)",
+                            "Reads Android's local UsageStatsManager strictly to display on-device daily/weekly screen-time charts. Never uploaded."
+                        )
+                        PolicySection(
+                            "• Camera, Photos & Mic (On-Demand)",
+                            "Accessed only when you tap attach photo or voice input inside AI Tutor."
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1016,13 +1116,13 @@ fun AiTutorFirstLaunchNoticeScreen(
                 }
             }
 
-            // Card 1: API Key Only AI Tutor (Chat, Image Generation, Photo & PDF Reading)
+            // Card 1: API Key Only AI Tutor (Chat, Study Diagrams, Photo & PDF Reading)
             ConsentInfoCard(
                 icon = Icons.Default.Key,
                 accent = FocusPalette.Cyan,
-                titleEn = "Personal API Key Required · सिर्फ API Key मोड",
-                bodyEn = "AI Tutor runs strictly with your encrypted personal API key (free-tier keys from OpenRouter, Gemini, Groq, Cloudflare, Mistral, Cerebras, or OpenAI) for chat answers, image generation, HD photo reading, and PDF/DOCX reading.",
-                bodyHi = "AI Tutor केवल आपकी सुरक्षित API Key से काम करता है — जवाब, इमेज जनरेशन, HD फ़ोटो रीडिंग और PDF/DOCX रीडिंग सब आपकी API Key से सीधे होगा।"
+                titleEn = "API Key Mode + Smart Auto · सुरक्षित API Key मोड",
+                bodyEn = "AI Tutor runs strictly with your AES-256-GCM encrypted personal API key (free-tier keys from Gemini, OpenRouter, Groq, Cloudflare, Cerebras, Mistral, or OpenAI). Auto-Select picks the best active free model for chat, zero-typo ≤720p study diagrams, HD photo reading (with offline English/Hindi OCR), and PDF/DOCX docs.",
+                bodyHi = "AI Tutor केवल आपकी एन्क्रिप्टेड API Key से चलता है — Smart Auto हर सवाल के लिए बेस्ट फ्री मॉडल चुनता है (चैट, ≤720p स्टडी डायग्राम, HD फ़ोटो + ऑफ़लाइन OCR, और PDF/DOCX रीडिंग)।"
             )
 
             // Card 2: Chatbot accuracy & re-verification
@@ -1212,8 +1312,8 @@ fun AiTutorApiRecommendationScreen(
                 badge = "FASTEST FREE",
                 accent = FocusPalette.Emerald,
                 icon = Icons.Default.Bolt,
-                descEn = "Super-fast replies with generous free tier (Llama, Qwen & more). Great for instant doubts.",
-                descHi = "सबसे तेज़ जवाब और बढ़िया फ्री लिमिट — तुरंत सवालों और चैट के लिए बेहतरीन।",
+                descEn = "Ultra-fast free tier with Llama 3.3 70B, Qwen 3.8 27B Vision & GPT-OSS 120B. Great for instant doubts.",
+                descHi = "सबसे तेज़ जवाब और बढ़िया फ्री लिमिट (Llama 3.3, Qwen 3.8 Vision, GPT-OSS) — तुरंत सवालों के लिए बेहतरीन।",
                 onGetKey = { onOpenKeyWebsite("https://console.groq.com/keys") }
             )
 
@@ -1221,11 +1321,11 @@ fun AiTutorApiRecommendationScreen(
             SuggestedApiProviderCard(
                 rank = "2",
                 name = "OpenRouter",
-                badge = "100+ MODELS",
+                badge = "FREE MODELS",
                 accent = FocusPalette.Violet,
                 icon = Icons.Default.Hub,
-                descEn = "One key gives access to dozens of free & flagship AI models (DeepSeek, Llama, Gemma, etc.).",
-                descHi = "सिर्फ एक API Key से कई फ्री और टॉप AI मॉडल्स चलाने का आसान विकल्प।",
+                descEn = "One key unlocks Nemotron 3.5 Super VL, Gemma 4, Flint v1.1 & more active :free chat/vision models.",
+                descHi = "सिर्फ एक API Key से कई एक्टिव :free चैट व विज़न AI मॉडल्स (Gemma 4, Nemotron VL आदि) चलाएँ।",
                 onGetKey = { onOpenKeyWebsite("https://openrouter.ai/settings/keys") }
             )
 
@@ -1233,12 +1333,24 @@ fun AiTutorApiRecommendationScreen(
             SuggestedApiProviderCard(
                 rank = "3",
                 name = "Google Gemini",
-                badge = "STUDY · VISION",
+                badge = "STUDY · 1M CTX",
                 accent = FocusPalette.Blue,
                 icon = Icons.Default.AutoAwesome,
-                descEn = "Best for study explanations, reading photos/handwritten questions, diagrams, and PDFs.",
-                descHi = "पढ़ाई, फ़ोटो/इमेज से सवाल हल करने और PDF समझने के लिए सबसे बढ़िया।",
+                descEn = "Free Gemini 4 Hydrogen, 3.8 Flash & 3.5 Flash Lite — ideal for HD photos, handwriting, diagrams & PDFs.",
+                descHi = "फ्री Gemini 4 Hydrogen व 3.8 Flash — पढ़ाई, फ़ोटो/हैंडराइटिंग, डायग्राम और PDF के लिए सबसे बढ़िया।",
                 onGetKey = { onOpenKeyWebsite("https://aistudio.google.com/apikey") }
+            )
+
+            // 4. Cloudflare Workers AI
+            SuggestedApiProviderCard(
+                rank = "4",
+                name = "Cloudflare Workers AI",
+                badge = "DIAGRAMS · FREE",
+                accent = FocusPalette.Cyan,
+                icon = Icons.Default.AutoAwesome,
+                descEn = "10,000 free Neurons/day for Llama 4 Scout Vision, Qwen 3.8 & custom 2D study diagrams (≤720p).",
+                descHi = "रोज़ 10,000 फ्री Neurons — चैट, विज़न और 2D स्टडी डायग्राम (≤720p) के लिए बढ़िया विकल्प।",
+                onGetKey = { onOpenKeyWebsite("https://dash.cloudflare.com/") }
             )
 
             // Info Card: API Key Required

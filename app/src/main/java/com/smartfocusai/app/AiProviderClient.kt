@@ -60,9 +60,16 @@ internal val GURU_PROVIDERS = listOf(
     GuruProvider(
         id = "gemini",
         name = "Google Gemini",
-        defaultModel = "gemini-2.5-flash",
+        defaultModel = "gemini-4-hydrogen",
         website = "https://aistudio.google.com/apikey",
-        suggestedModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
+        suggestedModels = listOf(
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite"
+        )
     ),
     GuruProvider(
         id = "groq",
@@ -72,7 +79,7 @@ internal val GURU_PROVIDERS = listOf(
         suggestedModels = listOf(
             "llama-3.3-70b-versatile",
             "qwen/qwen3.8-27b",
-            "qwen/qwen3-32b",
+            "openai/gpt-oss-120b",
             "openai/gpt-oss-20b",
             "llama-3.1-8b-instant"
         )
@@ -80,16 +87,26 @@ internal val GURU_PROVIDERS = listOf(
     GuruProvider(
         id = "cerebras",
         name = "Cerebras (Ultra Fast)",
-        defaultModel = "llama-3.3-70b",
+        defaultModel = "gpt-oss-120b",
         website = "https://cloud.cerebras.ai/",
-        suggestedModels = listOf("llama-3.3-70b", "qwen-3-32b", "llama3.1-8b")
+        suggestedModels = listOf(
+            "gpt-oss-120b",
+            "qwen-3.8-27b"
+        )
     ),
     GuruProvider(
         id = "mistral",
         name = "Mistral AI",
         defaultModel = "mistral-small-latest",
         website = "https://console.mistral.ai/api-keys",
-        suggestedModels = listOf("mistral-small-latest", "mistral-medium-latest", "open-mistral-nemo")
+        suggestedModels = listOf(
+            "mistral-small-latest",
+            "mistral-large-latest",
+            "mistral-medium-latest",
+            "ministral-14b-latest",
+            "ministral-8b-latest",
+            "ministral-3b-latest"
+        )
     ),
     GuruProvider(
         id = "cloudflare",
@@ -99,9 +116,12 @@ internal val GURU_PROVIDERS = listOf(
         defaultUrl = "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1/chat/completions",
         suggestedModels = listOf(
             "@cf/meta/llama-4-scout-17b-16e-instruct",
+            "@cf/qwen/qwen3.8-27b",
             "@cf/openai/gpt-oss-20b",
             "@cf/openai/gpt-oss-120b",
-            "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+            "@cf/zai-org/glm-4.7-flash",
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/meta/llama-3.2-11b-vision-instruct"
         )
     ),
     GuruProvider(
@@ -113,17 +133,30 @@ internal val GURU_PROVIDERS = listOf(
             "nvidia/nemotron-3.5-super-vl:free",
             "google/gemma-4-31b-it:free",
             "google/gemma-4-26b-a4b-it:free",
-            "dots-studio/dots-3-note-preview:free",
+            "recursive/flint-v1.1:free",
             "particle-ai/particle-1:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "baidu/ernie-5.5-flash-preview:free",
+            "inclusionai/ling-3.2-flash:free",
+            "dots-studio/dots-3-note-preview:free",
             "openrouter/free"
         )
     ),
     GuruProvider(
         id = "openai",
         name = "OpenAI / ChatGPT",
-        defaultModel = "gpt-4o-mini",
+        defaultModel = "gpt-6-luna",
         website = "https://platform.openai.com/api-keys",
-        suggestedModels = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o")
+        suggestedModels = listOf(
+            "gpt-6-luna",
+            "gpt-6.1-terra",
+            "gpt-6.2-sol",
+            "gpt-5.4-mini",
+            "gpt-4.1-mini",
+            "gpt-4o-mini"
+        )
     )
 )
 
@@ -518,7 +551,8 @@ internal fun requestAiProvider(
             GuruIntentRouter.isSlidesExportRequest(lastUserText)
         val isReasoning = AiAutoModelRouter.isReasoningModel(cleanModel)
         val maxTokens = when {
-            isGemini -> 8_192
+            isGemini && isDeepRequest -> 16_384
+            isGemini -> 12_288
             isReasoning && isDeepRequest -> 12_288
             isReasoning -> 8_192
             isDeepRequest -> 7_500
@@ -707,7 +741,7 @@ internal fun buildGeminiRequest(
     systemPrompt: String,
     recentMessages: List<GuruChatMessage>,
     docBudgets: Map<Int, Int>,
-    maxOutputTokens: Int = 8_192
+    maxOutputTokens: Int = 16_384
 ): JSONObject {
     val contents = JSONArray()
     recentMessages.forEachIndexed { idx, message ->
@@ -760,7 +794,7 @@ internal fun buildGeminiRequest(
     }
 
     val hasAnyInlineImage = recentMessages.any { it.isUser && it.allImagePaths.isNotEmpty() }
-    val genConfig = JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 8_192))
+    val genConfig = JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 16_384))
     if (hasAnyInlineImage) {
         genConfig.put("mediaResolution", "MEDIA_RESOLUTION_HIGH")
     }
