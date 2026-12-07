@@ -853,7 +853,9 @@ fun AiTutorPage(
                                                         if (vm.currentChatId.isBlank()) vm.createNewChat() else vm.screen = "chat"
                                                         MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
                                                         FocusSessionStore.markAllowedExternalLaunch()
-                                                        photoLauncher.launch("image/*")
+                                                        photoLauncher.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
                                                     },
                                                     modifier = Modifier.size(34.dp)
                                                 ) {
@@ -2976,11 +2978,11 @@ fun AiTutorPage(
 
                         val isUsingFreeRoute = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT || availableProviders.isEmpty()
                         val engineLabel = if (isUsingFreeRoute) {
-                            when {
-                                vm.multiStyleEnabled && vm.multiStyleSelection.size >= 2 -> "Auto-Mix · Free"
-                                vm.selectedPersona == AiPersonaStyle.GEMINI -> "Gemini Style · Free"
-                                vm.selectedPersona == AiPersonaStyle.CHATGPT -> "ChatGPT Style · Free"
-                                else -> "Smart Tutor · Free"
+                            when (vm.selectedPersona) {
+                                AiPersonaStyle.GEMINI -> "Gemini Style · Free"
+                                AiPersonaStyle.CHATGPT -> "ChatGPT Style · Free"
+                                AiPersonaStyle.GOOGLE_DIRECT -> "Google Direct · Free"
+                                AiPersonaStyle.SMART_TUTOR -> "Smart Tutor · Free"
                             }
                         } else {
                             "${activeProvider.name.substringBefore(" (")} · API"

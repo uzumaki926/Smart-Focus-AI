@@ -448,7 +448,7 @@ internal fun AssistantMessageBubble(
             )
             if (message.text.length >= 120) {
                 val deckLabel = remember(message.text) {
-                    val quizCount = GuruStudyDeckParser.parseMcqQuiz(message.text).size
+                    val quizCount = GuruStudyDeckParser.parseMcqs(message.text).size
                     val cardCount = GuruStudyDeckParser.parseFlashcards(message.text).size
                     when {
                         quizCount > 0 -> "Quiz ($quizCount)"
