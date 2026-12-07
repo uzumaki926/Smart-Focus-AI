@@ -366,6 +366,7 @@ class MainActivity : ComponentActivity() {
         cancelPauseLock()
         cancelSnapBacks()
         FocusSessionStore.clearAllowedExternalSession()
+        AppBlockerService.notifyMainActivityForeground(applicationContext)
         // Wait briefly for our Compose frame to draw before lifting the overlay — zero flash!
         FocusOverlayLockManager.hideAfterActivityDrawn(applicationContext, delayMs = 110L)
 
@@ -812,8 +813,7 @@ fun SmartFocusApp(
                     AppConsentPrefs.markPrivacyPolicyAccepted(prefs)
                     privacyAccepted = true
                     val hasOverlayNow = AccessibilityHelper.hasOverlayPermission(context)
-                    val hasAccessibilityNow = AccessibilityHelper.isEnabled(context)
-                    if (hasOverlayNow && hasAccessibilityNow) {
+                    if (hasOverlayNow) {
                         AppConsentPrefs.markPermissionsOnboardingSeen(prefs)
                         permissionsOnboardingDone = true
                     } else {

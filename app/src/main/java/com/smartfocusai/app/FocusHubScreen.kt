@@ -377,9 +377,9 @@ internal fun FocusHubPage(
 
     fun requestStartFocus() {
         val a11yNow = AccessibilityHelper.isEnabled(context)
-        val overlayNow = AccessibilityHelper.hasOverlayPermission(context)
         shieldEnabled = a11yNow
-        if (overlayNow || a11yNow) {
+        if (a11yNow) {
+            AppBlockerService.notifyMainActivityForeground(context)
             startFocusSession(withBlocking = true)
         } else {
             pendingStartAfterPermission = true
@@ -444,20 +444,19 @@ internal fun FocusHubPage(
         overlayEnabled = overlayNow
         usageAccessEnabled = usageNow
         isScreenPinned = MainActivity.isScreenPinned(context)
-        if ((overlayNow || enabledNow) && snapshot.isActive && !snapshot.blockingEnabled) {
+        if (enabledNow && snapshot.isActive && !snapshot.blockingEnabled) {
             FocusSessionStore.enableBlockingForActiveSession(context, blockedEstimatedCount)
         }
         syncFromStore()
-        if ((overlayNow || enabledNow) && pendingStartAfterPermission && subScreen == FocusSubScreen.A11Y_INTRO) {
-            if (enabledNow || (overlayNow && usageNow)) {
-                if (snapshot.isActive && snapshot.isPaused) {
-                    FocusTimerService.resume(context)
-                    pendingStartAfterPermission = false
-                    subScreen = FocusSubScreen.TIMER
-                    syncFromStore()
-                } else {
-                    startFocusSession(withBlocking = true)
-                }
+        if (enabledNow && pendingStartAfterPermission && subScreen == FocusSubScreen.A11Y_INTRO) {
+            AppBlockerService.notifyMainActivityForeground(context)
+            if (snapshot.isActive && snapshot.isPaused) {
+                FocusTimerService.resume(context)
+                pendingStartAfterPermission = false
+                subScreen = FocusSubScreen.TIMER
+                syncFromStore()
+            } else {
+                startFocusSession(withBlocking = true)
             }
         }
     }
@@ -512,7 +511,8 @@ internal fun FocusHubPage(
                         shieldEnabled = enabledNow
                         overlayEnabled = overlayNow
                         usageAccessEnabled = usageNow
-                        if (overlayNow || enabledNow) {
+                        if (enabledNow) {
+                            AppBlockerService.notifyMainActivityForeground(context)
                             if (snapshot.isActive && !snapshot.blockingEnabled) {
                                 FocusSessionStore.enableBlockingForActiveSession(context, blockedEstimatedCount)
                             }
@@ -528,9 +528,11 @@ internal fun FocusHubPage(
                             } else {
                                 subScreen = FocusSubScreen.TIMER
                             }
+                        } else if (!pendingStartAfterPermission && overlayNow) {
+                            subScreen = FocusSubScreen.TIMER
                         } else {
                             permissionWarning =
-                                "Allow “Display over other apps” (Step 1 — 1 tap, no restriction) OR Accessibility Shield so Home & Recents stay locked."
+                                "Please enable Accessibility Service (Smart Focus AI App Shield) to start shielded focus — or tap “Continue without app blocking” below."
                         }
                     },
                     onStartTimerOnly = {
@@ -975,14 +977,11 @@ internal fun FocusHubPage(
                                                 syncFromStore()
                                             }
                                             isPaused -> {
+                                                // Resume directly without ever sending the user back to the
+                                                // Accessibility / Display Over Other Apps setup screen!
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                if (!snapshot.blockingEnabled || AccessibilityHelper.isEnabled(context)) {
-                                                    FocusTimerService.resume(context)
-                                                    syncFromStore()
-                                                } else {
-                                                    pendingStartAfterPermission = true
-                                                    navigateTo(FocusSubScreen.A11Y_INTRO)
-                                                }
+                                                FocusTimerService.resume(context)
+                                                syncFromStore()
                                             }
                                         }
                                     },

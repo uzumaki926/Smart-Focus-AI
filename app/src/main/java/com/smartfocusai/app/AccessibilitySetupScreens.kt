@@ -113,7 +113,64 @@ internal fun AccessibilityIntroView(
         val setupCtx = androidx.compose.ui.platform.LocalContext.current
         val hasOverlayNow = AccessibilityHelper.hasOverlayPermission(setupCtx)
         val hasUsageNow = DigitalWellbeingUsage.hasUsageAccess(setupCtx)
-        val hasAnyLockNow = hasOverlayNow || isAlreadyEnabled
+        val canFinishSetup = if (startedFromStartButton) isAlreadyEnabled else (hasOverlayNow || isAlreadyEnabled)
+
+        // When launched directly from the Focus Timer Start button, show a clear top prompt for
+        // Accessibility permission right away (auto-disables when app is cleared from Recents).
+        if (startedFromStartButton && !isAlreadyEnabled) {
+            Surface(
+                color = FocusPalette.Coral.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.5.dp, FocusPalette.Coral.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(15.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = FocusPalette.Coral,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Enable Accessibility to Start Timer",
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Timer shuru karne ke liye Accessibility Shield ON karein. App ko Recents se hatane par ye permission apne-aap OFF ho jaati hai.",
+                                color = FocusPalette.TextSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onContinueToSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FocusPalette.Coral,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Open Accessibility Settings", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    }
+                }
+            }
+        }
 
         // Step 1 (BEST & 1-TAP — NEVER blocked by Android 13-15 sideload Restricted Settings!)
         Surface(
@@ -230,7 +287,7 @@ internal fun AccessibilityIntroView(
             }
         }
 
-        if (hasAnyLockNow) {
+        if (canFinishSetup) {
             Button(
                 onClick = onVerifyNow,
                 modifier = Modifier
@@ -310,7 +367,7 @@ internal fun AccessibilityIntroView(
         }
 
         Text(
-            text = "STEP 3 · EXTRA FAST ACCESSIBILITY SHIELD (OPTIONAL)",
+            text = "ACCESSIBILITY SHIELD · AUTO-DISABLES ON RECENTS CLEAR",
             color = FocusPalette.TextMuted,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,

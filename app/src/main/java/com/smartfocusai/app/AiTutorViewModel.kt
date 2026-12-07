@@ -25,6 +25,8 @@ private const val GURU_TAVILY_KEY = "tavily_search_api_key"
 private const val GURU_PROVIDERS_KEY = "multi_ai_providers"
 private const val GURU_SELECTED_KEY = "selected_ai_provider"
 private const val GURU_AUTO_MODEL_MIGRATED_KEY = "auto_model_migrated_v1"
+private const val GURU_IMAGE_API_KEY = "dedicated_image_api_key"
+private const val GURU_IMAGE_CF_ACCOUNT_KEY = "dedicated_image_cf_account_id"
 internal const val MAX_CHAT_ATTACHED_IMAGES = 6
 
 class AiTutorViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,6 +43,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var savedTavilyKey by mutableStateOf("")
         private set
+    var savedImageApiKey by mutableStateOf("")
+        private set
+    var savedImageCfAccountId by mutableStateOf("")
+        private set
 
     // Editable draft values in Settings UI
     val draftKeys = mutableStateMapOf<String, String>()
@@ -48,6 +54,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var draftCustomName by mutableStateOf("Custom AI")
     var draftCustomUrl by mutableStateOf("")
     var draftTavilyKey by mutableStateOf("")
+    var draftImageApiKey by mutableStateOf("")
+    var draftImageCfAccountId by mutableStateOf("")
 
     var selectedProviderId by mutableStateOf(
         metaPrefs.getString(GURU_SELECTED_KEY, "gemini") ?: "gemini"
@@ -118,9 +126,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
         private set
     var createPdfMode by mutableStateOf(false)
-    var chatRouteMode by mutableStateOf(InAppAiPrefs.getChatRouteMode(appCtx))
-        private set
-    var selectedPersona by mutableStateOf(InAppAiPrefs.getSelectedPersona(appCtx))
+    var createImageMode by mutableStateOf(false)
+    var chatRouteMode by mutableStateOf(AiChatRouteMode.API_ONLY)
         private set
     var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
         private set
@@ -145,6 +152,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     val providerTestResults = mutableStateMapOf<String, String>()
     val providerTesting = mutableStateMapOf<String, Boolean>()
     var tavilyStatusMessage by mutableStateOf("")
+    var imageKeyStatusMessage by mutableStateOf("")
 
     init {
         loadSavedProviderConfigs()
@@ -248,12 +256,25 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             appCtx,
             GURU_LEGACY_GEMINI_KEY,
             GURU_PROVIDERS_KEY,
-            GURU_TAVILY_KEY
+            GURU_TAVILY_KEY,
+            GURU_IMAGE_API_KEY,
+            GURU_IMAGE_CF_ACCOUNT_KEY
         )
 
         val tavily = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_TAVILY_KEY))
         savedTavilyKey = tavily
         draftTavilyKey = tavily
+
+        val imgKey = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_IMAGE_API_KEY))
+        val imgCfAcc = SecurePrefs.getString(appCtx, GURU_IMAGE_CF_ACCOUNT_KEY).trim()
+        savedImageApiKey = imgKey
+        draftImageApiKey = imgKey
+        savedImageCfAccountId = imgCfAcc
+        draftImageCfAccountId = imgCfAcc
+
+        // Always enforce API Key Only routing (built-in keyless AI engines removed)
+        chatRouteMode = AiChatRouteMode.API_ONLY
+        InAppAiPrefs.setChatRouteMode(appCtx, AiChatRouteMode.API_ONLY)
     }
 
     private fun persistEncryptedConfigs() {
@@ -281,7 +302,56 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         SecurePrefs.putString(appCtx, GURU_PROVIDERS_KEY, json.toString())
         SecurePrefs.putString(appCtx, GURU_TAVILY_KEY, savedTavilyKey)
+        SecurePrefs.putString(appCtx, GURU_IMAGE_API_KEY, savedImageApiKey)
+        SecurePrefs.putString(appCtx, GURU_IMAGE_CF_ACCOUNT_KEY, savedImageCfAccountId.trim())
         metaPrefs.edit().putString(GURU_SELECTED_KEY, selectedProviderId).apply()
+    }
+
+    fun hasAnyImageGenApiKey(): Boolean =
+        GuruApiImageGenerator.hasAnyImageCapableApiKey(
+            dedicatedImageKey = savedImageApiKey,
+            dedicatedCfAccountId = savedImageCfAccountId,
+            savedKeys = savedKeys.toMap(),
+            savedChatCfAccountId = savedCloudflareAccountId
+        )
+
+    fun saveDedicatedImageApiKey(): Boolean {
+        val cleanKey = normalizeSecretKey(draftImageApiKey)
+        val cleanAcc = draftImageCfAccountId.trim()
+        if (cleanKey.isBlank()) {
+            if (savedImageApiKey.isNotBlank()) {
+                savedImageApiKey = ""
+                savedImageCfAccountId = ""
+                persistEncryptedConfigs()
+                imageKeyStatusMessage = "Removed dedicated Image API key."
+            }
+            return true
+        }
+        val parsed = GuruApiImageGenerator.parseDedicatedImageApiConfig(cleanKey, cleanAcc)
+        if (parsed == null) {
+            imageKeyStatusMessage = "Please enter a valid Image API key."
+            return false
+        }
+        if (parsed.needsAccountId) {
+            imageKeyStatusMessage = "Cloudflare Workers AI token needs your Account ID (or paste accountId:token)."
+            return false
+        }
+        savedImageApiKey = cleanKey
+        savedImageCfAccountId = parsed.accountId
+        draftImageApiKey = cleanKey
+        draftImageCfAccountId = parsed.accountId
+        persistEncryptedConfigs()
+        imageKeyStatusMessage = "Saved ${parsed.provider.displayName} key (${parsed.provider.autoModelSummary})."
+        return true
+    }
+
+    fun removeDedicatedImageApiKey() {
+        savedImageApiKey = ""
+        savedImageCfAccountId = ""
+        draftImageApiKey = ""
+        draftImageCfAccountId = ""
+        persistEncryptedConfigs()
+        imageKeyStatusMessage = "Removed dedicated Image API key."
     }
 
     fun allProviders(): List<GuruProvider> =
@@ -313,25 +383,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         clearStatusNotice()
     }
 
-    /** Switches BOTH provider & route mode when user picks a provider from the in-chat top bar dropdown. */
+    /** Switches active API key provider from the in-chat top bar dropdown. */
     fun selectApiProviderFromChatBar(providerId: String) {
         if (!isProviderSavedConnected(providerId)) return
         selectedProviderId = providerId
         metaPrefs.edit().putString(GURU_SELECTED_KEY, providerId).apply()
-        if (chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT) {
-            chatRouteMode = AiChatRouteMode.API_WITH_DIRECT_FALLBACK
-            InAppAiPrefs.setChatRouteMode(appCtx, chatRouteMode)
-        }
         val pName = allProviders().firstOrNull { it.id == providerId }?.name ?: providerId
-        setInfoNotice("Switched chat engine to $pName (API key).")
-    }
-
-    /** Switches straight back to Built-in Free AI from the in-chat top bar dropdown. */
-    fun selectFreeAiFromChatBar() {
-        chatRouteMode = AiChatRouteMode.GOOGLE_DIRECT
-        InAppAiPrefs.setChatRouteMode(appCtx, chatRouteMode)
-        val (_, label) = resolveActivePersonaAndLabel()
-        setInfoNotice("Switched chat engine to ${label ?: "Smart Tutor"} (Free in-app AI).")
+        setInfoNotice("Switched to $pName (API Key).")
     }
 
     /** Formats an entire chat conversation as clean plain text for 1-tap Copy / Share. */
@@ -391,7 +449,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             draftCloudflareAccountId = savedCloudflareAccountId
         }
 
-        val hadNoConnectedProvider = availableProviders().isEmpty()
         savedKeys[provider.id] = key
         savedModels[provider.id] = model
         draftKeys[provider.id] = key
@@ -400,19 +457,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (!isProviderSavedConnected(selectedProviderId)) {
             selectedProviderId = provider.id
         }
-        var autoActivated = false
-        if (hadNoConnectedProvider && chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT) {
-            selectedProviderId = provider.id
-            chatRouteMode = AiChatRouteMode.API_WITH_DIRECT_FALLBACK
-            InAppAiPrefs.setChatRouteMode(appCtx, chatRouteMode)
-            autoActivated = true
-        }
+        chatRouteMode = AiChatRouteMode.API_ONLY
+        InAppAiPrefs.setChatRouteMode(appCtx, AiChatRouteMode.API_ONLY)
         persistEncryptedConfigs()
-        providerTestResults[provider.id] = if (autoActivated) {
-            "Saved & activated for chat (with Free AI backup)."
-        } else {
-            "Saved securely on device."
-        }
+        providerTestResults[provider.id] = "Saved securely on device."
         return true
     }
 
@@ -439,6 +487,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     fun finishSettings(): Boolean {
         saveTavilyKey()
+        val imgDraftChanged = normalizeSecretKey(draftImageApiKey) != savedImageApiKey ||
+            draftImageCfAccountId.trim() != savedImageCfAccountId
+        if (imgDraftChanged && normalizeSecretKey(draftImageApiKey).isNotBlank()) {
+            if (!saveDedicatedImageApiKey()) {
+                setErrorNotice(imageKeyStatusMessage)
+                return false
+            }
+        }
         // Validate and persist any provider where the user entered a draft key
         allProviders().forEach { provider ->
             val draft = normalizeSecretKey(draftKeys[provider.id].orEmpty())
@@ -1150,6 +1206,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val lastAssistantMsg = baseMessagesPreview.lastOrNull { !it.isUser && it.text.isNotBlank() }
 
         val pdfModeActive = createPdfMode
+        val imageModeActive = createImageMode
         val emptyQuickPdf = question.isEmpty() && !hasAttachment && pdfModeActive && lastAssistantMsg != null
 
         if (question.isEmpty() && !hasAttachment && !emptyQuickPdf) return
@@ -1163,39 +1220,34 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
             lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
 
-        val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        val routeMode = chatRouteMode
-        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) {
-            resolveMatchingConnectedApiProviderId(selectedPersona)
-        } else null
-        val recentHistoryImages = collectRecentActiveImagePaths(baseMessagesPreview, windowSize = 5)
-        val hasRecentOrCurrentImage = hasImages || recentHistoryImages.isNotEmpty()
-        // If user is in Built-in Free AI mode with a photo, prefer a connected vision API key when available
-        // (for sharp math/diagram understanding), otherwise run offline ML Kit OCR + Built-in Free AI seamlessly!
-        val autoVisionProviderForFreeMode = if (
-            routeMode == AiChatRouteMode.GOOGLE_DIRECT &&
-            lockedPersonaProviderId == null &&
-            hasRecentOrCurrentImage
-        ) {
-            findBestConnectedVisionProvider(preferredId = selectedProviderId)
-        } else null
-        val effectiveProvider = when {
-            lockedPersonaProviderId != null ->
-                allProviders().firstOrNull { it.id == lockedPersonaProviderId } ?: provider
-            autoVisionProviderForFreeMode != null -> autoVisionProviderForFreeMode
-            else -> provider
-        }
-        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
-        val canUseDirectGoogle = routeMode == AiChatRouteMode.GOOGLE_DIRECT ||
-            (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
-        val useDirectGoogleChat = (routeMode == AiChatRouteMode.GOOGLE_DIRECT && lockedPersonaProviderId == null && autoVisionProviderForFreeMode == null) ||
-            (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
-        if (!isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canUseDirectGoogle) {
+        // Direct API-key-only AI Image Generation (toggle button or explicit prompt)
+        val wantsImageGen = !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf && !pdfModeActive &&
+            effectiveQuestion.isNotBlank() &&
+            (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
+
+        if (wantsImageGen && !hasAnyImageGenApiKey()) {
             setErrorNotice(
-                if (hasImages) {
-                    "API Key Only mode active — Settings me API key connect karein ya Built-in Free AI (offline OCR) mode chunein."
-                } else {
-                    "API Key Only mode active — Settings me API key add karein ya Built-in Free AI choose karein."
+                "Image generation ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
+            )
+            screen = "settings"
+            return
+        }
+
+        val savedProv = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
+            ?: availableProviders().firstOrNull()
+        val effectiveProvider = savedProv
+            ?: (allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first())
+        if (savedProv != null && selectedProviderId != savedProv.id) {
+            selectedProviderId = savedProv.id
+        }
+        val recentHistoryImages = collectRecentActiveImagePaths(baseMessagesPreview, windowSize = 5)
+        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
+        if (!isWholeChatPdf && !isPrevAnswerPdf && !wantsImageGen && !providerConnected) {
+            setErrorNotice(
+                when {
+                    hasImages -> "Photo reading ke liye Settings me apni API key add karein (OpenRouter, Gemini, Groq, Cloudflare, Mistral ya OpenAI)."
+                    !docText.isNullOrBlank() -> "Document reading ke liye Settings me apni API key add karein."
+                    else -> "API Key required — Settings me apni API key connect karein (OpenRouter, Gemini, Groq, Cloudflare, Mistral, Cerebras ya OpenAI)."
                 }
             )
             screen = "settings"
@@ -1283,8 +1335,77 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         selectedDocumentText = null
         editingMessageIndex = null
         createPdfMode = false
+        createImageMode = false
         loading = true
         clearStatusNotice()
+
+        if (wantsImageGen) {
+            val cleanImgPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
+            val prefProvId = selectedProviderId
+            val dedKey = savedImageApiKey
+            val dedCfAcc = savedImageCfAccountId
+            val keysSnapshot = savedKeys.toMap()
+            val chatCfAcc = savedCloudflareAccountId
+            val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+            activeCancelFlag = cancelFlag
+            activeGenerationChatId = targetChatId
+            streamingReplyText = ""
+            loadingStage = "Generating HD image via your API key..."
+            activeGenerationJob = viewModelScope.launch {
+                try {
+                    val imgRes = withContext(Dispatchers.IO) {
+                        GuruApiImageGenerator.generate(
+                            context = appCtx,
+                            prompt = cleanImgPrompt,
+                            preferredProviderId = prefProvId,
+                            dedicatedImageKey = dedKey,
+                            dedicatedCfAccountId = dedCfAcc,
+                            savedKeys = keysSnapshot,
+                            savedChatCfAccountId = chatCfAcc,
+                            isCancelled = { cancelFlag.get() }
+                        )
+                    }
+                    if (cancelFlag.get()) return@launch
+                    val latestChat = chats.firstOrNull { it.id == targetChatId }
+                    if (imgRes.isSuccess && latestChat != null) {
+                        val gen = imgRes.getOrThrow()
+                        val caption = gen.revisedPrompt.takeIf { it.isNotBlank() }
+                            ?: "Generated image for: **${cleanImgPrompt.take(180)}**"
+                        val finalChat = latestChat.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latestChat.messages + GuruChatMessage(
+                                text = caption,
+                                isUser = false,
+                                imagePath = gen.localPath,
+                                imageMimeType = "image/jpeg",
+                                isGeneratedImage = true,
+                                imageEngineLabel = gen.engineLabel,
+                                imagePromptUsed = cleanImgPrompt
+                            )
+                        )
+                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                        setInfoNotice("Image generated via ${gen.engineLabel}.")
+                    } else {
+                        setErrorNotice(
+                            "Image generation failed: ${imgRes.exceptionOrNull()?.message ?: "Unknown error"}"
+                        )
+                    }
+                } catch (e: Exception) {
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice("Image generation failed: ${e.message ?: "Unknown error"}")
+                    }
+                } finally {
+                    if (!cancelFlag.get()) {
+                        streamingReplyText = ""
+                        activeGenerationChatId = ""
+                        activeGenerationJob = null
+                        loading = false
+                        loadingStage = "Thinking..."
+                    }
+                }
+            }
+            return
+        }
 
         if (isWholeChatPdf || isPrevAnswerPdf) {
             loadingStage = "Creating PDF..."
@@ -1347,95 +1468,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val activeImagePaths = collectRecentActiveImagePaths(updatedMessages, windowSize = 6)
 
-        // Built-in Free In-App AI route (zero API key, supports photos via offline ML Kit OCR!)
-        if (useDirectGoogleChat) {
-            val (_, activeStageLabel) = resolveActivePersonaAndLabel()
-            val stageName = activeStageLabel ?: "Smart Tutor"
-            loadingStage = when {
-                hasImages -> "Reading photo text offline (OCR)..."
-                wantsVideos -> "Finding verified study videos..."
-                shouldAutoWeb -> "$stageName · searching web..."
-                else -> "$stageName is thinking..."
-            }
-            val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-            activeCancelFlag = cancelFlag
-            activeGenerationChatId = targetChatId
-            streamingReplyText = ""
-            activeGenerationJob = viewModelScope.launch {
-                try {
-                    val (ocrDocName, ocrDocText, ocrNotice, ocrEmptyError) = prepareDirectTurnDocWithOcr(
-                        baseDocName = effectiveDocName,
-                        baseDocText = effectiveDocText,
-                        activeImagePaths = if (hasImages) imagePaths else collectRecentActiveImagePaths(updatedMessages, windowSize = 4),
-                        currentTurnHasImages = hasImages,
-                        cancelFlag = cancelFlag
-                    )
-                    if (cancelFlag.get()) return@launch
-                    if (ocrEmptyError != null) {
-                        setErrorNotice(ocrEmptyError)
-                        return@launch
-                    }
-                    if (hasImages) {
-                        loadingStage = "$stageName is solving from photo..."
-                    }
-                    val directOutcome = executeDirectGoogleTurn(
-                        conversation = updatedMessages,
-                        userQuestion = effectiveQuestion.ifBlank { "Solve / explain the questions in this photo step-by-step." },
-                        tavilyKey = tavilyKeyCopy,
-                        titleHint = chatTitleHint,
-                        runLiveSearch = shouldAutoWeb && ocrDocText.isNullOrBlank(),
-                        fetchRealImages = shouldAttachWebImages && !hasImages,
-                        wantsVideos = wantsVideos,
-                        wantsPdf = wantsPdf,
-                        wantsSlides = wantsSlides,
-                        docName = ocrDocName,
-                        docText = ocrDocText,
-                        cancelFlag = cancelFlag
-                    )
-                    if (cancelFlag.get()) return@launch
-
-                    val latestChat = chats.firstOrNull { it.id == targetChatId }
-                    if (directOutcome.isSuccess && latestChat != null) {
-                        val baseReply = directOutcome.getOrThrow().first
-                        val enrichedReply = if (hiddenWebSrcs.isNotEmpty() || hiddenWebVids.isNotEmpty()) {
-                            baseReply.copy(
-                                webSources = (baseReply.webSources + hiddenWebSrcs).distinctBy { it.url },
-                                webVideos = (baseReply.webVideos + hiddenWebVids).distinctBy { it.url }
-                            )
-                        } else baseReply
-                        val finalChat = latestChat.copy(
-                            updatedAt = System.currentTimeMillis(),
-                            messages = latestChat.messages + enrichedReply
-                        )
-                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                        if (!ocrNotice.isNullOrBlank()) {
-                            setInfoNotice(ocrNotice)
-                        } else {
-                            clearStatusNotice()
-                        }
-                    } else {
-                        setErrorNotice(
-                            directOutcome.exceptionOrNull()?.message
-                                ?: "Could not reach AI right now. Internet check karke retry karein."
-                        )
-                    }
-                } catch (e: Exception) {
-                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
-                        setErrorNotice(e.message ?: "Could not reach AI right now. Please retry.")
-                    }
-                } finally {
-                    if (!cancelFlag.get()) {
-                        streamingReplyText = ""
-                        activeGenerationChatId = ""
-                        activeGenerationJob = null
-                        loading = false
-                        loadingStage = "Thinking..."
-                    }
-                }
-            }
-            return
-        }
-
         loadingStage = when {
             hasImages -> "${effectiveProvider.name} · reading photo..."
             wantsVideos -> "Finding verified study videos..."
@@ -1482,80 +1514,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         messages = latestChat.messages + enriched
                     )
                     updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                    val combinedNotice = when {
-                        autoVisionProviderForFreeMode != null && !routingNotice.isNullOrBlank() -> routingNotice
-                        autoVisionProviderForFreeMode != null -> "Photo read via connected ${effectiveProvider.name} Vision."
-                        else -> routingNotice
-                    }
-                    if (!combinedNotice.isNullOrBlank()) {
-                        setInfoNotice(combinedNotice)
+                    if (!routingNotice.isNullOrBlank()) {
+                        setInfoNotice(routingNotice)
                     } else {
                         clearStatusNotice()
                     }
                 } else if (outcome.isFailure) {
                     val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
-                    val canFallbackToFree = routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK ||
-                        autoVisionProviderForFreeMode != null
-                    var backedUp = false
-                    var backupNotice = "API key limit/error — answered seamlessly via Free AI backup."
-                    if (canFallbackToFree) {
-                        streamingReplyText = ""
-                        val (ocrDocName, ocrDocText, _, ocrEmptyErr) = if (activeImagePaths.isNotEmpty()) {
-                            loadingStage = "API busy — reading photo offline (OCR)..."
-                            prepareDirectTurnDocWithOcr(
-                                baseDocName = effectiveDocName,
-                                baseDocText = effectiveDocText,
-                                activeImagePaths = activeImagePaths,
-                                currentTurnHasImages = hasImages,
-                                cancelFlag = cancelFlag
-                            )
-                        } else {
-                            OcrTurnPrep(effectiveDocName, effectiveDocText, null, null)
-                        }
-                        if (cancelFlag.get()) return@launch
-                        if (ocrEmptyErr == null) {
-                            loadingStage = "API busy — answering via Built-in Free AI..."
-                            val directRes = executeDirectGoogleTurn(
-                                conversation = updatedMessages,
-                                userQuestion = effectiveQuestion.ifBlank { "Solve / explain this photo step-by-step." },
-                                tavilyKey = tavilyKeyCopy,
-                                titleHint = chatTitleHint,
-                                runLiveSearch = shouldAutoWeb && activeImagePaths.isEmpty(),
-                                fetchRealImages = shouldAttachWebImages && !hasImages,
-                                wantsVideos = wantsVideos,
-                                wantsPdf = wantsPdf,
-                                wantsSlides = wantsSlides,
-                                docName = ocrDocName,
-                                docText = ocrDocText,
-                                cancelFlag = cancelFlag
-                            )
-                            if (cancelFlag.get()) return@launch
-                            val fresh = chats.firstOrNull { it.id == targetChatId }
-                            if (directRes.isSuccess && fresh != null) {
-                                val baseReply = directRes.getOrThrow().first
-                                val enrichedReply = if (hiddenWebSrcs.isNotEmpty() || hiddenWebVids.isNotEmpty()) {
-                                    baseReply.copy(
-                                        webSources = (baseReply.webSources + hiddenWebSrcs).distinctBy { it.url },
-                                        webVideos = (baseReply.webVideos + hiddenWebVids).distinctBy { it.url }
-                                    )
-                                } else baseReply
-                                val finalChat = fresh.copy(
-                                    updatedAt = System.currentTimeMillis(),
-                                    messages = fresh.messages + enrichedReply
-                                )
-                                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                                backedUp = true
-                                if (activeImagePaths.isNotEmpty()) {
-                                    backupNotice = "API busy/unavailable — photo offline OCR + Free AI se solve kiya."
-                                }
-                            }
-                        }
-                    }
-                    if (backedUp) {
-                        setInfoNotice(backupNotice)
-                    } else {
-                        setErrorNotice("Failed to get response: $errMsg")
-                    }
+                    setErrorNotice("Failed to get response: $errMsg")
                 }
             } finally {
                 if (!cancelFlag.get()) {
@@ -1567,48 +1533,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-    }
-
-    fun updateChatRouteMode(mode: AiChatRouteMode) {
-        chatRouteMode = mode
-        InAppAiPrefs.setChatRouteMode(appCtx, mode)
-    }
-
-    /**
-     * When the user selects Gemini or ChatGPT style, uses their saved official API provider if
-     * connected — otherwise uses the built-in keyless in-app AI engine with that exact personality.
-     */
-    fun resolveMatchingConnectedApiProviderId(persona: AiPersonaStyle): String? {
-        return when (persona) {
-            AiPersonaStyle.GEMINI -> if (isProviderSavedConnected("gemini")) "gemini" else null
-            AiPersonaStyle.CHATGPT -> if (isProviderSavedConnected("openai")) "openai" else null
-            else -> null
-        }
-    }
-
-    /** Returns the active in-app AI persona & clean consistent engine label for replies. */
-    fun resolveActivePersonaAndLabel(): Pair<AiPersonaStyle, String?> {
-        return when (chatRouteMode) {
-            AiChatRouteMode.GOOGLE_DIRECT -> when (selectedPersona) {
-                AiPersonaStyle.GEMINI -> AiPersonaStyle.GEMINI to "Gemini Style"
-                AiPersonaStyle.CHATGPT -> AiPersonaStyle.CHATGPT to "ChatGPT Style"
-                AiPersonaStyle.GOOGLE_DIRECT -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
-                AiPersonaStyle.SMART_TUTOR -> AiPersonaStyle.SMART_TUTOR to "Smart Tutor"
-            }
-            AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
-            AiChatRouteMode.API_ONLY -> when (selectedProviderId) {
-                "gemini" -> AiPersonaStyle.GEMINI to "Gemini"
-                "openai" -> AiPersonaStyle.CHATGPT to "ChatGPT"
-                else -> AiPersonaStyle.SMART_TUTOR to "Smart Tutor"
-            }
-        }
-    }
-
-    /** Selects the active in-app AI personality (single clean engine, zero Multi-AI racing). */
-    fun selectSinglePersona(persona: AiPersonaStyle) {
-        selectedPersona = persona
-        InAppAiPrefs.setSelectedPersona(appCtx, persona)
-        updateChatRouteMode(AiChatRouteMode.GOOGLE_DIRECT)
     }
 
     /** Attaches an image shared into Smart Focus AI from another Android app via ACTION_SEND. */
@@ -1625,13 +1549,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         updateMessageInputClamped(combined)
         screen = "chat"
     }
-
-    private data class OcrTurnPrep(
-        val docName: String?,
-        val docText: String?,
-        val infoNotice: String?,
-        val fatalEmptyError: String?
-    )
 
     private fun collectRecentActiveImagePaths(
         messages: List<GuruChatMessage>,
@@ -1672,50 +1589,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         return null
-    }
-
-    private suspend fun prepareDirectTurnDocWithOcr(
-        baseDocName: String?,
-        baseDocText: String?,
-        activeImagePaths: List<String>,
-        currentTurnHasImages: Boolean,
-        cancelFlag: java.util.concurrent.atomic.AtomicBoolean
-    ): OcrTurnPrep {
-        if (activeImagePaths.isEmpty()) {
-            return OcrTurnPrep(baseDocName, baseDocText, null, null)
-        }
-        val ocr = withContext(Dispatchers.IO) {
-            GuruImageOcr.extractTextFromImages(
-                context = appCtx,
-                imagePaths = activeImagePaths,
-                isCancelled = { cancelFlag.get() }
-            )
-        }
-        if (cancelFlag.get()) {
-            return OcrTurnPrep(baseDocName, baseDocText, null, null)
-        }
-        if (!ocr.hasReadableText) {
-            return if (currentTurnHasImages) {
-                OcrTurnPrep(
-                    docName = baseDocName,
-                    docText = baseDocText,
-                    infoNotice = null,
-                    fatalEmptyError = "Is photo me clear text read nahi ho paya (blurry/handwriting/diagram ho sakta hai). " +
-                        "Close-up sharp photo bhejein ya Settings me free OpenRouter / Gemini API key (Auto mode) connect karein."
-                )
-            } else {
-                OcrTurnPrep(baseDocName, baseDocText, null, null)
-            }
-        }
-        val ocrBlock = GuruImageOcr.formatOcrContextForPrompt(ocr)
-        val mergedDocText = if (baseDocText.isNullOrBlank()) ocrBlock else "$ocrBlock\n\n$baseDocText"
-        val mergedDocName = baseDocName ?: "Attached Photo (Offline OCR)"
-        val notice = if (currentTurnHasImages) {
-            "Photo offline OCR se read ki gayi. Complex math/diagrams ke liye Settings me free OpenRouter ya Gemini key (Auto) connect karein."
-        } else {
-            null
-        }
-        return OcrTurnPrep(mergedDocName, mergedDocText, notice, null)
     }
 
     /**
@@ -2118,10 +1991,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         // Fetch REAL educational web diagrams/photos when helpful (zero AI image generation!)
         val finalImages = mutableListOf<GuruWebImage>()
         val seenImgUrls = HashSet<String>()
-        val wantsStudyImage = fetchRealImages && (
-            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries) ||
-                GuruIntentRouter.isLegacyAiArtPrompt(userQuestion)
-            )
+        val wantsStudyImage = fetchRealImages &&
+            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)
         if (wantsStudyImage) {
             loadingStage = "Fetching web study images..."
             val queries = if (imageTagQueries.isNotEmpty()) {
@@ -2219,156 +2090,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         return if (!prevUserTopic.isNullOrBlank()) "$prevUserTopic $userQuestion" else userQuestion
     }
 
-    /**
-     * 100% in-app Built-in Free AI turn — sequential healthy-first keyless AI endpoints with
-     * live Wikipedia/Tavily grounding, verified study videos, real educational web images,
-     * and optional inline PDF/Slides (zero API key required, zero Multi-AI racing).
-     */
-    private suspend fun executeDirectGoogleTurn(
-        conversation: List<GuruChatMessage>,
-        userQuestion: String,
-        tavilyKey: String,
-        titleHint: String,
-        runLiveSearch: Boolean,
-        fetchRealImages: Boolean,
-        wantsVideos: Boolean,
-        wantsPdf: Boolean,
-        wantsSlides: Boolean,
-        docName: String? = null,
-        docText: String? = null,
-        cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
-    ): Result<Pair<GuruChatMessage, Boolean>> {
-        val (activePersona, activeLabel) = resolveActivePersonaAndLabel()
-
-        val fetchedVideos = if (wantsVideos) {
-            loadingStage = "Finding verified study videos..."
-            val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
-            withContext(Dispatchers.IO) {
-                runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
-                    .getOrDefault(emptyList())
-            }
-        } else {
-            emptyList()
-        }
-
-        if (wantsVideos) {
-            loadingStage = "${activeLabel ?: "Smart Tutor"} is organizing videos..."
-        } else if (GuruIntentRouter.wantsLongDetailedAnswer(userQuestion)) {
-            loadingStage = "${activeLabel ?: "Smart Tutor"} is writing detailed notes..."
-        }
-
-        val directRes = withContext(Dispatchers.IO) {
-            DirectGoogleChatClient.answer(
-                conversation = conversation,
-                userQuestion = userQuestion,
-                tavilyApiKey = tavilyKey,
-                runLiveSearch = runLiveSearch,
-                wantsPdf = wantsPdf,
-                wantsSlides = wantsSlides,
-                documentName = docName,
-                documentText = docText,
-                persona = activePersona,
-                customEngineLabel = activeLabel,
-                videoResults = fetchedVideos,
-                onPartialText = { partial ->
-                    if (!cancelFlag.get()) {
-                        viewModelScope.launch(Dispatchers.Main) {
-                            if (!cancelFlag.get() && loading) {
-                                streamingReplyText = partial
-                            }
-                        }
-                    }
-                },
-                isCancelled = { cancelFlag.get() }
-            )
-        }
-        if (directRes.isFailure) {
-            return Result.failure(directRes.exceptionOrNull() ?: Exception("Built-in AI request failed."))
-        }
-        val payload = directRes.getOrThrow()
-        val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(payload.replyText)
-        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
-
-        // Fetch REAL web educational diagrams/photos when helpful (zero AI image generation!)
-        val finalImages = mutableListOf<GuruWebImage>()
-        val seenImgUrls = HashSet<String>()
-        val wantsStudyImage = fetchRealImages && (
-            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries) ||
-                GuruIntentRouter.isLegacyAiArtPrompt(userQuestion)
-            )
-        if (wantsStudyImage) {
-            loadingStage = "Fetching web diagrams..."
-            val queries = if (imageTagQueries.isNotEmpty()) {
-                imageTagQueries
-            } else {
-                listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
-            }
-            val fetched = withContext(Dispatchers.IO) {
-                queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
-            }
-            fetched.forEach {
-                if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
-            }
-        }
-
-        var pdfPath: String? = null
-        var pdfTitle: String? = null
-        if (wantsPdf) {
-            loadingStage = "Creating PDF..."
-            val t = titleHint.ifBlank { "Study Notes" }
-            val pdfRes = withContext(Dispatchers.IO) {
-                GuruPdfGenerator.createNotesPdf(
-                    context = appCtx,
-                    title = t,
-                    markdownBody = cleanText,
-                    localImagePaths = emptyList(),
-                    remoteImages = finalImages.take(2),
-                    sources = payload.sources
-                )
-            }
-            if (pdfRes.isSuccess) {
-                val f = pdfRes.getOrThrow()
-                pdfPath = f.absolutePath
-                pdfTitle = "$t.pdf"
-                withContext(Dispatchers.IO) {
-                    GuruPdfGenerator.saveFileToDownloads(appCtx, f, "application/pdf")
-                }
-            }
-        }
-
-        var slidesPath: String? = null
-        if (wantsSlides) {
-            loadingStage = "Creating Google Slides deck..."
-            val t = titleHint.ifBlank { "Study Slides" }
-            val sRes = withContext(Dispatchers.IO) {
-                GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
-            }
-            if (sRes.isSuccess) {
-                val f = sRes.getOrThrow()
-                slidesPath = f.absolutePath
-                withContext(Dispatchers.IO) {
-                    GuruPdfGenerator.saveFileToDownloads(
-                        appCtx,
-                        f,
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    )
-                }
-            }
-        }
-
-        val msg = GuruChatMessage(
-            text = cleanText.ifBlank { payload.replyText },
-            isUser = false,
-            webImages = finalImages,
-            webSources = payload.sources,
-            webVideos = fetchedVideos,
-            pdfFilePath = pdfPath,
-            pdfTitle = pdfTitle,
-            slidesFilePath = slidesPath
-        )
-        return Result.success(msg to payload.usedWebDigestOnly)
-    }
-
     fun attachPdfToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String) -> Unit) {
         val chat = chats.firstOrNull { it.id == chatId } ?: return
         val msg = chat.messages.getOrNull(messageIndex) ?: return
@@ -2462,39 +2183,38 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val lastQuestion = targetChat.messages[lastUserIdx].text
         val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
         val hasImg = targetChat.messages[lastUserIdx].allImagePaths.isNotEmpty()
+        val prevReplyWasGeneratedImg = targetChat.messages
+            .drop(lastUserIdx + 1)
+            .any { !it.isUser && it.isGeneratedImage }
+        val wantsImageGen = !hasDoc && !hasImg && lastQuestion.isNotBlank() &&
+            (prevReplyWasGeneratedImg || GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion))
 
         val conversation = targetChat.messages.take(lastUserIdx + 1)
         val activeImagePaths = collectRecentActiveImagePaths(conversation, windowSize = 6)
-        val hasRecentOrCurrentImage = hasImg || activeImagePaths.isNotEmpty()
 
-        val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        val routeMode = chatRouteMode
-        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) {
-            resolveMatchingConnectedApiProviderId(selectedPersona)
-        } else null
-        val autoVisionProviderForFreeMode = if (
-            routeMode == AiChatRouteMode.GOOGLE_DIRECT &&
-            lockedPersonaProviderId == null &&
-            hasRecentOrCurrentImage
-        ) {
-            findBestConnectedVisionProvider(preferredId = selectedProviderId)
-        } else null
-        val effectiveProvider = when {
-            lockedPersonaProviderId != null ->
-                allProviders().firstOrNull { it.id == lockedPersonaProviderId } ?: provider
-            autoVisionProviderForFreeMode != null -> autoVisionProviderForFreeMode
-            else -> provider
-        }
-        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
-        val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
-        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
-        val wantsVideos = !hasImg && GuruIntentRouter.isStudyVideoRequest(lastQuestion)
-        val useDirectGoogleForChat = (routeMode == AiChatRouteMode.GOOGLE_DIRECT && lockedPersonaProviderId == null && autoVisionProviderForFreeMode == null) ||
-            (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
-        if (!providerConnected && !useDirectGoogleForChat) {
-            setErrorNotice("Please add an API key in Settings (or switch mode to Built-in Free AI).")
+        if (wantsImageGen && !hasAnyImageGenApiKey()) {
+            setErrorNotice("Please add an image-capable API key in Settings first.")
+            screen = "settings"
             return
         }
+
+        val savedProv = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
+            ?: availableProviders().firstOrNull()
+        val effectiveProvider = savedProv
+            ?: (allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first())
+        if (savedProv != null && selectedProviderId != savedProv.id) {
+            selectedProviderId = savedProv.id
+        }
+        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
+        if (!wantsImageGen && !providerConnected) {
+            setErrorNotice("Please add an API key in Settings to regenerate answers.")
+            screen = "settings"
+            return
+        }
+
+        val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
+        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
+        val wantsVideos = !hasImg && !wantsImageGen && GuruIntentRouter.isStudyVideoRequest(lastQuestion)
 
         val apiKey = savedKeys[effectiveProvider.id].orEmpty()
         val model = savedModels[effectiveProvider.id].orEmpty().trim()
@@ -2503,7 +2223,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val tavilyKeyCopy = savedTavilyKey
         val isPhotoFollowUp = !hasImg && activeImagePaths.isNotEmpty() &&
             GuruIntentRouter.looksLikePhotoFollowUp(lastQuestion)
-        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
+        val shouldAutoWeb = !wantsImageGen && autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
             lastQuestion,
             hasDoc,
             hasImg || isPhotoFollowUp
@@ -2518,10 +2238,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         loading = true
         loadingStage = when {
-            hasImg && useDirectGoogleForChat -> "Reading photo text offline (OCR)..."
+            wantsImageGen -> "Regenerating HD image via your API key..."
             hasImg -> "${effectiveProvider.name} · reading photo..."
             wantsVideos -> "Finding verified study videos..."
-            useDirectGoogleForChat -> "Regenerating reply..."
             shouldAutoWeb -> "Searching the web..."
             else -> "Thinking..."
         }
@@ -2532,52 +2251,69 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         activeGenerationChatId = targetId
         streamingReplyText = ""
 
-        activeGenerationJob = viewModelScope.launch {
-            try {
-                val lastUserMsg = targetChat.messages[lastUserIdx]
-                if (useDirectGoogleForChat) {
-                    val (ocrDocName, ocrDocText, ocrNotice, ocrEmptyErr) = prepareDirectTurnDocWithOcr(
-                        baseDocName = lastUserMsg.documentName,
-                        baseDocText = lastUserMsg.documentText,
-                        activeImagePaths = if (hasImg) lastUserMsg.allImagePaths else collectRecentActiveImagePaths(conversation, windowSize = 4),
-                        currentTurnHasImages = hasImg,
-                        cancelFlag = cancelFlag
-                    )
-                    if (cancelFlag.get()) return@launch
-                    if (ocrEmptyErr != null) {
-                        setErrorNotice(ocrEmptyErr)
-                        return@launch
+        if (wantsImageGen) {
+            val cleanImgPrompt = GuruIntentRouter.extractImageGenerationPrompt(lastQuestion)
+            val prefProvId = selectedProviderId
+            val dedKey = savedImageApiKey
+            val dedCfAcc = savedImageCfAccountId
+            val keysSnapshot = savedKeys.toMap()
+            val chatCfAcc = savedCloudflareAccountId
+            activeGenerationJob = viewModelScope.launch {
+                try {
+                    val imgRes = withContext(Dispatchers.IO) {
+                        GuruApiImageGenerator.generate(
+                            context = appCtx,
+                            prompt = cleanImgPrompt,
+                            preferredProviderId = prefProvId,
+                            dedicatedImageKey = dedKey,
+                            dedicatedCfAccountId = dedCfAcc,
+                            savedKeys = keysSnapshot,
+                            savedChatCfAccountId = chatCfAcc,
+                            isCancelled = { cancelFlag.get() }
+                        )
                     }
-                    val directRes = executeDirectGoogleTurn(
-                        conversation = conversation,
-                        userQuestion = lastQuestion.ifBlank { "Solve / explain the questions in this photo step-by-step." },
-                        tavilyKey = tavilyKeyCopy,
-                        titleHint = targetChat.title,
-                        runLiveSearch = shouldAutoWeb && ocrDocText.isNullOrBlank(),
-                        fetchRealImages = shouldAttachWebImages && !hasImg,
-                        wantsVideos = wantsVideos,
-                        wantsPdf = wantsPdf,
-                        wantsSlides = wantsSlides,
-                        docName = ocrDocName,
-                        docText = ocrDocText,
-                        cancelFlag = cancelFlag
-                    )
                     if (cancelFlag.get()) return@launch
                     val latest = chats.firstOrNull { it.id == targetId }
-                    if (directRes.isSuccess && latest != null) {
-                        val finalChat = latest.copy(
+                    if (imgRes.isSuccess && latest != null) {
+                        val gen = imgRes.getOrThrow()
+                        val caption = gen.revisedPrompt.takeIf { it.isNotBlank() }
+                            ?: "Generated image for: **${cleanImgPrompt.take(180)}**"
+                        val updated = latest.copy(
                             updatedAt = System.currentTimeMillis(),
-                            messages = latest.messages + directRes.getOrThrow().first
+                            messages = latest.messages + GuruChatMessage(
+                                text = caption,
+                                isUser = false,
+                                imagePath = gen.localPath,
+                                imageMimeType = "image/jpeg",
+                                isGeneratedImage = true,
+                                imageEngineLabel = gen.engineLabel,
+                                imagePromptUsed = cleanImgPrompt
+                            )
                         )
-                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetId })
-                        if (!ocrNotice.isNullOrBlank()) setInfoNotice(ocrNotice) else clearStatusNotice()
-                        return@launch
+                        updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
+                        setInfoNotice("Image regenerated via ${gen.engineLabel}.")
+                    } else {
+                        setErrorNotice("Regenerate image failed: ${imgRes.exceptionOrNull()?.message ?: "Unknown error"}")
                     }
-                    if (!providerConnected) {
-                        setErrorNotice(directRes.exceptionOrNull()?.message ?: "Could not refresh reply right now.")
-                        return@launch
+                } catch (e: Exception) {
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice("Regenerate image failed: ${e.message ?: "Unknown error"}")
+                    }
+                } finally {
+                    if (!cancelFlag.get()) {
+                        streamingReplyText = ""
+                        activeGenerationChatId = ""
+                        activeGenerationJob = null
+                        loading = false
+                        loadingStage = "Thinking..."
                     }
                 }
+            }
+            return
+        }
+
+        activeGenerationJob = viewModelScope.launch {
+            try {
                 val outcome = executeEnrichedAiTurn(
                     providerId = effectiveProvider.id,
                     apiKey = apiKey,
@@ -2608,59 +2344,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     if (!routingNotice.isNullOrBlank()) setInfoNotice(routingNotice) else clearStatusNotice()
                 } else if (outcome.isFailure) {
                     val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
-                    var backedUp = false
-                    var backupNotice = "API key error — answered seamlessly via Free AI backup."
-                    if (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK || autoVisionProviderForFreeMode != null) {
-                        streamingReplyText = ""
-                        val (ocrDocName, ocrDocText, _, ocrEmptyErr) = if (activeImagePaths.isNotEmpty()) {
-                            loadingStage = "API busy — reading photo offline (OCR)..."
-                            prepareDirectTurnDocWithOcr(
-                                baseDocName = lastUserMsg.documentName,
-                                baseDocText = lastUserMsg.documentText,
-                                activeImagePaths = activeImagePaths,
-                                currentTurnHasImages = hasImg,
-                                cancelFlag = cancelFlag
-                            )
-                        } else {
-                            OcrTurnPrep(lastUserMsg.documentName, lastUserMsg.documentText, null, null)
-                        }
-                        if (cancelFlag.get()) return@launch
-                        if (ocrEmptyErr == null) {
-                            loadingStage = "API busy — retrying via Built-in Free AI..."
-                            val directRes = executeDirectGoogleTurn(
-                                conversation = conversation,
-                                userQuestion = lastQuestion.ifBlank { "Solve / explain this photo step-by-step." },
-                                tavilyKey = tavilyKeyCopy,
-                                titleHint = targetChat.title,
-                                runLiveSearch = shouldAutoWeb && activeImagePaths.isEmpty(),
-                                fetchRealImages = shouldAttachWebImages && !hasImg,
-                                wantsVideos = wantsVideos,
-                                wantsPdf = wantsPdf,
-                                wantsSlides = wantsSlides,
-                                docName = ocrDocName,
-                                docText = ocrDocText,
-                                cancelFlag = cancelFlag
-                            )
-                            if (cancelFlag.get()) return@launch
-                            val fresh = chats.firstOrNull { it.id == targetId }
-                            if (directRes.isSuccess && fresh != null) {
-                                val finalChat = fresh.copy(
-                                    updatedAt = System.currentTimeMillis(),
-                                    messages = fresh.messages + directRes.getOrThrow().first
-                                )
-                                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetId })
-                                backedUp = true
-                                if (activeImagePaths.isNotEmpty()) {
-                                    backupNotice = "API busy/unavailable — photo offline OCR + Free AI se solve kiya."
-                                }
-                            }
-                        }
-                    }
-                    if (backedUp) {
-                        setInfoNotice(backupNotice)
-                    } else {
-                        setErrorNotice("Regenerate failed: $errMsg")
-                    }
+                    setErrorNotice("Regenerate failed: $errMsg")
                 }
             } finally {
                 if (!cancelFlag.get()) {

@@ -801,6 +801,13 @@ class FocusTimerService : Service() {
         return builder.build()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Automatically disable Accessibility Shield when the user swipes the app away from Recents.
+        // Display Over Other Apps permission is intentionally left untouched.
+        AppBlockerService.requestDisableSelf(applicationContext)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(timerRunnable)
         isServiceRunning = false

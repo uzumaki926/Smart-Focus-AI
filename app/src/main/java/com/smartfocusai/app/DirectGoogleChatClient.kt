@@ -38,13 +38,8 @@ enum class AiChatRouteMode(
     );
 
     companion object {
-        fun fromId(raw: String?): AiChatRouteMode = when (raw) {
-            GOOGLE_DIRECT.id -> GOOGLE_DIRECT
-            API_WITH_DIRECT_FALLBACK.id -> API_WITH_DIRECT_FALLBACK
-            API_ONLY.id -> API_ONLY
-            // Migrate any legacy saved "phone_ai" preference cleanly to built-in free mode.
-            else -> GOOGLE_DIRECT
-        }
+        /** Built-in keyless AI routes were removed — every legacy preference resolves to API_ONLY. */
+        fun fromId(@Suppress("UNUSED_PARAMETER") raw: String?): AiChatRouteMode = API_ONLY
     }
 }
 
@@ -66,11 +61,11 @@ object InAppAiPrefs {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun getChatRouteMode(context: Context): AiChatRouteMode =
-        AiChatRouteMode.fromId(prefs(context).getString(KEY_ROUTE_MODE, null))
+    fun getChatRouteMode(@Suppress("UNUSED_PARAMETER") context: Context): AiChatRouteMode =
+        AiChatRouteMode.API_ONLY
 
-    fun setChatRouteMode(context: Context, mode: AiChatRouteMode) {
-        prefs(context).edit().putString(KEY_ROUTE_MODE, mode.id).apply()
+    fun setChatRouteMode(context: Context, @Suppress("UNUSED_PARAMETER") mode: AiChatRouteMode) {
+        prefs(context).edit().putString(KEY_ROUTE_MODE, AiChatRouteMode.API_ONLY.id).apply()
     }
 
     fun getSelectedPersona(context: Context): AiPersonaStyle {

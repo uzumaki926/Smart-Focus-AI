@@ -10,13 +10,20 @@ import java.util.zip.ZipFile
 class GuruNewFeaturesTest {
 
     @Test
-    fun aiImageGenerationIsDisabledAndLegacyTagsAreStripped() {
-        // Synthetic AI image generation has been completely removed
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("generate an image of a calm study desk"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("/imagine neon library in rain"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("ek sunset ki photo banao"))
-        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("draw a cute cat"))
+    fun aiImageGenerationIntentDetectsApiImagePromptsAndStripsLegacyTags() {
+        // Explicit image generation prompts (EN / Hinglish / Hindi / slash command) route to user's API key
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("generate an image of a calm study desk"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("/imagine neon library in rain"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("ek sunset ki photo banao"))
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("सोलर सिस्टम का चित्र बना दो"))
+        assertEquals("neon library in rain", GuruIntentRouter.extractImageGenerationPrompt("/imagine neon library in rain"))
+
+        // Non-image-gen prompts (optics, web diagram lookup, how-to, coding, explain, PDF) stay false
         assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("show me a diagram of human heart"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("convex mirror image formation"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("how to draw a cat picture"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("explain Newton's second law"))
+        assertFalse(GuruIntentRouter.isExplicitImageGenerationRequest("create a pdf of optics notes"))
 
         // Legacy [GENERATE_IMAGE: ...] tags are cleanly stripped without crashing
         val rawReply = "Here is the concept explanation.\n\n[GENERATE_IMAGE: golden lion at sunrise]\n\nCheck real web diagrams above."
@@ -25,7 +32,7 @@ class GuruNewFeaturesTest {
         assertTrue(stripped.contains("Here is the concept explanation."))
         assertTrue(stripped.contains("Check real web diagrams above."))
 
-        // Legacy art prompts are detected cleanly so real web concept images can be used when helpful
+        // Compatibility alias matches explicit detection
         assertTrue(GuruIntentRouter.isLegacyAiArtPrompt("/imagine solar system"))
         assertTrue(GuruIntentRouter.isLegacyAiArtPrompt("generate an image of mitochondria"))
         assertFalse(GuruIntentRouter.isLegacyAiArtPrompt("explain Newton's second law"))
@@ -298,15 +305,15 @@ class GuruNewFeaturesTest {
     }
 
     @Test
-    fun routeModeAndPersonaMigrationRemoveMultiAiRaceCleanly() {
-        // In-app route mode parsing & legacy "phone_ai" migration to GOOGLE_DIRECT
-        assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId(null))
-        assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("google_direct"))
-        assertEquals(AiChatRouteMode.API_WITH_DIRECT_FALLBACK, AiChatRouteMode.fromId("api_auto"))
-        assertEquals(AiChatRouteMode.GOOGLE_DIRECT, AiChatRouteMode.fromId("phone_ai"))
+    fun routeModeForcesApiOnlyAcrossAllLegacyPreferences() {
+        // All legacy keyless/hybrid route modes migrate strictly to API_ONLY
+        assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId(null))
+        assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("google_direct"))
+        assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("api_auto"))
+        assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("phone_ai"))
         assertEquals(AiChatRouteMode.API_ONLY, AiChatRouteMode.fromId("api_only"))
 
-        // Legacy Multi-AI Race ("auto_balanced") migrates cleanly to SMART_TUTOR
+        // Legacy enum parser remains stable for serialization compatibility
         assertEquals(AiPersonaStyle.SMART_TUTOR, AiPersonaStyle.fromId(null))
         assertEquals(AiPersonaStyle.SMART_TUTOR, AiPersonaStyle.fromId("auto_balanced"))
         assertEquals(AiPersonaStyle.SMART_TUTOR, AiPersonaStyle.fromId("smart_tutor"))
@@ -402,22 +409,15 @@ class GuruNewFeaturesTest {
     }
 
     @Test
-    fun permissionsOnboardingRunsAfterPrivacyUntilBothGrantedOrDismissed() {
+    fun permissionsOnboardingChecksOverlayOnlyAndDefersAccessibilityToTimerStart() {
         val prefs = InMemorySharedPreferences()
         assertFalse(AppConsentPrefs.hasSeenPermissionsOnboarding(prefs))
 
-        // Should show right after Privacy Policy if neither or only one permission is granted
+        // Shows right after Privacy Policy ONLY when Display Over Other Apps is NOT granted
         assertTrue(
             AppConsentPrefs.shouldShowPermissionsOnboarding(
                 prefs = prefs,
                 hasOverlayPermission = false,
-                hasAccessibilityPermission = false
-            )
-        )
-        assertTrue(
-            AppConsentPrefs.shouldShowPermissionsOnboarding(
-                prefs = prefs,
-                hasOverlayPermission = true,
                 hasAccessibilityPermission = false
             )
         )
@@ -429,7 +429,14 @@ class GuruNewFeaturesTest {
             )
         )
 
-        // Skips automatically when BOTH Display Over Other Apps and Accessibility are already granted
+        // Skips automatically as soon as Overlay is granted — Accessibility is asked on Focus Timer Start!
+        assertFalse(
+            AppConsentPrefs.shouldShowPermissionsOnboarding(
+                prefs = prefs,
+                hasOverlayPermission = true,
+                hasAccessibilityPermission = false
+            )
+        )
         assertFalse(
             AppConsentPrefs.shouldShowPermissionsOnboarding(
                 prefs = prefs,
@@ -795,5 +802,74 @@ class GuruNewFeaturesTest {
         assertEquals(1, parsed.routineTasks.size)
         assertEquals("rt-alarm-1", parsed.routineTasks[0].id)
         assertTrue(parsed.routineTasks[0].reminderEnabled)
+    }
+
+    @Test
+    fun apiImageGeneratorAutoDetectsDedicatedKeysAndCapabilities() {
+        val hf = GuruApiImageGenerator.parseDedicatedImageApiConfig("hf_abc1234567890", "")
+        assertEquals(DedicatedImageProvider.HUGGINGFACE, hf?.provider)
+        assertTrue(hf?.isComplete == true)
+
+        val poll = GuruApiImageGenerator.parseDedicatedImageApiConfig("sk_poll_test_key_99", "")
+        assertEquals(DedicatedImageProvider.POLLINATIONS, poll?.provider)
+        assertTrue(poll?.isComplete == true)
+
+        val cfCombined = GuruApiImageGenerator.parseDedicatedImageApiConfig("0123456789abcdef0123456789abcdef:cf_secret_tok", "")
+        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfCombined?.provider)
+        assertEquals("0123456789abcdef0123456789abcdef", cfCombined?.accountId)
+        assertEquals("cf_secret_tok", cfCombined?.token)
+        assertTrue(cfCombined?.isComplete == true)
+
+        val cfMissingAcc = GuruApiImageGenerator.parseDedicatedImageApiConfig("cf_secret_only_token", "")
+        assertEquals(DedicatedImageProvider.CLOUDFLARE, cfMissingAcc?.provider)
+        assertTrue(cfMissingAcc?.needsAccountId == true)
+        assertFalse(cfMissingAcc?.isComplete == true)
+
+        val cfWithAcc = GuruApiImageGenerator.parseDedicatedImageApiConfig("cf_secret_only_token", "0123456789abcdef0123456789abcdef")
+        assertTrue(cfWithAcc?.isComplete == true)
+
+        // Strict API-key capability check: zero keyless fallback
+        assertFalse(GuruApiImageGenerator.hasAnyImageCapableApiKey("", "", emptyMap(), ""))
+        assertFalse(GuruApiImageGenerator.hasAnyImageCapableApiKey("cf_only", "", mapOf("groq" to "gsk_123"), ""))
+        assertFalse(GuruApiImageGenerator.hasAnyImageCapableApiKey("", "", mapOf("cloudflare" to "cf_tok"), ""))
+        assertTrue(GuruApiImageGenerator.hasAnyImageCapableApiKey("", "", mapOf("cloudflare" to "cf_tok"), "acc123"))
+        assertTrue(GuruApiImageGenerator.hasAnyImageCapableApiKey("", "", mapOf("gemini" to "AIza_test"), ""))
+        assertTrue(GuruApiImageGenerator.hasAnyImageCapableApiKey("", "", mapOf("openai" to "sk-test"), ""))
+        assertTrue(GuruApiImageGenerator.hasAnyImageCapableApiKey("", "", mapOf("openrouter" to "sk-or-test"), ""))
+        assertTrue(GuruApiImageGenerator.hasAnyImageCapableApiKey("hf_test123", "", emptyMap(), ""))
+    }
+
+    @Test
+    fun apiImageGeneratorParsesGeminiInlineImageAndOpenRouterCatalog() {
+        val geminiJson = """
+            {
+              "candidates": [{
+                "content": {
+                  "parts": [
+                    { "text": "Here is a clean solar system poster." },
+                    { "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUg==" } }
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+        val parsed = GuruApiImageGenerator.extractGeminiImageBase64(geminiJson)
+        assertEquals("iVBORw0KGgoAAAANSUhEUg==", parsed?.first)
+        assertEquals("Here is a clean solar system poster.", parsed?.second)
+        assertEquals(null, GuruApiImageGenerator.extractGeminiImageBase64("""{"candidates":[]}"""))
+
+        val orJson = """
+            {
+              "data": [
+                { "id": "openai/gpt-image-2", "pricing": { "image": "0.04" } },
+                { "id": "black-forest-labs/flux-schnell:free", "pricing": { "image": "0" } },
+                { "id": "google/gemini-nano-banana-2.1", "pricing": { "image": "0.02" } }
+              ]
+            }
+        """.trimIndent()
+        val models = GuruApiImageGenerator.parseOpenRouterImageModels(orJson)
+        assertTrue(models.isNotEmpty())
+        assertEquals("black-forest-labs/flux-schnell:free", models.first())
+        assertTrue(GuruApiImageGenerator.parseOpenRouterImageModels("not json").isEmpty())
     }
 }

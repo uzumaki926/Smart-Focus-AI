@@ -1643,56 +1643,55 @@ internal fun GuruConnectorsScreen(
             }
         }
 
-        // 4b. IN-APP AI CHAT ENGINE (PURE IN-APP — ZERO EXTERNAL APP REDIRECTS)
+        // 4b. API-KEY-ONLY AI ENGINE STATUS (built-in keyless AI engines removed)
         item {
-            val isDirectGoogle = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT
-
+            val connectedCount = vm.availableProviders().size
+            val hasImgKey = vm.hasAnyImageGenApiKey()
             ConnectorSectionCard(
-                title = "In-App AI Chat Routing",
-                subtitle = "Answers directly inside AI Tutor chat with zero external app handoff or overlays",
+                title = "API-Key-Only AI Engine",
+                subtitle = "All AI chat, image generation, photo reading & document reading run directly via your encrypted API keys",
                 icon = Icons.Default.AutoAwesome,
-                tint = if (isDirectGoogle) FocusPalette.Emerald else FocusPalette.Cyan,
-                badgeText = if (isDirectGoogle) "FREE · IN-APP" else "API KEY",
-                badgeColor = if (isDirectGoogle) FocusPalette.Emerald else FocusPalette.Cyan
+                tint = if (connectedCount > 0) FocusPalette.Emerald else FocusPalette.Amber,
+                badgeText = if (connectedCount > 0) "$connectedCount KEY(S)" else "ADD KEY",
+                badgeColor = if (connectedCount > 0) FocusPalette.Emerald else FocusPalette.Amber
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AiChatRouteMode.entries.forEach { mode ->
-                        val selected = vm.chatRouteMode == mode
-                        val modeTint = if (mode == AiChatRouteMode.GOOGLE_DIRECT) FocusPalette.Emerald else FocusPalette.Cyan
-                        Surface(
-                            color = if (selected) modeTint.copy(alpha = 0.12f) else FocusPalette.BgElevated,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) modeTint else FocusPalette.Border),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { vm.updateChatRouteMode(mode) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(mode.label, color = FocusPalette.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(mode.subtitle, color = FocusPalette.TextMuted, fontSize = 10.5.sp, lineHeight = 14.sp)
-                                }
-                                if (selected) {
-                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = modeTint, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(
-                        color = FocusPalette.Border.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
-
                     Text(
-                        text = "Tip: Connect a free Groq, OpenRouter, or Google Gemini API key in Settings for the fastest, smartest, and most detailed explanations (up to 5,000 words + Photo & PDF analysis).",
+                        text = buildString {
+                            append(
+                                if (connectedCount > 0) {
+                                    "Connected: $connectedCount chat provider key(s) with Auto model routing."
+                                } else {
+                                    "No chat API key connected yet. Add OpenRouter, Gemini, Groq, Cerebras, Cloudflare, Mistral, or OpenAI in Settings."
+                                }
+                            )
+                            append(
+                                if (hasImgKey) {
+                                    " AI Image Generation key is ready."
+                                } else {
+                                    " Add a free Cloudflare FLUX / Hugging Face / Pollinations key (or Gemini / OpenAI / OpenRouter) for AI image generation."
+                                }
+                            )
+                        },
                         color = FocusPalette.TextMuted,
-                        fontSize = 11.sp,
-                        lineHeight = 15.5.sp
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
                     )
+                    Button(
+                        onClick = { vm.screen = "settings" },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FocusPalette.Coral,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (connectedCount > 0) "Manage API Keys" else "Connect API Key in Settings",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

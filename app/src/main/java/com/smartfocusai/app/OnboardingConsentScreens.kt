@@ -111,16 +111,17 @@ object AppConsentPrefs {
     }
 
     /**
-     * Shows the first-launch Accessibility & Display Over Other Apps permission screen right after
-     * the Privacy Policy gate whenever at least one of the two permissions is still missing and
-     * the user has not completed/dismissed the onboarding step yet.
+     * Shows the first-launch Display Over Other Apps permission screen right after the Privacy
+     * Policy gate whenever Overlay permission is missing and onboarding has not been dismissed.
+     * Accessibility permission is intentionally NOT requested at startup — it is asked only when
+     * the user taps Start on a Focus Timer (and auto-disables when swiped away from Recents).
      */
     fun shouldShowPermissionsOnboarding(
         prefs: SharedPreferences,
         hasOverlayPermission: Boolean,
-        hasAccessibilityPermission: Boolean
+        @Suppress("UNUSED_PARAMETER") hasAccessibilityPermission: Boolean = false
     ): Boolean {
-        if (hasOverlayPermission && hasAccessibilityPermission) return false
+        if (hasOverlayPermission) return false
         return !hasSeenPermissionsOnboarding(prefs)
     }
 
@@ -502,11 +503,9 @@ fun AppPermissionsOnboardingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var hasOverlay by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
-    var hasAccessibility by remember { mutableStateOf(AccessibilityHelper.isEnabled(context)) }
 
     fun refreshPermissions() {
         hasOverlay = AccessibilityHelper.hasOverlayPermission(context)
-        hasAccessibility = AccessibilityHelper.isEnabled(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -528,14 +527,8 @@ fun AppPermissionsOnboardingScreen(
 
     BackHandler { onExitApp() }
 
-    val grantedCount = (if (hasOverlay) 1 else 0) + (if (hasAccessibility) 1 else 0)
-    val allGranted = hasOverlay && hasAccessibility
-    val showRestrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val headerAccent = when {
-        allGranted -> FocusPalette.Emerald
-        grantedCount == 1 -> FocusPalette.Amber
-        else -> FocusPalette.Cyan
-    }
+    val allGranted = hasOverlay
+    val headerAccent = if (allGranted) FocusPalette.Emerald else FocusPalette.Cyan
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -628,18 +621,14 @@ fun AppPermissionsOnboardingScreen(
                         }
 
                         StatusBadgePill(
-                            label = when {
-                                allGranted -> "2 / 2 PERMISSIONS READY"
-                                grantedCount == 1 -> "1 / 2 GRANTED · 1 REMAINING"
-                                else -> "0 / 2 · REQUIRED FOR APP LOCK"
-                            },
+                            label = if (allGranted) "OVERLAY PERMISSION READY" else "OPTIONAL · SCREEN LOCK OVERLAY",
                             dotColor = headerAccent,
                             borderColor = headerAccent.copy(alpha = 0.48f),
                             textColor = headerAccent
                         )
 
                         Text(
-                            text = if (allGranted) "You're All Set!" else "Required Permissions",
+                            text = if (allGranted) "You're All Set!" else "Display Over Other Apps",
                             color = FocusPalette.TextPrimary,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -648,9 +637,9 @@ fun AppPermissionsOnboardingScreen(
                         )
                         Text(
                             text = if (allGranted) {
-                                "दोनों परमिशन चालू हो गई हैं · आप ऐप शुरू कर सकते हैं"
+                                "परमिशन चालू हो गई है · आप ऐप शुरू कर सकते हैं"
                             } else {
-                                "ऐप शुरू करने से पहले ये 2 परमिशन चालू करें"
+                                "फ़ोकस लॉक के लिए Display Over Other Apps चालू करें"
                             },
                             color = headerAccent,
                             fontSize = 12.5.sp,
@@ -658,7 +647,7 @@ fun AppPermissionsOnboardingScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "To lock distracting apps reliably during Focus sessions, please allow Display Over Other Apps and Accessibility Service below.",
+                            text = "Allow Display Over Other Apps once. Accessibility permission is NOT asked here — it is only requested when you tap Start on a Focus Timer, and turns OFF automatically when you swipe the app from Recents.",
                             color = FocusPalette.TextSecondary,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
@@ -667,7 +656,7 @@ fun AppPermissionsOnboardingScreen(
                         )
                     }
 
-                    // Permission 1: Display Over Other Apps
+                    // Permission 1: Display Over Other Apps (Accessibility is asked only on Timer Start!)
                     PermissionOnboardingCard(
                         stepNumber = "1",
                         icon = Icons.Default.Layers,
@@ -679,72 +668,6 @@ fun AppPermissionsOnboardingScreen(
                         buttonLabel = "Allow Display Over Other Apps",
                         isGranted = hasOverlay,
                         onGrantClick = { AccessibilityHelper.openOverlaySettings(context) }
-                    )
-
-                    // Permission 2: Accessibility Service
-                    PermissionOnboardingCard(
-                        stepNumber = "2",
-                        icon = Icons.Default.AccessibilityNew,
-                        accent = FocusPalette.Violet,
-                        titleEn = "Accessibility Service",
-                        titleHi = "एक्सेसिबिलिटी सर्विस (App Shield)",
-                        bodyEn = "Automatically blocks distracting apps during active Focus sessions and detects when you leave an allowed study slot. It NEVER reads passwords, PINs, OTPs, or private messages — 100% on-device.",
-                        bodyHi = "फ़ोकस सेशन में डिस्ट्रैक्टिंग ऐप्स को अपने-आप ब्लॉक करने के लिए ज़रूरी है। यह पासवर्ड, OTP या प्राइवेट मैसेज कभी नहीं पढ़ता — सारा डेटा फ़ोन पर ही रहता है।",
-                        buttonLabel = "Enable Accessibility Service",
-                        isGranted = hasAccessibility,
-                        onGrantClick = { AccessibilityHelper.openSettings(context) },
-                        extraFooter = if (!hasAccessibility && showRestrictedHint) {
-                            {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(FocusPalette.Amber.copy(alpha = 0.10f))
-                                        .border(
-                                            1.dp,
-                                            FocusPalette.Amber.copy(alpha = 0.36f),
-                                            RoundedCornerShape(12.dp)
-                                        )
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = FocusPalette.Amber,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Android 13+ tip: Toggle greyed out?",
-                                            color = FocusPalette.Amber,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Tap App Info → ⋮ (3 dots) → Allow restricted settings, then enable Accessibility.",
-                                            color = FocusPalette.TextSecondary,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 14.5.sp
-                                        )
-                                    }
-                                    Text(
-                                        text = "App Info",
-                                        color = FocusPalette.Amber,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(FocusPalette.Amber.copy(alpha = 0.16f))
-                                            .clickable { AccessibilityHelper.openAppInfoSettings(context) }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            null
-                        }
                     )
 
                     // On-device privacy reassurance bar
@@ -765,7 +688,7 @@ fun AppPermissionsOnboardingScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Strict local-only permissions · You can revoke either permission anytime in Android Settings.\nआप जब चाहें फोन की Settings से इन्हें बंद कर सकते हैं।",
+                            text = "Accessibility Shield is requested only when starting a Focus Timer and auto-disables when you close the app from Recents.\nएक्सेसिबिलिटी परमिशन केवल टाइमर शुरू करते समय माँगी जाएगी।",
                             color = FocusPalette.TextMuted,
                             fontSize = 11.sp,
                             lineHeight = 15.5.sp
@@ -782,19 +705,15 @@ fun AppPermissionsOnboardingScreen(
                         .padding(top = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val primaryBg = when {
-                        allGranted -> FocusPalette.Emerald
-                        !hasOverlay -> FocusPalette.Coral
-                        else -> if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink
-                    }
+                    val primaryBg = if (allGranted) FocusPalette.Emerald else FocusPalette.Coral
                     val primaryFg = Color.White
 
                     Button(
                         onClick = {
-                            when {
-                                allGranted -> onContinue()
-                                !hasOverlay -> AccessibilityHelper.openOverlaySettings(context)
-                                else -> AccessibilityHelper.openSettings(context)
+                            if (allGranted) {
+                                onContinue()
+                            } else {
+                                AccessibilityHelper.openOverlaySettings(context)
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
@@ -813,10 +732,10 @@ fun AppPermissionsOnboardingScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = when {
-                                allGranted -> "Continue to App · ऐप खोलें"
-                                !hasOverlay -> "Allow Display Over Other Apps (1/2)"
-                                else -> "Enable Accessibility Service (2/2)"
+                            text = if (allGranted) {
+                                "Continue to App · ऐप खोलें"
+                            } else {
+                                "Allow Display Over Other Apps"
                             },
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -832,13 +751,10 @@ fun AppPermissionsOnboardingScreen(
                             TextButton(
                                 onClick = {
                                     refreshPermissions()
-                                    val nowOverlay = AccessibilityHelper.hasOverlayPermission(context)
-                                    val nowAcc = AccessibilityHelper.isEnabled(context)
-                                    val msg = when {
-                                        nowOverlay && nowAcc -> "Both permissions are now enabled!"
-                                        nowOverlay -> "Overlay allowed ✓ · Please enable Accessibility."
-                                        nowAcc -> "Accessibility allowed ✓ · Please allow Overlay."
-                                        else -> "Permissions not enabled yet."
+                                    val msg = if (AccessibilityHelper.hasOverlayPermission(context)) {
+                                        "Display Over Other Apps enabled ✓"
+                                    } else {
+                                        "Overlay permission not enabled yet."
                                     }
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
@@ -1100,13 +1016,13 @@ fun AiTutorFirstLaunchNoticeScreen(
                 }
             }
 
-            // Card 1: API Key for reading Images & PDFs
+            // Card 1: API Key Only AI Tutor (Chat, Image Generation, Photo & PDF Reading)
             ConsentInfoCard(
                 icon = Icons.Default.Key,
                 accent = FocusPalette.Cyan,
-                titleEn = "Image & PDF Reading · इमेज और PDF के लिए API Key",
-                bodyEn = "Connect a free or personal API key in Settings to accurately read and analyze photos/images and PDF documents. Regular text chat and Google web search work free right away.",
-                bodyHi = "इमेज (फ़ोटो) या PDF को बेहतर तरीके से पढ़ने और समझने के लिए कृपया API Key कनेक्ट करें। सामान्य टेक्स्ट बातचीत और वेब सर्च बिना API key के भी काम करता है।"
+                titleEn = "Personal API Key Required · सिर्फ API Key मोड",
+                bodyEn = "AI Tutor runs strictly with your encrypted personal API key (free-tier keys from OpenRouter, Gemini, Groq, Cloudflare, Mistral, Cerebras, or OpenAI) for chat answers, image generation, HD photo reading, and PDF/DOCX reading.",
+                bodyHi = "AI Tutor केवल आपकी सुरक्षित API Key से काम करता है — जवाब, इमेज जनरेशन, HD फ़ोटो रीडिंग और PDF/DOCX रीडिंग सब आपकी API Key से सीधे होगा।"
             )
 
             // Card 2: Chatbot accuracy & re-verification
@@ -1325,13 +1241,13 @@ fun AiTutorApiRecommendationScreen(
                 onGetKey = { onOpenKeyWebsite("https://aistudio.google.com/apikey") }
             )
 
-            // Honest Warning Card: Without an API Key
+            // Info Card: API Key Required
             ConsentInfoCard(
-                icon = Icons.Default.Warning,
+                icon = Icons.Default.Key,
                 accent = FocusPalette.Amber,
-                titleEn = "Without an API Key · बिना API Key के सावधानी",
-                bodyEn = "Without an API key, the app uses free public servers that can be busy or rate-limited — you may sometimes get NO reply, slow replies, or strange / inaccurate answers.",
-                bodyHi = "बिना API Key के फ्री पब्लिक सर्वर व्यस्त हो सकते हैं — इसलिए हो सकता है आपको कभी जवाब न मिले, देर से मिले, या कभी-कभी अजीब / गलत जवाब मिल जाए।"
+                titleEn = "API Key Only · कोई बिल्ट-इन AI नहीं",
+                bodyEn = "Built-in third-party free AI engines have been removed for privacy & reliability. Add at least one API key in Settings to use AI Chat, Image Generation, Photo Reading, and Document Reading.",
+                bodyHi = "प्राइवेसी और सही जवाब के लिए बिल्ट-इन पब्लिक AI हटा दिए गए हैं। AI चैट, इमेज जनरेशन, फ़ोटो रीडिंग और PDF रीडिंग के लिए Settings में कम से कम एक API Key लगाएँ।"
             )
 
             Spacer(Modifier.height(2.dp))
@@ -1372,7 +1288,7 @@ fun AiTutorApiRecommendationScreen(
                     .height(44.dp)
             ) {
                 Text(
-                    text = "Continue Without Key · बिना Key के आगे बढ़ें",
+                    text = "I'll Add a Key Later · बाद में लगाऊँगा",
                     color = FocusPalette.TextSecondary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold

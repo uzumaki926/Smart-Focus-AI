@@ -44,7 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
@@ -689,21 +688,15 @@ fun AiTutorPage(
         when (vm.screen) {
             "dashboard" -> {
                 var dashboardPrompt by remember { mutableStateOf("") }
-                val activeEngineLabel = when (vm.chatRouteMode) {
-                    AiChatRouteMode.GOOGLE_DIRECT -> {
-                        val (persona, label) = vm.resolveActivePersonaAndLabel()
-                        val hasOfficialKey = vm.resolveMatchingConnectedApiProviderId(persona) != null
-                        val name = label ?: "Smart Tutor"
-                        if (hasOfficialKey) "$name · Official API" else "$name · Free In-App"
-                    }
-                    AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
-                    AiChatRouteMode.API_ONLY -> {
-                        if (availableProviders.isNotEmpty()) {
-                            "API Key: ${activeProvider.name}"
-                        } else {
-                            "Built-in Free AI Ready (No Key)"
-                        }
-                    }
+                val activeEngineLabel = if (availableProviders.isNotEmpty()) {
+                    val isAuto = AiAutoModelRouter.isAutoModelSelection(
+                        activeProvider.id,
+                        vm.savedModels[activeProvider.id]
+                    )
+                    val shortProv = activeProvider.name.substringBefore(" (")
+                    if (isAuto) "API Key · $shortProv (Auto)" else "API Key · $shortProv"
+                } else {
+                    "No API Key · Tap Settings"
                 }
                 val launchDashboardQuestion: () -> Unit = {
                     val (clamped, _) = GuruWordLimit.clampToMaxWords(
@@ -983,10 +976,14 @@ fun AiTutorPage(
 
                     // 2) Genspark-style "Choose Your AI" Multi-AI Selector Card
                     item {
+                        val hasImgKey = vm.hasAnyImageGenApiKey()
                         Surface(
                             color = FocusPalette.Surface,
                             shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Cyan.copy(alpha = 0.34f)),
+                            border = BorderStroke(
+                                1.dp,
+                                if (availableProviders.isNotEmpty()) FocusPalette.Emerald.copy(alpha = 0.36f) else FocusPalette.Amber.copy(alpha = 0.45f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -995,7 +992,7 @@ fun AiTutorPage(
                                     .background(
                                         Brush.linearGradient(
                                             listOf(
-                                                FocusPalette.Cyan.copy(alpha = 0.08f),
+                                                (if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber).copy(alpha = 0.08f),
                                                 FocusPalette.Surface
                                             )
                                         )
@@ -1008,21 +1005,25 @@ fun AiTutorPage(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        Icons.Default.AutoAwesome,
+                                        Icons.Default.Key,
                                         contentDescription = null,
-                                        tint = FocusPalette.Cyan,
+                                        tint = if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "AI Style Selector",
+                                            text = if (availableProviders.isNotEmpty()) {
+                                                "Your API Key AI (${availableProviders.size} Connected)"
+                                            } else {
+                                                "Connect Your API Key to Start"
+                                            },
                                             color = FocusPalette.TextPrimary,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
-                                            text = "Clean in-app study AI · works with or without API keys",
+                                            text = "100% API-key powered · Chat, Image Gen, Photo & Docs reading",
                                             color = FocusPalette.TextMuted,
                                             fontSize = 11.sp
                                         )
@@ -1035,154 +1036,55 @@ fun AiTutorPage(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Pill 1: Smart Tutor (DEFAULT balanced single in-app engine!)
-                                    val isSmartTutor = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        vm.selectedPersona == AiPersonaStyle.SMART_TUTOR
-                                    Surface(
-                                        color = if (isSmartTutor) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isSmartTutor) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
-                                        ),
-                                        modifier = Modifier.clickable {
-                                            vm.selectSinglePersona(AiPersonaStyle.SMART_TUTOR)
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            if (isSmartTutor) {
-                                                Icon(Icons.Default.Check, null, tint = FocusPalette.Marigold, modifier = Modifier.size(13.dp))
+                                    // Show ONLY user-connected API key providers
+                                    availableProviders.forEach { provider ->
+                                        val isActiveApi = activeProvider.id == provider.id
+                                        Surface(
+                                            color = if (isActiveApi) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isActiveApi) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
+                                            ),
+                                            modifier = Modifier.clickable {
+                                                vm.selectApiProviderFromChatBar(provider.id)
                                             }
-                                            Text(
-                                                text = "Smart Tutor",
-                                                color = if (isSmartTutor) Color.White else FocusPalette.TextPrimary,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-
-                                    // Pill 2: Google Direct (single in-chat grounded flow)
-                                    val isGoogleDirectOnly = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        vm.selectedPersona == AiPersonaStyle.GOOGLE_DIRECT
-                                    Surface(
-                                        color = if (isGoogleDirectOnly) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isGoogleDirectOnly) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
-                                        ),
-                                        modifier = Modifier.clickable {
-                                            vm.selectSinglePersona(AiPersonaStyle.GOOGLE_DIRECT)
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Icon(
-                                                if (isGoogleDirectOnly) Icons.Default.Check else Icons.Default.Language,
-                                                null,
-                                                tint = if (isGoogleDirectOnly) FocusPalette.Marigold else FocusPalette.Emerald,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "Google Direct",
-                                                color = if (isGoogleDirectOnly) Color.White else FocusPalette.TextPrimary,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                if (isActiveApi) {
+                                                    Icon(Icons.Default.Check, null, tint = FocusPalette.Marigold, modifier = Modifier.size(13.dp))
+                                                } else {
+                                                    Box(Modifier.size(6.dp).background(FocusPalette.Emerald, CircleShape))
+                                                }
+                                                Text(
+                                                    text = provider.name.substringBefore(" ("),
+                                                    color = if (isActiveApi) Color.White else FocusPalette.TextPrimary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.SemiBold
+                                                )
+                                            }
                                         }
                                     }
 
-                                    // Pill 3: Only Gemini (official API if key saved, else Gemini personality in-chat)
-                                    val isGeminiLocked = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        vm.selectedPersona == AiPersonaStyle.GEMINI
+                                    // Generate Image quick action pill (API key only)
                                     Surface(
-                                        color = if (isGeminiLocked) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
+                                        color = FocusPalette.Violet.copy(alpha = 0.12f),
                                         shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isGeminiLocked) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
-                                        ),
+                                        border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.45f)),
                                         modifier = Modifier.clickable {
-                                            vm.selectSinglePersona(AiPersonaStyle.GEMINI)
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                if (isGeminiLocked) Icons.Default.Check else Icons.Default.AutoAwesome,
-                                                null,
-                                                tint = if (isGeminiLocked) FocusPalette.Marigold else FocusPalette.Blue,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "Gemini",
-                                                color = if (isGeminiLocked) Color.White else FocusPalette.TextPrimary,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isGeminiLocked) FontWeight.Bold else FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-
-                                    // Pill 4: Only ChatGPT (official API if key saved, else ChatGPT personality in-chat)
-                                    val isChatGptLocked = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        vm.selectedPersona == AiPersonaStyle.CHATGPT
-                                    Surface(
-                                        color = if (isChatGptLocked) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isChatGptLocked) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
-                                        ),
-                                        modifier = Modifier.clickable {
-                                            vm.selectSinglePersona(AiPersonaStyle.CHATGPT)
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                if (isChatGptLocked) Icons.Default.Check else Icons.Default.AutoAwesome,
-                                                null,
-                                                tint = if (isChatGptLocked) FocusPalette.Marigold else FocusPalette.Violet,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "ChatGPT",
-                                                color = if (isChatGptLocked) Color.White else FocusPalette.TextPrimary,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isChatGptLocked) FontWeight.Bold else FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-
-                                    // Optional BYOK API Key pill
-                                    val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK ||
-                                        vm.chatRouteMode == AiChatRouteMode.API_ONLY
-                                    Surface(
-                                        color = if (isApiKey) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
-                                        shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isApiKey) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
-                                        ),
-                                        modifier = Modifier.clickable {
-                                            if (availableProviders.isNotEmpty()) {
-                                                vm.updateChatRouteMode(AiChatRouteMode.API_WITH_DIRECT_FALLBACK)
+                                            if (hasImgKey) {
+                                                vm.clearStatusNotice()
+                                                vm.createNewChat()
+                                                vm.createImageMode = true
+                                                vm.createPdfMode = false
                                             } else {
-                                                expandAllProviders = false
+                                                expandAllProviders = true
+                                                vm.clearStatusNotice()
+                                                vm.setInfoNotice("Add a free Image API key (Cloudflare / Hugging Face / Pollinations) or Gemini / OpenAI / OpenRouter key to generate images.")
                                                 vm.screen = "settings"
                                             }
                                         }
@@ -1192,36 +1094,56 @@ fun AiTutorPage(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
+                                            Icon(Icons.Default.Image, null, tint = FocusPalette.Violet, modifier = Modifier.size(13.dp))
+                                            Text(
+                                                text = "Generate Image",
+                                                color = FocusPalette.Violet,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    // Manage / Add API Keys pill
+                                    Surface(
+                                        color = if (availableProviders.isEmpty()) FocusPalette.Coral else FocusPalette.Card,
+                                        shape = RoundedCornerShape(99.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (availableProviders.isEmpty()) FocusPalette.Coral else FocusPalette.Border
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            expandAllProviders = true
+                                            vm.clearStatusNotice()
+                                            vm.screen = "settings"
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
                                             Icon(
-                                                if (isApiKey) Icons.Default.Check else Icons.Default.Key,
+                                                Icons.Default.Key,
                                                 null,
-                                                tint = if (isApiKey) FocusPalette.Marigold else FocusPalette.Amber,
+                                                tint = if (availableProviders.isEmpty()) Color.White else FocusPalette.Coral,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
-                                                text = if (availableProviders.isNotEmpty()) activeProvider.name else "API Key",
-                                                color = if (isApiKey) Color.White else FocusPalette.TextSecondary,
+                                                text = if (availableProviders.isEmpty()) "+ Add API Key" else "Manage Keys",
+                                                color = if (availableProviders.isEmpty()) Color.White else FocusPalette.TextPrimary,
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
                                 }
 
-                                val selectorFootNote = when (vm.chatRouteMode) {
-                                    AiChatRouteMode.GOOGLE_DIRECT -> {
-                                        val (p, label) = vm.resolveActivePersonaAndLabel()
-                                        val hasKey = vm.resolveMatchingConnectedApiProviderId(p) != null
-                                        val nm = label ?: "Smart Tutor"
-                                        if (hasKey) {
-                                            "Active: $nm (Official API connected) — adaptive answers up to 5,000 words, web diagrams & video links."
-                                        } else {
-                                            "Active: $nm (Free in-app AI, zero API key) — smart failover + live web/video search. Add Groq/Gemini key in Settings for photos & max depth."
-                                        }
-                                    }
-                                    AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
-                                    AiChatRouteMode.API_ONLY ->
-                                        "Using your encrypted personal API key directly inside chat (up to 5,000-word answers, photo/PDF doubts & verified video links)."
+                                val selectorFootNote = if (availableProviders.isNotEmpty()) {
+                                    val imgSuffix = if (hasImgKey) "Image Gen ready." else "Add an Image API key in Settings for AI image generation."
+                                    "Active: ${activeProvider.name} (encrypted on device) — Auto model routing for chat, photo & PDF/DOCX reading. $imgSuffix"
+                                } else {
+                                    "Add a free API key in Settings (OpenRouter, Gemini, Groq, Cerebras, Cloudflare, Mistral or OpenAI) to use AI Chat, Image Generation, Photo Reading & Docs Reading."
                                 }
                                 Text(
                                     text = selectorFootNote,
@@ -2066,7 +1988,7 @@ fun AiTutorPage(
                                     )
                                 }
                                 Text(
-                                    text = "Use any one free API key (Gemini, Groq, Cerebras, Mistral, Cloudflare Workers AI 10K Neurons/day, or OpenRouter :free) for fast streaming answers & photo/scanned-PDF reading.\nसही और तेज़ जवाब के लिए ऊपर किसी भी प्रोवाइडर की फ्री API Key लगाएँ।",
+                                    text = "Smart Focus AI uses only your personal encrypted API keys (Auto model selection enabled by default). Connect any provider below for Chat Answers, AI Image Generation, Photo Reading, and Document/PDF Reading.\nचैट, इमेज जनरेशन, फोटो रीडिंग और PDF/डॉक्यूमेंट्स के लिए अपनी API Key जोड़ें।",
                                     color = FocusPalette.TextSecondary,
                                     fontSize = 11.2.sp,
                                     lineHeight = 16.sp
@@ -2803,6 +2725,220 @@ fun AiTutorPage(
                     }
 
                     item {
+                        val hasDedicatedImgKey = vm.savedImageApiKey.isNotBlank()
+                        val hasAnyImgKey = vm.hasAnyImageGenApiKey()
+                        val detectedImgCfg = remember(vm.draftImageApiKey, vm.draftImageCfAccountId) {
+                            GuruApiImageGenerator.parseDedicatedImageApiConfig(
+                                vm.draftImageApiKey,
+                                vm.draftImageCfAccountId
+                            )
+                        }
+                        Surface(
+                            color = FocusPalette.Surface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasAnyImgKey) FocusPalette.Violet.copy(alpha = 0.5f) else FocusPalette.Border
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                var imgCardExpanded by remember(hasDedicatedImgKey) { mutableStateOf(false) }
+                                var showImgKeyPlain by remember { mutableStateOf(false) }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { imgCardExpanded = !imgCardExpanded },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            "AI Image Generation Key",
+                                            color = FocusPalette.TextPrimary,
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Surface(
+                                            color = if (hasAnyImgKey) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Card,
+                                            shape = RoundedCornerShape(99.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (hasAnyImgKey) FocusPalette.Emerald.copy(alpha = 0.5f) else FocusPalette.Border
+                                            )
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    hasDedicatedImgKey -> "Saved"
+                                                    hasAnyImgKey -> "Via Chat Key"
+                                                    else -> "API Key"
+                                                },
+                                                color = if (hasAnyImgKey) FocusPalette.Emerald else FocusPalette.TextMuted,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = if (imgCardExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (imgCardExpanded) "Collapse Image Key" else "Expand Image Key",
+                                        tint = FocusPalette.TextMuted,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                if (imgCardExpanded) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "Generate HD images strictly using your own API key. Saved Gemini, OpenAI, OpenRouter, or Cloudflare chat keys already work automatically — or paste a free dedicated key below (auto-detected: hf_ Hugging Face, sk_ Pollinations, or Cloudflare Workers AI token).",
+                                        color = FocusPalette.TextSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp
+                                    )
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        listOf(
+                                            "Cloudflare FLUX" to "https://dash.cloudflare.com/profile/api-tokens",
+                                            "Hugging Face" to "https://huggingface.co/settings/tokens",
+                                            "Pollinations" to "https://enter.pollinations.ai"
+                                        ).forEach { (label, url) ->
+                                            OutlinedButton(
+                                                onClick = { openExternalUrl(url) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.5f)),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Icon(Icons.Default.OpenInNew, null, tint = FocusPalette.Violet, modifier = Modifier.size(13.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(label, color = FocusPalette.Violet, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+
+                                    if (detectedImgCfg != null) {
+                                        Text(
+                                            text = "Detected: ${detectedImgCfg.provider.displayName} · ${detectedImgCfg.provider.autoModelSummary}",
+                                            color = FocusPalette.Cyan,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+
+                                    if (vm.imageKeyStatusMessage.isNotBlank()) {
+                                        val ok = vm.imageKeyStatusMessage.startsWith("Saved")
+                                        val rem = vm.imageKeyStatusMessage.startsWith("Removed")
+                                        val c = when {
+                                            ok -> FocusPalette.Emerald
+                                            rem -> FocusPalette.Amber
+                                            else -> FocusPalette.Rose
+                                        }
+                                        Surface(
+                                            color = c.copy(alpha = 0.13f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, c.copy(alpha = 0.35f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = vm.imageKeyStatusMessage,
+                                                color = c,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = vm.draftImageApiKey,
+                                        onValueChange = {
+                                            vm.draftImageApiKey = it
+                                            vm.imageKeyStatusMessage = ""
+                                        },
+                                        label = { Text("Image API Key (hf_... / sk_... / accountId:token)") },
+                                        singleLine = true,
+                                        visualTransformation = if (showImgKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            Row {
+                                                IconButton(onClick = { showImgKeyPlain = !showImgKeyPlain }) {
+                                                    Icon(
+                                                        if (showImgKeyPlain) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                        contentDescription = "Toggle visibility",
+                                                        tint = FocusPalette.TextMuted,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(onClick = {
+                                                    val clip = readClipboardPlainText(context)
+                                                    if (!clip.isNullOrBlank()) {
+                                                        vm.draftImageApiKey = normalizeSecretKey(clip)
+                                                        vm.imageKeyStatusMessage = ""
+                                                        Toast.makeText(context, "Pasted from clipboard", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }) {
+                                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste", tint = FocusPalette.Cyan, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+
+                                    if (detectedImgCfg?.provider == DedicatedImageProvider.CLOUDFLARE && !vm.draftImageApiKey.contains(":")) {
+                                        OutlinedTextField(
+                                            value = vm.draftImageCfAccountId,
+                                            onValueChange = {
+                                                vm.draftImageCfAccountId = it.trim()
+                                                vm.imageKeyStatusMessage = ""
+                                            },
+                                            label = { Text("Cloudflare Account ID (32-char hex)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { vm.saveDedicatedImageApiKey() },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = FocusPalette.Violet, contentColor = Color.White)
+                                        ) {
+                                            Text("Save Image Key", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        if (hasDedicatedImgKey || vm.draftImageApiKey.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = { vm.removeDedicatedImageApiKey() },
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.55f))
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Remove", tint = FocusPalette.Rose, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
                         val hasTavilySaved = vm.savedTavilyKey.isNotBlank()
                         Surface(
                             color = FocusPalette.Surface,
@@ -3080,28 +3216,34 @@ fun AiTutorPage(
                         }
                         Spacer(Modifier.width(4.dp))
 
-                        val isUsingFreeRoute = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT || availableProviders.isEmpty()
-                        val engineLabel = if (isUsingFreeRoute) {
-                            when (vm.selectedPersona) {
-                                AiPersonaStyle.GEMINI -> "Gemini Style · Free"
-                                AiPersonaStyle.CHATGPT -> "ChatGPT Style · Free"
-                                AiPersonaStyle.GOOGLE_DIRECT -> "Google Direct · Free"
-                                AiPersonaStyle.SMART_TUTOR -> "Smart Tutor · Free"
-                            }
-                        } else {
+                        val hasConnectedApi = availableProviders.isNotEmpty()
+                        val engineLabel = if (hasConnectedApi) {
                             val isAuto = AiAutoModelRouter.isAutoModelSelection(
                                 activeProvider.id,
                                 vm.savedModels[activeProvider.id]
                             )
                             val shortProv = activeProvider.name.substringBefore(" (")
                             if (isAuto) "$shortProv · Auto" else "$shortProv · API"
+                        } else {
+                            "Add API Key"
                         }
                         Box {
                             Surface(
                                 color = FocusPalette.Card,
                                 shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, FocusPalette.Border),
-                                modifier = Modifier.clickable { showProviderMenu = true }
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hasConnectedApi) FocusPalette.Border else FocusPalette.Amber.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier.clickable {
+                                    if (hasConnectedApi) {
+                                        showProviderMenu = true
+                                    } else {
+                                        expandAllProviders = true
+                                        vm.clearStatusNotice()
+                                        vm.screen = "settings"
+                                    }
+                                }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
@@ -3111,7 +3253,7 @@ fun AiTutorPage(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .background(
-                                                if (isUsingFreeRoute) FocusPalette.Emerald else accent,
+                                                if (hasConnectedApi) accent else FocusPalette.Amber,
                                                 CircleShape
                                             )
                                     )
@@ -3132,40 +3274,21 @@ fun AiTutorPage(
                                 onDismissRequest = { showProviderMenu = false },
                                 modifier = Modifier.background(FocusPalette.Surface)
                             ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Box(Modifier.size(7.dp).background(FocusPalette.Emerald, CircleShape))
+                                availableProviders.forEach { provider ->
+                                    val isActiveApi = activeProvider.id == provider.id
+                                    DropdownMenuItem(
+                                        text = {
                                             Text(
-                                                text = if (isUsingFreeRoute) "Built-in Free AI ✓" else "Built-in Free AI (No Key)",
+                                                text = if (isActiveApi) "${provider.name} ✓" else provider.name,
                                                 color = FocusPalette.TextPrimary,
-                                                fontWeight = if (isUsingFreeRoute) FontWeight.Bold else FontWeight.Normal
+                                                fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.Normal
                                             )
+                                        },
+                                        onClick = {
+                                            vm.selectApiProviderFromChatBar(provider.id)
+                                            showProviderMenu = false
                                         }
-                                    },
-                                    onClick = {
-                                        vm.selectFreeAiFromChatBar()
-                                        showProviderMenu = false
-                                    }
-                                )
-                                if (availableProviders.isNotEmpty()) {
-                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
-                                    availableProviders.forEach { provider ->
-                                        val isActiveApi = !isUsingFreeRoute && activeProvider.id == provider.id
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = if (isActiveApi) "${provider.name} ✓" else provider.name,
-                                                    color = FocusPalette.TextPrimary,
-                                                    fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.Normal
-                                                )
-                                            },
-                                            onClick = {
-                                                vm.selectApiProviderFromChatBar(provider.id)
-                                                showProviderMenu = false
-                                            }
-                                        )
-                                    }
+                                    )
                                 }
                                 HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
                                 DropdownMenuItem(
@@ -3313,7 +3436,7 @@ fun AiTutorPage(
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = "Adaptive answers (up to 5,000 words), verified one-shot study videos, real web diagrams, math formulas & PDFs.",
+                                        text = "Powered strictly by your API key — Chat answers, AI image generation, photo reading, PDF/DOCX reading & notes export.",
                                         color = FocusPalette.TextMuted,
                                         fontSize = 13.5.sp,
                                         lineHeight = 20.sp,
@@ -3321,8 +3444,8 @@ fun AiTutorPage(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     val chatStarters = listOf(
+                                        "Generate Image" to "Generate an image of a clean labeled solar system study poster on dark blue background",
                                         "One-Shot Video" to "Best one-shot revision video for Organic Chemistry with links and where it is hosted.",
-                                        "Web Diagram" to "Explain human heart structure and blood flow with a clean web diagram.",
                                         "Deep Dive Notes" to "Write complete exam-ready study notes on Newton's Laws of Motion with derivations and numericals.",
                                         "Quick Quiz" to "Give me 5 practice MCQs with step-by-step answers on Quadratic Equations."
                                     )
@@ -3718,8 +3841,7 @@ fun AiTutorPage(
                             (vm.createPdfMode && hasPrevAiReply)
                         )
 
-                    // Compact quick-controls strip inside chat (In-App AI / API Key switcher + Auto Web + Web Photos + PDF)
-                    var showRouteMenu by remember { mutableStateOf(false) }
+                    // Compact quick-controls strip inside chat (Generate Image + Auto Web + Web Photos + Create PDF)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3728,133 +3850,34 @@ fun AiTutorPage(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val routeMode = vm.chatRouteMode
-                        val isGoogleDirect = routeMode == AiChatRouteMode.GOOGLE_DIRECT
-                        val isAutoBackup = routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK
-                        val isHighlighted = isGoogleDirect || isAutoBackup
-                        val chipColor = when (routeMode) {
-                            AiChatRouteMode.GOOGLE_DIRECT -> FocusPalette.Emerald
-                            AiChatRouteMode.API_WITH_DIRECT_FALLBACK -> FocusPalette.Cyan
-                            AiChatRouteMode.API_ONLY -> FocusPalette.TextMuted
-                        }
-                        val (_, personaLabel) = vm.resolveActivePersonaAndLabel()
-                        val routeChipText = when (routeMode) {
-                            AiChatRouteMode.GOOGLE_DIRECT -> personaLabel ?: "Smart Tutor"
-                            AiChatRouteMode.API_WITH_DIRECT_FALLBACK -> "Auto · API+Free"
-                            AiChatRouteMode.API_ONLY -> "API Key"
-                        }
-                        Box {
-                            Surface(
-                                color = if (isHighlighted) chipColor.copy(alpha = 0.14f) else FocusPalette.Surface,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isHighlighted) chipColor.copy(alpha = 0.65f) else FocusPalette.Border
-                                ),
-                                modifier = Modifier.clickable {
-                                    showRouteMenu = true
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = when (routeMode) {
-                                            AiChatRouteMode.GOOGLE_DIRECT -> Icons.Default.AutoAwesome
-                                            else -> Icons.Default.Key
-                                        },
-                                        contentDescription = null,
-                                        tint = chipColor,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = routeChipText,
-                                        color = if (isHighlighted) chipColor else FocusPalette.TextMuted,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = null,
-                                        tint = chipColor,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
+                        val genImgOn = vm.createImageMode
+                        Surface(
+                            color = if (genImgOn) FocusPalette.Violet else FocusPalette.Surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (genImgOn) FocusPalette.Violet else FocusPalette.Violet.copy(alpha = 0.5f)),
+                            modifier = Modifier.clickable {
+                                val next = !genImgOn
+                                vm.createImageMode = next
+                                if (next) vm.createPdfMode = false
                             }
-
-                            DropdownMenu(
-                                expanded = showRouteMenu,
-                                onDismissRequest = { showRouteMenu = false },
-                                modifier = Modifier.background(FocusPalette.Card)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                AiChatRouteMode.entries.forEach { mode ->
-                                    val chosen = vm.chatRouteMode == mode
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(
-                                                    text = mode.label,
-                                                    color = if (chosen) FocusPalette.Emerald else FocusPalette.TextPrimary,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                                Text(
-                                                    text = mode.subtitle,
-                                                    color = FocusPalette.TextMuted,
-                                                    fontSize = 10.sp,
-                                                    maxLines = 2
-                                                )
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = when (mode) {
-                                                    AiChatRouteMode.GOOGLE_DIRECT -> Icons.Default.Language
-                                                    AiChatRouteMode.API_WITH_DIRECT_FALLBACK -> Icons.Default.AutoAwesome
-                                                    AiChatRouteMode.API_ONLY -> Icons.Default.Key
-                                                },
-                                                contentDescription = null,
-                                                tint = if (chosen) FocusPalette.Emerald else FocusPalette.TextMuted,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        },
-                                        trailingIcon = if (chosen) {
-                                            { Icon(Icons.Default.Check, contentDescription = null, tint = FocusPalette.Emerald, modifier = Modifier.size(15.dp)) }
-                                        } else null,
-                                        onClick = {
-                                            vm.updateChatRouteMode(mode)
-                                            showRouteMenu = false
-                                            Toast.makeText(context, "Mode: ${mode.label}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.6f))
-                                listOf(
-                                    AiPersonaStyle.SMART_TUTOR to "Smart Tutor (Default)",
-                                    AiPersonaStyle.GOOGLE_DIRECT to "Google Direct Style",
-                                    AiPersonaStyle.GEMINI to "Gemini Style",
-                                    AiPersonaStyle.CHATGPT to "ChatGPT Style"
-                                ).forEach { (style, label) ->
-                                    val isCur = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
-                                        vm.selectedPersona == style
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = if (isCur) "★ $label" else label,
-                                                color = if (isCur) FocusPalette.Emerald else FocusPalette.TextSecondary,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        onClick = {
-                                            vm.selectSinglePersona(style)
-                                            showRouteMenu = false
-                                            Toast.makeText(context, "AI Style: $label", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
+                                Icon(
+                                    Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (genImgOn) Color.White else FocusPalette.Violet,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (genImgOn) "Image Gen · ON" else "Generate Image",
+                                    color = if (genImgOn) Color.White else FocusPalette.Violet,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                         val webOn = vm.autoWebSearchEnabled
@@ -3906,7 +3929,11 @@ fun AiTutorPage(
                             color = if (pdfOn) FocusPalette.Rose else FocusPalette.Surface,
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, if (pdfOn) FocusPalette.Rose else FocusPalette.Rose.copy(alpha = 0.45f)),
-                            modifier = Modifier.clickable { vm.createPdfMode = !pdfOn }
+                            modifier = Modifier.clickable {
+                                val next = !pdfOn
+                                vm.createPdfMode = next
+                                if (next) vm.createImageMode = false
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -4084,9 +4111,10 @@ fun AiTutorPage(
                                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 21.5.sp),
                                 placeholder = {
                                     val hint = when {
+                                        vm.createImageMode -> "Describe image to generate (via API key)..."
                                         vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
                                         vm.createPdfMode -> "Enter topic for PDF notes..."
-                                        else -> "Ask anything, video link, or PDF (max 2,000 words)..."
+                                        else -> "Ask anything, generate image, attach photo/PDF..."
                                     }
                                     Text(hint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 },
@@ -4147,6 +4175,7 @@ fun AiTutorPage(
                                     .background(
                                         when {
                                             !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
+                                            vm.createImageMode -> Brush.linearGradient(listOf(FocusPalette.Violet, FocusPalette.Cyan))
                                             vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
                                             else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
                                         },

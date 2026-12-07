@@ -265,20 +265,44 @@ internal object GuruIntentRouter {
             .joinToString(" ") { tok -> tokenMap[tok] ?: tok }
     }
 
-    /** Always false now — synthetic AI image generation has been completely removed. */
-    fun isExplicitImageGenerationRequest(@Suppress("UNUSED_PARAMETER") prompt: String): Boolean = false
+    private val imageGenExclusionRegex = Regex(
+        """\b(mirror|lens|refraction|reflection|optics|focal\s+length|concave|convex|how\s+to|kaise\s+banay|python|code|html|css|pdf|slides|pptx|mcq|quiz|summarize|explain)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
-    /** Detects if user explicitly typed an AI-art generation prompt so we can politely fetch web photos if relevant. */
-    fun isLegacyAiArtPrompt(prompt: String): Boolean {
+    /**
+     * Returns true when the user explicitly asks to **generate / draw / create an AI image**
+     * (English, Hinglish, or Hindi), while skipping physics optics / "how to" / coding prompts.
+     */
+    fun isExplicitImageGenerationRequest(prompt: String): Boolean {
         val clean = prompt.trim()
-        if (clean.isEmpty()) return false
-        if (Regex("""\b(mirror|lens|refraction|reflection|optics|how\s+to|kaise\s+banay|python|code|pdf)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
-            return false
+        if (clean.length < 4) return false
+        if (Regex("""^/(imagine|draw|paint|img|image)\s+\S""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+            return true
         }
-        return Regex("""^/(imagine|draw|paint)\s+""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
-            Regex("""\b(generate|create)\s+(?:me\s+)?(?:an?\s+)?(?:realistic\s+|ai\s+)?(image|photo|picture|art|artwork|wallpaper|logo|anime|cartoon)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean) ||
-            Regex("""\bai\s+(image|photo|picture|art)\s+(generate|banao|bana\s*do|bna\s*do)\b""", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+        if (imageGenExclusionRegex.containsMatchIn(clean)) return false
+        return Regex(
+            """\b(generate|create|draw|paint|make|render|design)\s+(?:me\s+)?(?:an?\s+)?(?:hd\s+|4k\s+|realistic\s+|detailed\s+|clean\s+|ai\s+)?(image|photo|picture|pic|illustration|art|artwork|wallpaper|logo|poster|sketch|anime|cartoon|portrait|diagram)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(clean) ||
+            Regex(
+                """\b(?:ai\s+)?(image|photo|picture|pic|tasveer|tasvir|chitra|wallpaper|logo|poster|sketch|diagram)\s+(generate|banao|bana\s*do|bna\s*do|banaye|bnaye|create\s+karo|draw\s+karo)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(clean) ||
+            Regex("""(?:इमेज|फोटो|फ़ोटो|तस्वीर|चित्र|पोस्टर|लोगो|वॉलपेपर)\s*(?:बनाओ|बना\s*दो|बनाइए|जनरेट\s*करो|बनाएं)""").containsMatchIn(clean)
     }
+
+    /** Cleans trigger prefixes like `/imagine ` so the API image model gets a crisp visual prompt. */
+    fun extractImageGenerationPrompt(prompt: String): String {
+        val clean = prompt.trim()
+        return clean
+            .replace(Regex("""^/(imagine|draw|paint|img|image)\s+""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { clean }
+    }
+
+    /** Alias kept for compatibility with existing callers/tests. */
+    fun isLegacyAiArtPrompt(prompt: String): Boolean = isExplicitImageGenerationRequest(prompt)
 
     /** Strips any stray legacy `[GENERATE_IMAGE: ...]` tags defensively from LLM replies. */
     fun stripLegacyGenerateImageTags(aiResponse: String): String =

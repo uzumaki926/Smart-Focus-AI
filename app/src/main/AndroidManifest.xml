@@ -100,7 +100,7 @@
                 <data android:scheme="com.smartfocusai.app" />
             </intent-filter>
 
-            <!-- Receive images or text replies shared back from installed AI apps (ChatGPT, Gemini, Copilot, etc.) -->
+            <!-- Receive images or text notes shared into Smart Focus AI -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -142,6 +142,11 @@
                 android:value="User-started focus timer with live countdown notification" />
 
         </service>
+
+        <service
+            android:name=".TaskRemovalWatcherService"
+            android:exported="false"
+            android:stopWithTask="false" />
 
         <service
             android:name=".AppBlockerService"
