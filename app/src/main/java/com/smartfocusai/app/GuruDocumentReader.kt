@@ -345,13 +345,35 @@ internal fun extractDocxTextFromStream(
 
 /**
  * Heuristic check for scanned / handwritten image-only PDFs where text extraction yields
- * fewer than ~25 readable alphanumeric characters per page.
+ * fewer than ~25 readable alphanumeric characters per page — catches multi-page scanned PDFs
+ * even when every page contains a tiny watermark or "Page X of N" footer!
  */
 internal fun isLikelyScannedPdfText(extractedText: String, pageCount: Int): Boolean {
-    val cleanAlnum = extractedText.count { it.isLetterOrDigit() }
+    val strippedFooters = extractedText
+        .replace(Regex("""(?im)\bpage\s+\d+(\s*(of|/)\s*\d+)?\b"""), " ")
+        .replace(Regex("""(?im)\bscanned\s+(with|by)\s+[a-z0-9 ._+-]{2,32}\b"""), " ")
+    val cleanAlnum = strippedFooters.count { it.isLetterOrDigit() }
     if (cleanAlnum == 0) return true
     val safePages = pageCount.coerceAtLeast(1)
-    return (cleanAlnum / safePages) < 25 && cleanAlnum < 120
+    val avgPerPage = cleanAlnum.toDouble() / safePages.toDouble()
+    return avgPerPage < 25.0 && (safePages > 1 || cleanAlnum < 120)
+}
+
+/** Returns actual page count of a local PDF file via built-in Android PdfRenderer (or 1 on failure). */
+internal fun getPdfPageCount(pdfFile: File): Int {
+    if (!pdfFile.exists() || !pdfFile.isFile) return 1
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    return try {
+        pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(pfd)
+        renderer.pageCount.coerceAtLeast(1)
+    } catch (_: Exception) {
+        1
+    } finally {
+        runCatching { renderer?.close() }
+        runCatching { pfd?.close() }
+    }
 }
 
 /**

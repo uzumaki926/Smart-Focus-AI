@@ -931,10 +931,10 @@ internal object GuruMathAndMarkdown {
     fun buildInlineAnnotated(
         rawText: String,
         bodyColor: Color,
-        boldColor: Color = FocusPalette.Ink,
+        boldColor: Color = FocusPalette.TextPrimary,
         codeBg: Color = FocusPalette.CardSoft,
-        codeColor: Color = Color(0xFFB83B18),
-        mathColor: Color = Color(0xFF4C1D95),
+        codeColor: Color = if (FocusPalette.isDarkMode) Color(0xFFFFA07A) else Color(0xFFB83B18),
+        mathColor: Color = if (FocusPalette.isDarkMode) Color(0xFFC4B5FD) else Color(0xFF4C1D95),
         linkColor: Color = FocusPalette.Violet
     ): AnnotatedString = buildAnnotatedString {
         // Also normalize raw backslashed symbols if a model emitted "\times" or "\frac{a}{b}" outside $...$
@@ -1147,6 +1147,7 @@ internal fun GuruMarkdownText(
 ) {
     val context = LocalContext.current
     val blocks = remember(text) { GuruMathAndMarkdown.parseBlocks(text) }
+    val isDark = FocusPalette.isDarkMode
     val bodyColor = FocusPalette.TextPrimary
     val focusSafeUriHandler = remember(context) {
         object : UriHandler {
@@ -1171,17 +1172,17 @@ internal fun GuruMarkdownText(
                             3 -> Triple(17.5.sp, 25.sp, 4.dp)
                             else -> Triple(16.5.sp, 24.sp, 2.dp)
                         }
-                        val styled = remember(block.text) {
+                        val styled = remember(block.text, isDark) {
                             GuruMathAndMarkdown.buildInlineAnnotated(
                                 rawText = block.text,
-                                bodyColor = FocusPalette.Ink,
-                                boldColor = FocusPalette.Ink
+                                bodyColor = FocusPalette.TextPrimary,
+                                boldColor = FocusPalette.TextPrimary
                             )
                         }
                         Column(modifier = Modifier.padding(top = topPad)) {
                             Text(
                                 text = styled,
-                                color = FocusPalette.Ink,
+                                color = FocusPalette.TextPrimary,
                                 fontSize = fontSize,
                                 lineHeight = lineHeight,
                                 fontWeight = FontWeight.Bold,
@@ -1195,7 +1196,7 @@ internal fun GuruMarkdownText(
                     }
 
                     is GuruMdBlock.Paragraph -> {
-                        val styled = remember(block.text) {
+                        val styled = remember(block.text, isDark) {
                             GuruMathAndMarkdown.buildInlineAnnotated(
                                 rawText = block.text,
                                 bodyColor = bodyColor
@@ -1211,7 +1212,7 @@ internal fun GuruMarkdownText(
                     }
 
                     is GuruMdBlock.BulletItem -> {
-                        val styled = remember(block.text) {
+                        val styled = remember(block.text, isDark) {
                             GuruMathAndMarkdown.buildInlineAnnotated(
                                 rawText = block.text,
                                 bodyColor = bodyColor
@@ -1244,7 +1245,7 @@ internal fun GuruMarkdownText(
                     }
 
                     is GuruMdBlock.NumberedItem -> {
-                        val styled = remember(block.text) {
+                        val styled = remember(block.text, isDark) {
                             GuruMathAndMarkdown.buildInlineAnnotated(
                                 rawText = block.text,
                                 bodyColor = bodyColor
@@ -1297,7 +1298,7 @@ internal fun GuruMarkdownText(
                     }
 
                     is GuruMdBlock.BlockQuote -> {
-                        val styled = remember(block.text) {
+                        val styled = remember(block.text, isDark) {
                             GuruMathAndMarkdown.buildInlineAnnotated(
                                 rawText = block.text,
                                 bodyColor = FocusPalette.TextSecondary
@@ -1409,7 +1410,7 @@ private fun FormulaCard(
                         } else {
                             Text(
                                 text = formattedLines[idx],
-                                color = FocusPalette.Ink,
+                                color = FocusPalette.TextPrimary,
                                 fontSize = 18.sp,
                                 lineHeight = 27.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1421,7 +1422,7 @@ private fun FormulaCard(
                     formattedLines.forEach { fLine ->
                         Text(
                             text = fLine,
-                            color = FocusPalette.Ink,
+                            color = FocusPalette.TextPrimary,
                             fontSize = 18.sp,
                             lineHeight = 27.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1443,7 +1444,7 @@ private fun StackedFractionRow(frac: StackedFraction) {
         if (frac.prefix.isNotBlank()) {
             Text(
                 text = frac.prefix,
-                color = FocusPalette.Ink,
+                color = FocusPalette.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1454,7 +1455,7 @@ private fun StackedFractionRow(frac: StackedFraction) {
         ) {
             Text(
                 text = frac.numerator,
-                color = FocusPalette.Ink,
+                color = FocusPalette.TextPrimary,
                 fontSize = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -1478,7 +1479,7 @@ private fun StackedFractionRow(frac: StackedFraction) {
         if (frac.suffix.isNotBlank()) {
             Text(
                 text = frac.suffix,
-                color = FocusPalette.Ink,
+                color = FocusPalette.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1592,7 +1593,8 @@ private fun MarkdownTableCard(
                 ) {
                     for (c in 0 until colCount) {
                         val cell = row.getOrNull(c).orEmpty()
-                        val styled = remember(cell) {
+                        val isDarkCell = FocusPalette.isDarkMode
+                        val styled = remember(cell, isDarkCell) {
                             GuruMathAndMarkdown.buildInlineAnnotated(cell, FocusPalette.TextPrimary)
                         }
                         Text(

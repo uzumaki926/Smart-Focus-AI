@@ -902,6 +902,25 @@ fun SmartFocusApp(
                                         )
                                         persistRoutineTasks(prefs, tasks)
                                     },
+                                    onAddTaskWithReminder = { sec, title, timeStr, dur, wantReminder ->
+                                        val canRemind = wantReminder && RoutineTaskAlarmReceiver.parseTaskStartTime(timeStr) != null
+                                        val newTask = RoutineTask(
+                                            section = sec,
+                                            title = title,
+                                            done = false,
+                                            timeLabel = timeStr,
+                                            durationMinutes = dur,
+                                            reminderEnabled = canRemind
+                                        )
+                                        tasks.add(newTask)
+                                        persistRoutineTasks(prefs, tasks)
+                                        if (canRemind) {
+                                            RoutineTaskAlarmReceiver.scheduleTaskReminder(context, newTask)
+                                            Toast.makeText(context, "Added with daily reminder at $timeStr", Toast.LENGTH_SHORT).show()
+                                        } else if (wantReminder) {
+                                            Toast.makeText(context, "Added! Set a start time (e.g. 07:00 AM) to enable the alarm.", Toast.LENGTH_LONG).show()
+                                        }
+                                    },
                                     onTaskToggle = { id, checked ->
                                         val idx = tasks.indexOfFirst { it.id == id }
                                         if (idx >= 0) {

@@ -1265,7 +1265,7 @@ fun AppUsagePage(accent: Color) {
                     Icon(
                         imageVector = Icons.Default.Analytics,
                         contentDescription = null,
-                        tint = FocusPalette.Ink,
+                        tint = FocusPalette.TextPrimary,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -1452,7 +1452,7 @@ fun AppUsagePage(accent: Color) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh usage",
-                        tint = if (loading) FocusPalette.TextMuted else FocusPalette.Ink,
+                        tint = if (loading) FocusPalette.TextMuted else FocusPalette.TextPrimary,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -2293,7 +2293,7 @@ private fun ScreenTimeBarChartCanvas(
                     center = pt
                 )
                 drawCircle(
-                    color = FocusPalette.Ink,
+                    color = FocusPalette.TextPrimary,
                     radius = if (isToday) 2.2.dp.toPx() else 1.5.dp.toPx(),
                     center = pt
                 )

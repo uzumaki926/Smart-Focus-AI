@@ -52,7 +52,8 @@ data class GuruProvider(
     val name: String,
     val defaultModel: String,
     val website: String,
-    val defaultUrl: String = ""
+    val defaultUrl: String = "",
+    val suggestedModels: List<String> = emptyList()
 )
 
 internal val GURU_PROVIDERS = listOf(
@@ -60,44 +61,59 @@ internal val GURU_PROVIDERS = listOf(
         id = "gemini",
         name = "Google Gemini",
         defaultModel = "gemini-2.5-flash",
-        website = "https://aistudio.google.com/apikey"
+        website = "https://aistudio.google.com/apikey",
+        suggestedModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
     ),
     GuruProvider(
         id = "groq",
         name = "Groq (Fast Free)",
         defaultModel = "llama-3.3-70b-versatile",
-        website = "https://console.groq.com/keys"
+        website = "https://console.groq.com/keys",
+        suggestedModels = listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b")
     ),
     GuruProvider(
         id = "cerebras",
         name = "Cerebras (Ultra Fast)",
         defaultModel = "llama-3.3-70b",
-        website = "https://cloud.cerebras.ai/"
+        website = "https://cloud.cerebras.ai/",
+        suggestedModels = listOf("llama-3.3-70b", "llama3.1-8b", "qwen-3-32b")
     ),
     GuruProvider(
         id = "mistral",
         name = "Mistral AI",
         defaultModel = "mistral-small-latest",
-        website = "https://console.mistral.ai/api-keys"
+        website = "https://console.mistral.ai/api-keys",
+        suggestedModels = listOf("mistral-small-latest", "mistral-medium-latest", "open-mistral-nemo")
     ),
     GuruProvider(
         id = "cloudflare",
         name = "Cloudflare Workers AI",
         defaultModel = "@cf/openai/gpt-oss-20b",
         website = "https://dash.cloudflare.com/",
-        defaultUrl = "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1/chat/completions"
+        defaultUrl = "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1/chat/completions",
+        suggestedModels = listOf(
+            "@cf/openai/gpt-oss-20b",
+            "@cf/openai/gpt-oss-120b",
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        )
     ),
     GuruProvider(
         id = "openrouter",
         name = "OpenRouter",
         defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
-        website = "https://openrouter.ai/settings/keys"
+        website = "https://openrouter.ai/settings/keys",
+        suggestedModels = listOf(
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemini-2.0-flash-exp:free",
+            "openai/gpt-4o-mini"
+        )
     ),
     GuruProvider(
         id = "openai",
         name = "OpenAI / ChatGPT",
         defaultModel = "gpt-4o-mini",
-        website = "https://platform.openai.com/api-keys"
+        website = "https://platform.openai.com/api-keys",
+        suggestedModels = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o")
     )
 )
 

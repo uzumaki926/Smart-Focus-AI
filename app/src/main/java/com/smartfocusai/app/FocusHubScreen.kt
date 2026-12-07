@@ -741,7 +741,7 @@ internal fun FocusHubPage(
                     Icon(
                         imageVector = Icons.Default.History,
                         contentDescription = "Session History",
-                        tint = FocusPaper.Ink,
+                        tint = FocusPaper.TextPrimary,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -785,7 +785,7 @@ internal fun FocusHubPage(
             // Nudge banner if running without Overlay or Accessibility lock
             if (!overlayEnabled && !shieldEnabled) {
                 Surface(
-                    color = Color(0xFFFFF4E5),
+                    color = FocusPalette.MarigoldWash,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, FocusPaper.Amber.copy(alpha = 0.4f)),
                     modifier = Modifier
@@ -800,7 +800,7 @@ internal fun FocusHubPage(
                         Icon(Icons.Default.Info, contentDescription = null, tint = FocusPaper.Amber, modifier = Modifier.size(16.dp))
                         Text(
                             text = "Back is locked. Tap here (1 tap) to allow Screen Lock Overlay so Home & Recents stay blocked too.",
-                            color = Color(0xFF78350F),
+                            color = FocusPalette.Amber,
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
                             fontWeight = FontWeight.Medium
@@ -1065,7 +1065,7 @@ internal fun FocusHubPage(
 
             // Lock Readiness Status Strip
             Surface(
-                color = if (overlayEnabled) FocusPaper.Surface else Color(0xFFFFF4E5),
+                color = if (overlayEnabled) FocusPaper.Surface else FocusPalette.MarigoldWash,
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(
                     1.dp,
@@ -1104,7 +1104,7 @@ internal fun FocusHubPage(
                             overlayEnabled -> "Tap to enable Auto Re-Lock (Usage Access)"
                             else -> "Tap to lock Home & Recents (Overlay)"
                         },
-                        color = if (overlayEnabled) FocusPaper.TextSecondary else Color(0xFF78350F),
+                        color = if (overlayEnabled) FocusPaper.TextSecondary else FocusPalette.Amber,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1228,7 +1228,7 @@ internal fun FocusHubPage(
                 Icon(
                     imageVector = Icons.Default.History,
                     contentDescription = "Focus History",
-                    tint = FocusPaper.Ink,
+                    tint = FocusPaper.TextPrimary,
                     modifier = Modifier.size(19.dp)
                 )
                 if (snapshot.todayCompletedSessions > 0 || snapshot.currentStreakDays > 0) {
@@ -1666,7 +1666,7 @@ internal fun FocusHubPage(
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = null,
-                        tint = if (strictMode) FocusPaper.Coral else FocusPaper.Ink,
+                        tint = if (strictMode) FocusPaper.Coral else FocusPaper.TextPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1695,7 +1695,7 @@ internal fun FocusHubPage(
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = FocusPaper.Coral,
-                        uncheckedThumbColor = FocusPaper.Ink,
+                        uncheckedThumbColor = FocusPaper.TextPrimary,
                         uncheckedTrackColor = FocusPaper.Sand
                     )
                 )
@@ -2832,7 +2832,7 @@ private fun CustomDurationDialog(
                     onValueChange = { sliderVal = it },
                     valueRange = 1f..180f,
                     colors = SliderDefaults.colors(
-                        thumbColor = FocusPaper.Ink,
+                        thumbColor = FocusPaper.TextPrimary,
                         activeTrackColor = FocusPaper.Coral,
                         inactiveTrackColor = FocusPaper.Sand
                     )
@@ -2858,7 +2858,7 @@ private fun CustomDurationDialog(
                 shape = RoundedCornerShape(99.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPaper.Coral,
-                    contentColor = FocusPaper.Ink
+                    contentColor = Color.White
                 )
             ) {
                 Text("Set ${mins}m", fontWeight = FontWeight.ExtraBold)
@@ -2907,7 +2907,7 @@ private fun DailyGoalPickerDialog(
                         ) {
                             Text(
                                 text = formatEditorialDuration(goal),
-                                color = if (selected) Color.White else FocusPaper.Ink,
+                                color = if (selected) Color.White else FocusPaper.TextPrimary,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.sp
                             )
@@ -2924,7 +2924,7 @@ private fun DailyGoalPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = FocusPaper.Ink, fontWeight = FontWeight.Bold)
+                Text("Close", color = FocusPaper.TextPrimary, fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -2969,7 +2969,7 @@ private fun CustomLabelDialog(
                 shape = RoundedCornerShape(99.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPaper.Coral,
-                    contentColor = FocusPaper.Ink
+                    contentColor = Color.White
                 )
             ) {
                 Text("Save", fontWeight = FontWeight.ExtraBold)
@@ -3138,7 +3138,7 @@ internal fun FocusAppPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = FocusPaper.Ink, fontWeight = FontWeight.Bold)
+                Text("Close", color = FocusPaper.TextPrimary, fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -3248,7 +3248,7 @@ private fun FocusCompletionView(
                 shape = RoundedCornerShape(99.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FocusPaper.Coral,
-                    contentColor = FocusPaper.Ink
+                    contentColor = Color.White
                 )
             ) {
                 Text("Start Another Session", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
@@ -3339,7 +3339,7 @@ private fun FocusHistoryView(
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = FocusPaper.Ink, modifier = Modifier.size(19.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = FocusPaper.TextPrimary, modifier = Modifier.size(19.dp))
             }
             Spacer(Modifier.width(12.dp))
             Text(
@@ -3365,7 +3365,7 @@ private fun FocusHistoryView(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Logs", tint = FocusPaper.Ink, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Logs", tint = FocusPaper.TextPrimary, modifier = Modifier.size(17.dp))
                 }
                 Spacer(Modifier.width(6.dp))
                 Box(

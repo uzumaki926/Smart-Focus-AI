@@ -317,7 +317,7 @@ internal fun EditorialCoralGridEmblem(
 @Composable
 internal fun EditorialDiagonalArrowUpRight(
     size: Dp,
-    color: Color = FocusPalette.Ink
+    color: Color = FocusPalette.TextPrimary
 ) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
@@ -371,7 +371,7 @@ internal fun buildEditorialMixedDuration(
     totalMinutes: Int,
     numSizeSp: Float,
     unitSizeSp: Float,
-    numColor: Color = FocusPalette.Ink,
+    numColor: Color = FocusPalette.TextPrimary,
     unitColor: Color = numColor
 ): AnnotatedString {
     val safe = totalMinutes.coerceAtLeast(0)

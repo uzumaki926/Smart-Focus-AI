@@ -16,4 +16,11 @@
     <string name="reminder_notification_title">Time to Focus</string>
     <string name="reminder_notification_body">Your %1$d-minute focus block is ready. Open Smart Focus AI and tap Start Focus.</string>
     <string name="widget_smart_focus_desc">Shows today\'s focus minutes, streak, blocked distractions, and quick Start Focus / Ask AI Tutor buttons.</string>
+    <string name="widget_status_ready">READY</string>
+    <string name="widget_default_focus_stat">0m focused today</string>
+    <string name="widget_default_sub_stat">0 day streak · 0 distractions blocked</string>
+    <string name="widget_btn_start_focus">Start Focus</string>
+    <string name="widget_btn_start_focus_desc">Open Focus Timer</string>
+    <string name="widget_btn_ask_ai">Ask AI Tutor</string>
+    <string name="widget_btn_ask_ai_desc">Open AI Tutor</string>
 </resources>

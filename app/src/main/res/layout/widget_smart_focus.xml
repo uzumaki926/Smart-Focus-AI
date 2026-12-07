@@ -20,7 +20,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Smart Focus AI"
+            android:text="@string/app_name"
             android:textColor="#FFFFFF"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -34,9 +34,9 @@
             android:paddingTop="3dp"
             android:paddingRight="9dp"
             android:paddingBottom="3dp"
-            android:text="READY"
+            android:text="@string/widget_status_ready"
             android:textColor="#F5C351"
-            android:textSize="10sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -47,7 +47,7 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="0m focused today"
+        android:text="@string/widget_default_focus_stat"
         android:textColor="#FFFFFF"
         android:textSize="20sp"
         android:textStyle="bold" />
@@ -59,7 +59,7 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="0 day streak · 0 distractions blocked"
+        android:text="@string/widget_default_sub_stat"
         android:textColor="#D4EEE7"
         android:textSize="11sp" />
 
@@ -76,10 +76,10 @@
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:background="@drawable/widget_marigold_pill"
-            android:contentDescription="Open Focus Timer"
+            android:contentDescription="@string/widget_btn_start_focus_desc"
             android:gravity="center"
             android:maxLines="1"
-            android:text="Start Focus"
+            android:text="@string/widget_btn_start_focus"
             android:textColor="#0F211E"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -91,10 +91,10 @@
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill"
-            android:contentDescription="Open AI Tutor"
+            android:contentDescription="@string/widget_btn_ask_ai_desc"
             android:gravity="center"
             android:maxLines="1"
-            android:text="Ask AI Tutor"
+            android:text="@string/widget_btn_ask_ai"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />

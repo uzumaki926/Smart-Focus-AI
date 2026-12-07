@@ -60,6 +60,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
@@ -104,6 +107,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -135,1771 +139,6 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-private const val GURU_PREFS = "smart_focus_ai_tutor"
-private const val GURU_LEGACY_GEMINI_KEY = "gemini_api_key"
-private const val GURU_TAVILY_KEY = "tavily_search_api_key"
-private const val GURU_PROVIDERS_KEY = "multi_ai_providers"
-private const val GURU_SELECTED_KEY = "selected_ai_provider"
-internal const val MAX_CHAT_ATTACHED_IMAGES = 6
-
-class AiTutorViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val appCtx: Context get() = getApplication<Application>().applicationContext
-    private val metaPrefs = appCtx.getSharedPreferences(GURU_PREFS, Context.MODE_PRIVATE)
-
-    // Saved provider credentials (used for actual API calls & "Connected" status)
-    val savedKeys = mutableStateMapOf<String, String>()
-    val savedModels = mutableStateMapOf<String, String>()
-    var savedCustomName by mutableStateOf("Custom AI")
-        private set
-    var savedCustomUrl by mutableStateOf("")
-        private set
-    var savedTavilyKey by mutableStateOf("")
-        private set
-
-    // Editable draft values in Settings UI
-    val draftKeys = mutableStateMapOf<String, String>()
-    val draftModels = mutableStateMapOf<String, String>()
-    var draftCustomName by mutableStateOf("Custom AI")
-    var draftCustomUrl by mutableStateOf("")
-    var draftTavilyKey by mutableStateOf("")
-
-    var selectedProviderId by mutableStateOf(
-        metaPrefs.getString(GURU_SELECTED_KEY, "gemini") ?: "gemini"
-    )
-
-    var chats by mutableStateOf<List<GuruChat>>(emptyList())
-        private set
-    var currentChatId by mutableStateOf("")
-    var screen by mutableStateOf("dashboard")
-
-    var messageInput by mutableStateOf("")
-    var loading by mutableStateOf(false)
-        private set
-    var loadingStage by mutableStateOf("Thinking...")
-        private set
-    var streamingReplyText by mutableStateOf("")
-        private set
-    private var activeGenerationJob: kotlinx.coroutines.Job? = null
-    private var activeCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-    private var activeGenerationChatId: String = ""
-
-    var savedCloudflareAccountId by mutableStateOf("")
-        private set
-    var draftCloudflareAccountId by mutableStateOf("")
-
-    var recentWebSearches by mutableStateOf<List<String>>(emptyList())
-        private set
-
-    var readingDocument by mutableStateOf(false)
-        private set
-    var processingImage by mutableStateOf(false)
-        private set
-    var statusMessage by mutableStateOf("")
-
-    var autoWebSearchEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebSearchEnabled(appCtx))
-        private set
-    var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
-        private set
-    var createPdfMode by mutableStateOf(false)
-    var chatRouteMode by mutableStateOf(InAppAiPrefs.getChatRouteMode(appCtx))
-        private set
-    var selectedPersona by mutableStateOf(InAppAiPrefs.getSelectedPersona(appCtx))
-        private set
-    var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
-        private set
-    var googleAccountEmail by mutableStateOf(GoogleCloudConnector.getState(appCtx).email)
-        private set
-
-    var editingMessageIndex by mutableStateOf<Int?>(null)
-    var selectedImagePaths by mutableStateOf<List<String>>(emptyList())
-    var selectedImageMime by mutableStateOf<String?>(null)
-    var selectedDocumentName by mutableStateOf<String?>(null)
-    var selectedDocumentText by mutableStateOf<String?>(null)
-
-    var webQuery by mutableStateOf("")
-    var webSearching by mutableStateOf(false)
-        private set
-    var webError by mutableStateOf("")
-    var webProviderLabel by mutableStateOf("")
-    var webResults by mutableStateOf<List<GuruWebSource>>(emptyList())
-    var webImages by mutableStateOf<List<GuruWebImage>>(emptyList())
-    var webVideos by mutableStateOf<List<GuruVideoResult>>(emptyList())
-
-    val providerTestResults = mutableStateMapOf<String, String>()
-    val providerTesting = mutableStateMapOf<String, Boolean>()
-    var tavilyStatusMessage by mutableStateOf("")
-
-    init {
-        loadSavedProviderConfigs()
-        viewModelScope.launch(Dispatchers.IO) {
-            val loaded = AiTutorStorage.loadChats(appCtx)
-            val savedRecent = runCatching {
-                val arr = org.json.JSONArray(metaPrefs.getString("guru_recent_web_searches", "[]"))
-                (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
-            }.getOrDefault(emptyList())
-            withContext(Dispatchers.Main) {
-                chats = loaded
-                recentWebSearches = savedRecent.take(8)
-            }
-        }
-    }
-
-    private fun loadSavedProviderConfigs() {
-        GURU_PROVIDERS.forEach {
-            savedKeys[it.id] = ""
-            savedModels[it.id] = it.defaultModel
-            draftKeys[it.id] = ""
-            draftModels[it.id] = it.defaultModel
-        }
-        savedKeys["custom"] = ""
-        savedModels["custom"] = ""
-        draftKeys["custom"] = ""
-        draftModels["custom"] = ""
-
-        val providerJson = SecurePrefs.getString(appCtx, GURU_PROVIDERS_KEY)
-        if (providerJson.isNotBlank()) {
-            try {
-                val root = JSONObject(providerJson)
-                GURU_PROVIDERS.forEach { provider ->
-                    val obj = root.optJSONObject(provider.id)
-                    val key = normalizeSecretKey(obj?.optString("key", "").orEmpty())
-                    val model = obj?.optString("model", "").orEmpty().trim().ifBlank { provider.defaultModel }
-                    savedKeys[provider.id] = key
-                    savedModels[provider.id] = model
-                    draftKeys[provider.id] = key
-                    draftModels[provider.id] = model
-                    if (provider.id == "cloudflare") {
-                        val cfAcc = obj?.optString("accountId", "").orEmpty().trim()
-                        savedCloudflareAccountId = cfAcc
-                        draftCloudflareAccountId = cfAcc
-                    }
-                }
-                val customObj = root.optJSONObject("custom")
-                if (customObj != null) {
-                    val key = normalizeSecretKey(customObj.optString("key", ""))
-                    val model = customObj.optString("model", "").trim()
-                    val name = customObj.optString("name", "Custom AI").ifBlank { "Custom AI" }
-                    val url = customObj.optString("url", "").trim()
-                    savedKeys["custom"] = key
-                    savedModels["custom"] = model
-                    savedCustomName = name
-                    savedCustomUrl = url
-                    draftKeys["custom"] = key
-                    draftModels["custom"] = model
-                    draftCustomName = name
-                    draftCustomUrl = url
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        // Migrate legacy single Gemini key if present
-        val legacyGemini = normalizeSecretKey(
-            SecurePrefs.getString(appCtx, GURU_LEGACY_GEMINI_KEY)
-        )
-        if (savedKeys["gemini"].isNullOrBlank() && legacyGemini.isNotBlank()) {
-            savedKeys["gemini"] = legacyGemini
-            draftKeys["gemini"] = legacyGemini
-            persistEncryptedConfigs()
-        }
-        SecurePrefs.scrubLegacyKeys(
-            appCtx,
-            GURU_LEGACY_GEMINI_KEY,
-            GURU_PROVIDERS_KEY,
-            GURU_TAVILY_KEY
-        )
-
-        val tavily = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_TAVILY_KEY))
-        savedTavilyKey = tavily
-        draftTavilyKey = tavily
-    }
-
-    private fun persistEncryptedConfigs() {
-        val json = JSONObject()
-        GURU_PROVIDERS.forEach { provider ->
-            val pObj = JSONObject()
-                .put("key", savedKeys[provider.id].orEmpty())
-                .put("model", savedModels[provider.id].orEmpty().ifBlank { provider.defaultModel })
-            if (provider.id == "cloudflare") {
-                pObj.put("accountId", savedCloudflareAccountId.trim())
-            }
-            json.put(provider.id, pObj)
-        }
-        json.put(
-            "custom",
-            JSONObject()
-                .put("name", savedCustomName.ifBlank { "Custom AI" })
-                .put("key", savedKeys["custom"].orEmpty())
-                .put("model", savedModels["custom"].orEmpty())
-                .put("url", savedCustomUrl)
-        )
-
-        SecurePrefs.putString(appCtx, GURU_PROVIDERS_KEY, json.toString())
-        SecurePrefs.putString(appCtx, GURU_TAVILY_KEY, savedTavilyKey)
-        metaPrefs.edit().putString(GURU_SELECTED_KEY, selectedProviderId).apply()
-    }
-
-    fun allProviders(): List<GuruProvider> =
-        GURU_PROVIDERS + GuruProvider(
-            id = "custom",
-            name = savedCustomName.ifBlank { "Custom AI" },
-            defaultModel = "",
-            website = "",
-            defaultUrl = savedCustomUrl
-        )
-
-    fun isProviderSavedConnected(providerId: String): Boolean {
-        val hasKey = !savedKeys[providerId].isNullOrBlank()
-        if (!hasKey) return false
-        return when (providerId) {
-            "custom" -> savedCustomUrl.isNotBlank() && !savedModels["custom"].isNullOrBlank()
-            "cloudflare" -> savedCloudflareAccountId.isNotBlank()
-            else -> true
-        }
-    }
-
-    fun availableProviders(): List<GuruProvider> =
-        allProviders().filter { isProviderSavedConnected(it.id) }
-
-    fun setActiveProvider(providerId: String) {
-        if (!isProviderSavedConnected(providerId)) return
-        selectedProviderId = providerId
-        metaPrefs.edit().putString(GURU_SELECTED_KEY, providerId).apply()
-        statusMessage = ""
-    }
-
-    fun saveProvider(provider: GuruProvider): Boolean {
-        val key = normalizeSecretKey(draftKeys[provider.id].orEmpty())
-        if (key.isBlank()) {
-            providerTestResults[provider.id] = "Please enter an API key first."
-            return false
-        }
-        val model = draftModels[provider.id].orEmpty().trim().ifBlank { provider.defaultModel }
-        if (provider.id == "custom") {
-            val urlValidation = validateCustomApiEndpoint(draftCustomUrl)
-            if (urlValidation.isFailure) {
-                providerTestResults["custom"] =
-                    urlValidation.exceptionOrNull()?.message ?: "Invalid custom API URL."
-                return false
-            }
-            if (model.isBlank()) {
-                providerTestResults["custom"] = "Custom Model ID is required."
-                return false
-            }
-            savedCustomName = draftCustomName.trim().ifBlank { "Custom AI" }
-            savedCustomUrl = urlValidation.getOrThrow()
-            draftCustomName = savedCustomName
-            draftCustomUrl = savedCustomUrl
-        }
-        if (provider.id == "cloudflare") {
-            val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
-            if (cfCheck.isFailure) {
-                providerTestResults["cloudflare"] =
-                    cfCheck.exceptionOrNull()?.message ?: "Enter your Cloudflare Account ID."
-                return false
-            }
-            savedCloudflareAccountId = draftCloudflareAccountId.trim()
-            draftCloudflareAccountId = savedCloudflareAccountId
-        }
-
-        savedKeys[provider.id] = key
-        savedModels[provider.id] = model
-        draftKeys[provider.id] = key
-        draftModels[provider.id] = model
-
-        if (!isProviderSavedConnected(selectedProviderId)) {
-            selectedProviderId = provider.id
-        }
-        persistEncryptedConfigs()
-        providerTestResults[provider.id] = "Saved securely on device."
-        return true
-    }
-
-    fun saveTavilyKey(showFeedback: Boolean = false) {
-        val cleaned = normalizeSecretKey(draftTavilyKey)
-        if (showFeedback && cleaned.isBlank()) {
-            tavilyStatusMessage = "Please enter or paste a Tavily API key first."
-            return
-        }
-        savedTavilyKey = cleaned
-        draftTavilyKey = cleaned
-        persistEncryptedConfigs()
-        if (showFeedback) {
-            tavilyStatusMessage = "Saved securely on device."
-        }
-    }
-
-    fun removeTavilyKey() {
-        savedTavilyKey = ""
-        draftTavilyKey = ""
-        persistEncryptedConfigs()
-        tavilyStatusMessage = "Removed Tavily API key."
-    }
-
-    fun finishSettings(): Boolean {
-        saveTavilyKey()
-        // Validate and persist any provider where the user entered a draft key
-        allProviders().forEach { provider ->
-            val draft = normalizeSecretKey(draftKeys[provider.id].orEmpty())
-            val existing = savedKeys[provider.id].orEmpty()
-            val draftChanged = draft != existing ||
-                draftModels[provider.id].orEmpty().trim() != savedModels[provider.id].orEmpty() ||
-                (provider.id == "cloudflare" && draftCloudflareAccountId.trim() != savedCloudflareAccountId) ||
-                (provider.id == "custom" && (draftCustomUrl.trim() != savedCustomUrl || draftCustomName.trim() != savedCustomName))
-            if (draft.isNotBlank() && draftChanged) {
-                if (!saveProvider(provider)) {
-                    statusMessage = providerTestResults[provider.id].orEmpty()
-                    return false
-                }
-            }
-        }
-
-        val firstAvailable = availableProviders().firstOrNull()
-        if (firstAvailable != null && !isProviderSavedConnected(selectedProviderId)) {
-            selectedProviderId = firstAvailable.id
-            persistEncryptedConfigs()
-        }
-        statusMessage = ""
-        screen = "dashboard"
-        return true
-    }
-
-    fun deleteProvider(provider: GuruProvider) {
-        savedKeys[provider.id] = ""
-        draftKeys[provider.id] = ""
-        if (provider.id == "cloudflare") {
-            savedCloudflareAccountId = ""
-            draftCloudflareAccountId = ""
-        }
-        if (provider.id == "custom") {
-            savedCustomUrl = ""
-            draftCustomUrl = ""
-            savedModels["custom"] = ""
-            draftModels["custom"] = ""
-        }
-        providerTestResults[provider.id] = "Removed API key."
-        if (selectedProviderId == provider.id) {
-            selectedProviderId = availableProviders().firstOrNull()?.id ?: "gemini"
-        }
-        persistEncryptedConfigs()
-    }
-
-    fun testProvider(provider: GuruProvider) {
-        val key = normalizeSecretKey(draftKeys[provider.id].orEmpty())
-        if (key.isBlank()) {
-            providerTestResults[provider.id] = "Please enter an API key first."
-            return
-        }
-        val model = draftModels[provider.id].orEmpty().trim().ifBlank { provider.defaultModel }
-        val customUrl = when (provider.id) {
-            "custom" -> {
-                val check = validateCustomApiEndpoint(draftCustomUrl)
-                if (check.isFailure) {
-                    providerTestResults["custom"] = check.exceptionOrNull()?.message ?: "Invalid URL."
-                    return
-                }
-                if (model.isBlank()) {
-                    providerTestResults["custom"] = "Custom Model ID is required."
-                    return
-                }
-                check.getOrThrow()
-            }
-            "cloudflare" -> {
-                val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
-                if (cfCheck.isFailure) {
-                    providerTestResults["cloudflare"] = cfCheck.exceptionOrNull()?.message ?: "Invalid Cloudflare Account ID."
-                    return
-                }
-                draftCloudflareAccountId.trim()
-            }
-            else -> ""
-        }
-
-        providerTesting[provider.id] = true
-        providerTestResults[provider.id] = "Testing connection..."
-
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                requestAiProvider(
-                    providerId = provider.id,
-                    apiKey = key,
-                    model = model,
-                    messages = listOf(GuruChatMessage("Reply with OK to confirm connection.", true)),
-                    customApiUrl = customUrl
-                )
-            }
-            providerTesting[provider.id] = false
-            providerTestResults[provider.id] = if (result.isSuccess) {
-                "Connection successful"
-            } else {
-                "Connection failed: ${result.exceptionOrNull()?.message ?: "Unknown error"}"
-            }
-        }
-    }
-
-    private fun updateAndPersistChats(updated: List<GuruChat>) {
-        chats = updated
-        viewModelScope.launch(Dispatchers.IO) {
-            AiTutorStorage.saveChats(appCtx, updated)
-        }
-    }
-
-    fun clearPendingImage(deleteIfUnused: Boolean = true) {
-        val oldPaths = selectedImagePaths
-        selectedImagePaths = emptyList()
-        selectedImageMime = null
-        if (deleteIfUnused && oldPaths.isNotEmpty()) {
-            val currentChats = chats
-            viewModelScope.launch(Dispatchers.IO) {
-                oldPaths.distinct().forEach { oldPath ->
-                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
-                }
-            }
-        }
-    }
-
-    fun removePendingImageAt(index: Int, deleteIfUnused: Boolean = true) {
-        val current = selectedImagePaths
-        if (index !in current.indices) return
-        val removed = current[index]
-        val updated = current.toMutableList().apply { removeAt(index) }
-        selectedImagePaths = updated
-        if (updated.isEmpty()) selectedImageMime = null
-        if (deleteIfUnused && removed.isNotBlank() && removed !in updated) {
-            val currentChats = chats
-            viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, removed, currentChats)
-            }
-        }
-    }
-
-    fun attachCameraBitmap(bitmap: Bitmap) {
-        if (processingImage) return
-        if (selectedImagePaths.size >= MAX_CHAT_ATTACHED_IMAGES) {
-            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
-            return
-        }
-        processingImage = true
-        statusMessage = ""
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { AiTutorStorage.saveCompressedBitmap(appCtx, bitmap) }
-            }
-            processingImage = false
-            if (result.isSuccess) {
-                selectedImagePaths = (selectedImagePaths + result.getOrThrow()).take(MAX_CHAT_ATTACHED_IMAGES)
-                selectedImageMime = "image/jpeg"
-                selectedDocumentName = null
-                selectedDocumentText = null
-            } else {
-                statusMessage = "Could not save photo: ${result.exceptionOrNull()?.message}"
-            }
-        }
-    }
-
-    fun attachGalleryUris(uris: List<Uri>) {
-        if (processingImage || uris.isEmpty()) return
-        val remaining = MAX_CHAT_ATTACHED_IMAGES - selectedImagePaths.size
-        if (remaining <= 0) {
-            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
-            return
-        }
-        val toProcess = uris.take(remaining)
-        val skippedByCap = (uris.size - toProcess.size).coerceAtLeast(0)
-        processingImage = true
-        statusMessage = ""
-        viewModelScope.launch {
-            val (savedPaths, firstMime, failedCount) = withContext(Dispatchers.IO) {
-                val paths = mutableListOf<String>()
-                var mime: String? = null
-                var failed = 0
-                for (uri in toProcess) {
-                    val res = runCatching { AiTutorStorage.saveCompressedImageFromUri(appCtx, uri) }
-                    if (res.isSuccess) {
-                        val (p, m) = res.getOrThrow()
-                        paths.add(p)
-                        if (mime == null) mime = m
-                    } else {
-                        failed++
-                    }
-                }
-                Triple(paths, mime, failed)
-            }
-            processingImage = false
-            if (savedPaths.isNotEmpty()) {
-                selectedImagePaths = (selectedImagePaths + savedPaths).distinct().take(MAX_CHAT_ATTACHED_IMAGES)
-                selectedImageMime = firstMime ?: selectedImageMime ?: "image/jpeg"
-                selectedDocumentName = null
-                selectedDocumentText = null
-                statusMessage = when {
-                    skippedByCap > 0 && failedCount > 0 ->
-                        "Attached ${savedPaths.size} image(s). Max $MAX_CHAT_ATTACHED_IMAGES allowed; $failedCount could not be loaded."
-                    skippedByCap > 0 ->
-                        "Attached ${savedPaths.size} image(s) (max $MAX_CHAT_ATTACHED_IMAGES images per message)."
-                    failedCount > 0 ->
-                        "Attached ${savedPaths.size} image(s); $failedCount photo(s) could not be loaded."
-                    else -> ""
-                }
-            } else {
-                statusMessage = "Could not load selected photo(s)."
-            }
-        }
-    }
-
-    fun attachGalleryUri(uri: Uri) = attachGalleryUris(listOf(uri))
-
-    fun attachDocumentUri(uri: Uri, mimeType: String) {
-        if (readingDocument || loading) return
-        readingDocument = true
-        statusMessage = ""
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                var savedFile: File? = null
-                try {
-                    val docName = getGuruDocumentName(appCtx, uri)
-                    val file = saveGuruDocument(appCtx, uri)
-                    savedFile = file
-                    val isPdf = mimeType.contains("pdf", ignoreCase = true) ||
-                        file.extension.equals("pdf", true) ||
-                        docName.endsWith(".pdf", ignoreCase = true)
-                    val extractedResult = runCatching { extractGuruDocumentText(appCtx, file, mimeType) }
-                    val extracted = extractedResult.getOrNull()
-                    val isScanned = isPdf && (extracted == null || isLikelyScannedPdfText(extracted, 1))
-                    if (isScanned) {
-                        val renderedPages = renderPdfPagesToVisionImages(appCtx, file, maxPages = 3)
-                        if (renderedPages.isNotEmpty()) {
-                            Result.success(Triple(docName, null as String?, renderedPages))
-                        } else {
-                            Result.failure(
-                                extractedResult.exceptionOrNull()
-                                    ?: Exception("Scanned PDF detected, could not render pages.")
-                            )
-                        }
-                    } else if (extracted != null) {
-                        Result.success(Triple(docName, extracted, emptyList<Pair<String, String>>()))
-                    } else {
-                        Result.failure(extractedResult.exceptionOrNull() ?: Exception("Could not read document."))
-                    }
-                } catch (e: Exception) {
-                    Result.failure(e)
-                } finally {
-                    runCatching { savedFile?.delete() }
-                }
-            }
-            readingDocument = false
-            if (outcome.isSuccess) {
-                val (docName, extracted, renderedPages) = outcome.getOrThrow()
-                if (renderedPages.isNotEmpty()) {
-                    clearPendingImage(deleteIfUnused = true)
-                    selectedDocumentName = null
-                    selectedDocumentText = null
-                    selectedImagePaths = renderedPages.map { it.first }.take(MAX_CHAT_ATTACHED_IMAGES)
-                    selectedImageMime = "image/jpeg"
-                    statusMessage = "Scanned/handwritten PDF detected ($docName) — converted first ${renderedPages.size} page(s) to images for Vision AI!"
-                } else {
-                    clearPendingImage(deleteIfUnused = true)
-                    selectedDocumentName = docName
-                    selectedDocumentText = extracted
-                }
-            } else {
-                statusMessage = outcome.exceptionOrNull()?.message ?: "Could not read document."
-            }
-        }
-    }
-
-    fun createNewChat(keepDocument: Boolean = false, initialInput: String = "") {
-        currentChatId = ""
-        updateMessageInputClamped(initialInput)
-        clearPendingImage(deleteIfUnused = true)
-        if (!keepDocument) {
-            selectedDocumentName = null
-            selectedDocumentText = null
-        }
-        editingMessageIndex = null
-        statusMessage = ""
-        screen = "chat"
-    }
-
-    fun openExistingChat(chatId: String) {
-        currentChatId = chatId
-        editingMessageIndex = null
-        messageInput = ""
-        clearPendingImage(deleteIfUnused = true)
-        selectedDocumentName = null
-        selectedDocumentText = null
-        statusMessage = ""
-        screen = "chat"
-    }
-
-    fun startEditingMessage(index: Int, message: GuruChatMessage) {
-        if (loading || readingDocument || processingImage) return
-        clearPendingImage(deleteIfUnused = true)
-        editingMessageIndex = index
-        updateMessageInputClamped(message.text)
-        // Preserve existing photo(s) and document attachments when editing a message!
-        selectedImagePaths = message.allImagePaths.take(MAX_CHAT_ATTACHED_IMAGES)
-        selectedImageMime = message.imageMimeType
-        selectedDocumentName = message.documentName
-        selectedDocumentText = message.documentText
-    }
-
-    fun cancelEditing() {
-        editingMessageIndex = null
-        messageInput = ""
-        clearPendingImage(deleteIfUnused = true)
-        selectedDocumentName = null
-        selectedDocumentText = null
-    }
-
-    fun deleteChat(chatId: String) {
-        val removed = chats.firstOrNull { it.id == chatId }
-        val remaining = chats.filterNot { it.id == chatId }
-        updateAndPersistChats(remaining)
-        if (currentChatId == chatId) {
-            currentChatId = ""
-        }
-        if (removed != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteAttachmentsForChat(appCtx, removed, remaining)
-            }
-        }
-    }
-
-    fun togglePinChat(chatId: String) {
-        val updated = chats.map { c ->
-            if (c.id == chatId) c.copy(isPinned = !c.isPinned) else c
-        }
-        updateAndPersistChats(updated)
-    }
-
-    fun renameChat(chatId: String, newTitle: String) {
-        val clean = newTitle.trim().take(80)
-        if (clean.isEmpty()) return
-        val updated = chats.map { c ->
-            if (c.id == chatId) c.copy(title = clean) else c
-        }
-        updateAndPersistChats(updated)
-    }
-
-    fun setChatSubjectTag(chatId: String, tag: String) {
-        val clean = tag.trim().take(24)
-        val updated = chats.map { c ->
-            if (c.id == chatId) c.copy(subjectTag = clean) else c
-        }
-        updateAndPersistChats(updated)
-    }
-
-    fun stopGenerating() {
-        if (!loading) return
-        activeCancelFlag.set(true)
-        activeGenerationJob?.cancel()
-        activeGenerationJob = null
-        val partial = streamingReplyText.trim()
-        val chatId = activeGenerationChatId
-        if (partial.isNotEmpty() && chatId.isNotEmpty()) {
-            val latest = chats.firstOrNull { it.id == chatId }
-            if (latest != null) {
-                val stoppedMsg = GuruChatMessage(
-                    text = "$partial\n\n*(Stopped)*",
-                    isUser = false
-                )
-                val finalChat = latest.copy(
-                    updatedAt = System.currentTimeMillis(),
-                    messages = latest.messages + stoppedMsg
-                )
-                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == chatId })
-            }
-        }
-        streamingReplyText = ""
-        activeGenerationChatId = ""
-        loading = false
-        loadingStage = "Thinking..."
-        statusMessage = if (partial.isNotEmpty()) "Stopped — partial reply kept." else "Generation stopped."
-    }
-
-    fun clearRecentWebSearches() {
-        recentWebSearches = emptyList()
-        metaPrefs.edit().putString("guru_recent_web_searches", "[]").apply()
-    }
-
-    private fun recordRecentWebSearch(query: String) {
-        val clean = query.trim()
-        if (clean.length < 2) return
-        val next = (listOf(clean) + recentWebSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
-        recentWebSearches = next
-        val arr = org.json.JSONArray()
-        next.forEach { arr.put(it) }
-        metaPrefs.edit().putString("guru_recent_web_searches", arr.toString()).apply()
-    }
-
-    fun summarizeCurrentWebResultsInChat() {
-        val q = webQuery.trim()
-        if (webResults.isEmpty() && webVideos.isEmpty()) return
-        val digest = buildString {
-            append("Summarize these live web search results clearly for studying about \"$q\" with key bullet takeaways and citations:\n\n")
-            webResults.take(5).forEachIndexed { idx, s ->
-                append("${idx + 1}. ${s.title} (${s.url}): ${s.snippet.take(260)}\n")
-            }
-            if (webVideos.isNotEmpty()) {
-                append("\nStudy Videos found:\n")
-                webVideos.take(3).forEach { v ->
-                    append("- ${v.title} (${v.platform} · ${v.url})\n")
-                }
-            }
-        }
-        createNewChat(initialInput = digest.take(2400))
-        sendMessage()
-    }
-
-    fun toggleAutoWebSearch(enabled: Boolean) {
-        autoWebSearchEnabled = enabled
-        GoogleCloudConnector.setAutoWebSearchEnabled(appCtx, enabled)
-    }
-
-    fun toggleAutoWebImages(enabled: Boolean) {
-        autoWebImagesEnabled = enabled
-        GoogleCloudConnector.setAutoWebImagesEnabled(appCtx, enabled)
-    }
-
-    /** Updates chat input while strictly enforcing the 2,000-word maximum limit. Returns true if trimmed. */
-    fun updateMessageInputClamped(raw: String): Boolean {
-        val (clamped, trimmed) = GuruWordLimit.clampToMaxWords(raw, GuruWordLimit.MAX_USER_PROMPT_WORDS)
-        messageInput = clamped
-        return trimmed
-    }
-
-    /** Sends a 1-tap follow-up prompt inside the active chat (e.g. Videos / Simpler / Deep Dive). */
-    fun quickSendFollowUp(prompt: String) {
-        if (loading || readingDocument || processingImage) return
-        updateMessageInputClamped(prompt)
-        sendMessage()
-    }
-
-    fun refreshConnectorState() {
-        val st = GoogleCloudConnector.getState(appCtx)
-        isGoogleDriveConnected = st.isOAuthConnected
-        googleAccountEmail = st.email
-    }
-
-    fun mergeRestoredChats(restored: List<GuruChat>): Int {
-        if (restored.isEmpty()) return 0
-        val byId = LinkedHashMap<String, GuruChat>()
-        chats.forEach { byId[it.id] = it }
-        var addedOrUpdated = 0
-        restored.forEach { rc ->
-            val existing = byId[rc.id]
-            if (existing == null || rc.updatedAt > existing.updatedAt) {
-                byId[rc.id] = rc
-                addedOrUpdated++
-            }
-        }
-        val merged = byId.values.sortedByDescending { it.updatedAt }
-        updateAndPersistChats(merged)
-        return addedOrUpdated
-    }
-
-    fun performWebSearch(queryText: String) {
-        val trimmed = queryText.trim()
-        if (trimmed.isEmpty() || webSearching) return
-        webQuery = trimmed
-        recordRecentWebSearch(trimmed)
-        webSearching = true
-        webError = ""
-        webResults = emptyList()
-        webImages = emptyList()
-        webVideos = emptyList()
-        webProviderLabel = ""
-
-        val keyCopy = savedTavilyKey
-        viewModelScope.launch {
-            val webDeferred = withContext(Dispatchers.IO) {
-                val webRes = searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6, includeImages = true)
-                val vids = if (GuruIntentRouter.isStudyVideoRequest(trimmed)) {
-                    runCatching { searchStudyVideos(keyCopy, trimmed, maxVideos = 4) }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                webRes to vids
-            }
-            val (result, vids) = webDeferred
-            webSearching = false
-            webVideos = vids
-            if (result.isSuccess) {
-                val resp = result.getOrThrow()
-                webProviderLabel = resp.providerLabel
-                webResults = resp.sources
-                webImages = resp.images
-                if (resp.sources.isEmpty() && resp.images.isEmpty() && vids.isEmpty()) {
-                    webError = if (keyCopy.isBlank()) {
-                        "No instant summary found for this topic. Try broader terms, or add an optional free Tavily key in Settings for full web search."
-                    } else {
-                        "No results found. Try different search keywords."
-                    }
-                }
-            } else if (vids.isEmpty()) {
-                webError = result.exceptionOrNull()?.message ?: "Web search failed."
-            }
-        }
-    }
-
-    private fun buildChatTitle(question: String, imagePaths: List<String>, documentName: String?): String {
-        val clean = question.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
-        return when {
-            clean.isNotBlank() -> clean.take(40)
-            !documentName.isNullOrBlank() -> documentName.take(40)
-            imagePaths.size > 1 -> "${imagePaths.size} Photos Question"
-            imagePaths.isNotEmpty() -> "Photo Question"
-            else -> "Untitled Chat"
-        }
-    }
-
-    fun sendMessage() {
-        val editIdx = editingMessageIndex
-        val (clampedQuestion, _) = GuruWordLimit.clampToMaxWords(messageInput.trim(), GuruWordLimit.MAX_USER_PROMPT_WORDS)
-        val question = clampedQuestion.trim()
-        val imagePaths = selectedImagePaths.toList()
-        val imagePath = imagePaths.firstOrNull()
-        val hasImages = imagePaths.isNotEmpty()
-        val imageMime = selectedImageMime
-        val docName = selectedDocumentName
-        val docText = selectedDocumentText
-
-        val hasAttachment = hasImages || !docText.isNullOrBlank()
-        val existingChat = chats.firstOrNull { it.id == currentChatId }
-        val baseMessagesPreview = if (editIdx != null && existingChat != null) {
-            existingChat.messages.take(editIdx)
-        } else {
-            existingChat?.messages.orEmpty()
-        }
-        val lastAssistantMsg = baseMessagesPreview.lastOrNull { !it.isUser && it.text.isNotBlank() }
-
-        val pdfModeActive = createPdfMode
-        val emptyQuickPdf = question.isEmpty() && !hasAttachment && pdfModeActive && lastAssistantMsg != null
-
-        if (question.isEmpty() && !hasAttachment && !emptyQuickPdf) return
-        if (loading || readingDocument || processingImage) return
-
-        val effectiveQuestion = if (emptyQuickPdf) "Make a PDF of the previous answer" else question
-
-        // Instant in-chat PDF export for whole chat or follow-up ("iska pdf bana do" / "is chat ka pdf bana do")
-        val isWholeChatPdf = !hasAttachment &&
-            baseMessagesPreview.isNotEmpty() && GuruIntentRouter.isWholeChatPdfRequest(effectiveQuestion)
-        val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
-            lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
-
-        val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        val routeMode = chatRouteMode
-        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) {
-            resolveMatchingConnectedApiProviderId(selectedPersona)
-        } else null
-        val effectiveProvider = if (lockedPersonaProviderId != null) {
-            allProviders().firstOrNull { it.id == lockedPersonaProviderId } ?: provider
-        } else provider
-        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
-        val canUseDirectGoogle = imagePath.isNullOrBlank() && (
-            routeMode == AiChatRouteMode.GOOGLE_DIRECT ||
-                (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
-            )
-        val useDirectGoogleChat = imagePath.isNullOrBlank() && (
-            (routeMode == AiChatRouteMode.GOOGLE_DIRECT && lockedPersonaProviderId == null) ||
-                (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
-            )
-        if (!isWholeChatPdf && !isPrevAnswerPdf && !providerConnected && !canUseDirectGoogle) {
-            statusMessage = if (!imagePath.isNullOrBlank()) {
-                "Image / photo analysis ke liye Settings me API key connect karein (text chat free kaam karta hai)."
-            } else {
-                "API Key Only mode active — Settings me API key add karein ya Built-in Free AI choose karein."
-            }
-            screen = "settings"
-            return
-        }
-
-        val apiKey = savedKeys[effectiveProvider.id].orEmpty()
-        val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
-        val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
-        val tavilyKeyCopy = savedTavilyKey
-        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
-            effectiveQuestion,
-            hasAttachedDocument = !docText.isNullOrBlank(),
-            hasAttachedImage = !imagePath.isNullOrBlank()
-        )
-        val shouldAttachWebImages = autoWebImagesEnabled
-        val wantsPdf = pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)
-        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(effectiveQuestion)
-        val wantsVideos = !hasImages && GuruIntentRouter.isStudyVideoRequest(effectiveQuestion)
-
-        val chat = existingChat ?: GuruChat(
-            id = UUID.randomUUID().toString(),
-            title = buildChatTitle(effectiveQuestion, imagePaths, docName),
-            updatedAt = System.currentTimeMillis(),
-            messages = emptyList()
-        ).also { currentChatId = it.id }
-
-        val discardedMessages = if (editIdx != null && editIdx < chat.messages.size) {
-            chat.messages.drop(editIdx)
-        } else {
-            emptyList()
-        }
-        val baseMessages = if (editIdx != null) chat.messages.take(editIdx) else chat.messages
-
-        val updatedMessages = baseMessages + GuruChatMessage(
-            text = effectiveQuestion,
-            isUser = true,
-            imagePath = imagePath,
-            imageMimeType = imageMime,
-            imagePaths = if (imagePaths.size > 1) imagePaths else emptyList(),
-            documentName = docName,
-            documentText = docText
-        )
-
-        val updatedChat = chat.copy(
-            title = if (editIdx == 0 || chat.messages.isEmpty()) {
-                buildChatTitle(effectiveQuestion, imagePaths, docName)
-            } else {
-                chat.title
-            },
-            updatedAt = System.currentTimeMillis(),
-            messages = updatedMessages
-        )
-
-        val newChatList = listOf(updatedChat) + chats.filterNot { it.id == updatedChat.id }
-        updateAndPersistChats(newChatList)
-
-        // Clean up any images from truncated/replaced messages
-        if (discardedMessages.isNotEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                discardedMessages.flatMap { it.allImagePaths }.distinct().forEach { path ->
-                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, path, newChatList)
-                }
-            }
-        }
-
-        val targetChatId = updatedChat.id
-        val chatTitleHint = updatedChat.title
-        messageInput = ""
-        selectedImagePaths = emptyList()
-        selectedImageMime = null
-        selectedDocumentName = null
-        selectedDocumentText = null
-        editingMessageIndex = null
-        createPdfMode = false
-        loading = true
-        statusMessage = ""
-
-        if (isWholeChatPdf || isPrevAnswerPdf) {
-            loadingStage = "Creating PDF..."
-            val snapshotForChat = chat.copy(messages = baseMessages)
-            val prevMsg = lastAssistantMsg
-            viewModelScope.launch {
-                val pdfOut = withContext(Dispatchers.IO) {
-                    val res = if (isWholeChatPdf || prevMsg == null) {
-                        GuruPdfGenerator.createChatTranscriptPdf(appCtx, snapshotForChat)
-                    } else {
-                        val titleFromPrevUser = baseMessages
-                            .dropLastWhile { !it.isUser }
-                            .lastOrNull()?.text?.take(56)
-                            ?.ifBlank { chatTitleHint }
-                            ?: chatTitleHint
-                        GuruPdfGenerator.createNotesPdf(
-                            context = appCtx,
-                            title = titleFromPrevUser.ifBlank { "Study Notes" },
-                            markdownBody = prevMsg.text,
-                            localImagePaths = prevMsg.allImagePaths,
-                            remoteImages = prevMsg.webImages.take(2),
-                            sources = prevMsg.webSources
-                        )
-                    }
-                    if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
-                    val file = res.getOrThrow()
-                    val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
-                        .getOrDefault("Downloads/SmartFocusAI/${file.name}")
-                    Result.success(file to savedWhere)
-                }
-                val latestChat = chats.firstOrNull { it.id == targetChatId }
-                if (pdfOut.isSuccess && latestChat != null) {
-                    val (file, savedWhere) = pdfOut.getOrThrow()
-                    val label = if (isWholeChatPdf) "full chat" else "previous answer"
-                    val finalChat = latestChat.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = latestChat.messages + GuruChatMessage(
-                            text = "Here is the PDF of the **$label** (saved to `$savedWhere`).",
-                            isUser = false,
-                            pdfFilePath = file.absolutePath,
-                            pdfTitle = file.name
-                        )
-                    )
-                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                } else if (pdfOut.isFailure) {
-                    statusMessage = "PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}"
-                }
-                loading = false
-                loadingStage = "Thinking..."
-            }
-            return
-        }
-
-        // Built-in Free In-App AI route (zero API key, single clean persona, sequential healthy fallback)
-        if (useDirectGoogleChat) {
-            val (_, activeStageLabel) = resolveActivePersonaAndLabel()
-            val stageName = activeStageLabel ?: "Smart Tutor"
-            loadingStage = when {
-                wantsVideos -> "Finding verified study videos..."
-                shouldAutoWeb -> "$stageName · searching web..."
-                else -> "$stageName is thinking..."
-            }
-            val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-            activeCancelFlag = cancelFlag
-            activeGenerationChatId = targetChatId
-            streamingReplyText = ""
-            activeGenerationJob = viewModelScope.launch {
-                val directOutcome = executeDirectGoogleTurn(
-                    conversation = updatedMessages,
-                    userQuestion = effectiveQuestion,
-                    tavilyKey = tavilyKeyCopy,
-                    titleHint = chatTitleHint,
-                    runLiveSearch = shouldAutoWeb,
-                    fetchRealImages = shouldAttachWebImages,
-                    wantsVideos = wantsVideos,
-                    wantsPdf = wantsPdf,
-                    wantsSlides = wantsSlides,
-                    docName = docName,
-                    docText = docText,
-                    cancelFlag = cancelFlag
-                )
-                if (cancelFlag.get()) return@launch
-
-                val latestChat = chats.firstOrNull { it.id == targetChatId }
-                if (directOutcome.isSuccess && latestChat != null) {
-                    val finalChat = latestChat.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = latestChat.messages + directOutcome.getOrThrow().first
-                    )
-                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                    statusMessage = ""
-                } else {
-                    statusMessage = directOutcome.exceptionOrNull()?.message
-                        ?: "Could not reach AI right now. Internet check karke retry karein."
-                }
-                streamingReplyText = ""
-                activeGenerationChatId = ""
-                activeGenerationJob = null
-                loading = false
-                loadingStage = "Thinking..."
-            }
-            return
-        }
-
-        loadingStage = when {
-            wantsVideos -> "Finding verified study videos..."
-            shouldAutoWeb -> "${effectiveProvider.name} · searching web..."
-            else -> "${effectiveProvider.name} is thinking..."
-        }
-        val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-        activeCancelFlag = cancelFlag
-        activeGenerationChatId = targetChatId
-        streamingReplyText = ""
-        activeGenerationJob = viewModelScope.launch {
-            val outcome = executeEnrichedAiTurn(
-                providerId = effectiveProvider.id,
-                apiKey = apiKey,
-                model = model,
-                customEndpoint = customEndpoint,
-                tavilyKey = tavilyKeyCopy,
-                conversation = updatedMessages,
-                userQuestion = effectiveQuestion,
-                titleHint = chatTitleHint,
-                runAutoWeb = shouldAutoWeb,
-                fetchRealImages = shouldAttachWebImages,
-                wantsVideos = wantsVideos,
-                wantsPdf = wantsPdf,
-                wantsSlides = wantsSlides,
-                cancelFlag = cancelFlag
-            )
-            if (cancelFlag.get()) return@launch
-            streamingReplyText = ""
-            activeGenerationChatId = ""
-            activeGenerationJob = null
-            val latestChat = chats.firstOrNull { it.id == targetChatId }
-            if (outcome.isSuccess && latestChat != null) {
-                val finalChat = latestChat.copy(
-                    updatedAt = System.currentTimeMillis(),
-                    messages = latestChat.messages + outcome.getOrThrow()
-                )
-                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                statusMessage = ""
-            } else if (outcome.isFailure) {
-                val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
-                val tryAutoBackup = routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && imagePath.isNullOrBlank()
-                var backedUp = false
-                if (tryAutoBackup) {
-                    loadingStage = "API busy — answering via Built-in Free AI..."
-                    val directRes = executeDirectGoogleTurn(
-                        conversation = updatedMessages,
-                        userQuestion = effectiveQuestion,
-                        tavilyKey = tavilyKeyCopy,
-                        titleHint = chatTitleHint,
-                        runLiveSearch = shouldAutoWeb,
-                        fetchRealImages = shouldAttachWebImages,
-                        wantsVideos = wantsVideos,
-                        wantsPdf = wantsPdf,
-                        wantsSlides = wantsSlides,
-                        docName = docName,
-                        docText = docText
-                    )
-                    val fresh = chats.firstOrNull { it.id == targetChatId }
-                    if (directRes.isSuccess && fresh != null) {
-                        val finalChat = fresh.copy(
-                            updatedAt = System.currentTimeMillis(),
-                            messages = fresh.messages + directRes.getOrThrow().first
-                        )
-                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                        backedUp = true
-                    }
-                }
-                statusMessage = if (backedUp) {
-                    "API key limit/error — answered seamlessly via Free AI backup."
-                } else {
-                    "Failed to get response: $errMsg"
-                }
-            }
-            loading = false
-            loadingStage = "Thinking..."
-        }
-    }
-
-    fun updateChatRouteMode(mode: AiChatRouteMode) {
-        chatRouteMode = mode
-        InAppAiPrefs.setChatRouteMode(appCtx, mode)
-    }
-
-    /**
-     * When the user selects Gemini or ChatGPT style, uses their saved official API provider if
-     * connected — otherwise uses the built-in keyless in-app AI engine with that exact personality.
-     */
-    fun resolveMatchingConnectedApiProviderId(persona: AiPersonaStyle): String? {
-        return when (persona) {
-            AiPersonaStyle.GEMINI -> if (isProviderSavedConnected("gemini")) "gemini" else null
-            AiPersonaStyle.CHATGPT -> if (isProviderSavedConnected("openai")) "openai" else null
-            else -> null
-        }
-    }
-
-    /** Returns the active in-app AI persona & clean consistent engine label for replies. */
-    fun resolveActivePersonaAndLabel(): Pair<AiPersonaStyle, String?> {
-        return when (chatRouteMode) {
-            AiChatRouteMode.GOOGLE_DIRECT -> when (selectedPersona) {
-                AiPersonaStyle.GEMINI -> AiPersonaStyle.GEMINI to "Gemini Style"
-                AiPersonaStyle.CHATGPT -> AiPersonaStyle.CHATGPT to "ChatGPT Style"
-                AiPersonaStyle.GOOGLE_DIRECT -> AiPersonaStyle.GOOGLE_DIRECT to "Google Direct"
-                AiPersonaStyle.SMART_TUTOR -> AiPersonaStyle.SMART_TUTOR to "Smart Tutor"
-            }
-            AiChatRouteMode.API_WITH_DIRECT_FALLBACK,
-            AiChatRouteMode.API_ONLY -> when (selectedProviderId) {
-                "gemini" -> AiPersonaStyle.GEMINI to "Gemini"
-                "openai" -> AiPersonaStyle.CHATGPT to "ChatGPT"
-                else -> AiPersonaStyle.SMART_TUTOR to "Smart Tutor"
-            }
-        }
-    }
-
-    /** Selects the active in-app AI personality (single clean engine, zero Multi-AI racing). */
-    fun selectSinglePersona(persona: AiPersonaStyle) {
-        selectedPersona = persona
-        InAppAiPrefs.setSelectedPersona(appCtx, persona)
-        updateChatRouteMode(AiChatRouteMode.GOOGLE_DIRECT)
-    }
-
-    /** Attaches an image shared into Smart Focus AI from another Android app via ACTION_SEND. */
-    fun importSharedImageUri(uri: Uri) {
-        attachGalleryUris(listOf(uri))
-        screen = "chat"
-    }
-
-    /** Pre-fills text shared into Smart Focus AI from another Android app via ACTION_SEND (clamped to 2,000 words). */
-    fun importSharedText(rawText: String) {
-        val clean = rawText.trim()
-        if (clean.isBlank()) return
-        val combined = if (messageInput.isBlank()) clean else "${messageInput.trim()}\n\n$clean"
-        updateMessageInputClamped(combined)
-        screen = "chat"
-    }
-
-    private suspend fun executeEnrichedAiTurn(
-        providerId: String,
-        apiKey: String,
-        model: String,
-        customEndpoint: String,
-        tavilyKey: String,
-        conversation: List<GuruChatMessage>,
-        userQuestion: String,
-        titleHint: String,
-        runAutoWeb: Boolean,
-        fetchRealImages: Boolean,
-        wantsVideos: Boolean,
-        wantsPdf: Boolean,
-        wantsSlides: Boolean,
-        cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
-    ): Result<GuruChatMessage> {
-        var webContext = ""
-        var webSources = emptyList<GuruWebSource>()
-        val initialImages = mutableListOf<GuruWebImage>()
-        var fetchedVideos = emptyList<GuruVideoResult>()
-
-        if (wantsVideos) {
-            loadingStage = "Searching study videos..."
-            val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
-            fetchedVideos = withContext(Dispatchers.IO) {
-                runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
-                    .getOrDefault(emptyList())
-            }
-        }
-
-        if (runAutoWeb) {
-            loadingStage = "Searching the web..."
-            val includeInitialImgs = fetchRealImages && GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
-            val searchRes = withContext(Dispatchers.IO) {
-                runCatching {
-                    searchGuruWeb(
-                        apiKey = tavilyKey,
-                        query = userQuestion,
-                        maxResults = 5,
-                        includeImages = includeInitialImgs
-                    )
-                }.getOrNull()
-            }
-            if (searchRes != null && searchRes.isSuccess) {
-                val r = searchRes.getOrThrow()
-                val relevant = DirectGoogleChatClient.filterRelevantSources(userQuestion, r.sources)
-                webSources = relevant
-                if (relevant.isNotEmpty()) {
-                    webContext = r.contextText
-                }
-                initialImages.addAll(r.images)
-            }
-        }
-
-        val videoContext = buildVideoPromptContext(fetchedVideos)
-        loadingStage = if (GuruIntentRouter.wantsLongDetailedAnswer(userQuestion)) {
-            "Writing detailed explanation..."
-        } else {
-            "Thinking..."
-        }
-        val aiRes = withContext(Dispatchers.IO) {
-            requestAiProvider(
-                providerId = providerId,
-                apiKey = apiKey,
-                model = model,
-                messages = conversation,
-                customApiUrl = customEndpoint,
-                webSearchContext = webContext,
-                videoSearchContext = videoContext,
-                onPartialText = { partial ->
-                    if (!cancelFlag.get()) {
-                        viewModelScope.launch(Dispatchers.Main) {
-                            if (!cancelFlag.get() && loading) {
-                                streamingReplyText = partial
-                            }
-                        }
-                    }
-                },
-                isCancelled = { cancelFlag.get() }
-            )
-        }
-        if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
-
-        val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(aiRes.getOrThrow())
-        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
-
-        // Fetch REAL educational web diagrams/photos when helpful (zero AI image generation!)
-        val finalImages = mutableListOf<GuruWebImage>()
-        val seenImgUrls = HashSet<String>()
-        val wantsStudyImage = fetchRealImages && (
-            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries) ||
-                GuruIntentRouter.isLegacyAiArtPrompt(userQuestion)
-            )
-        if (wantsStudyImage) {
-            loadingStage = "Fetching web study images..."
-            val queries = if (imageTagQueries.isNotEmpty()) {
-                imageTagQueries
-            } else {
-                listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
-            }
-            val fetched = withContext(Dispatchers.IO) {
-                queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
-            }
-            fetched.forEach {
-                if (finalImages.size < 4 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
-            }
-            if (finalImages.isEmpty()) {
-                initialImages.forEach {
-                    if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
-                }
-            }
-        }
-
-        var pdfPath: String? = null
-        var pdfTitle: String? = null
-        if (wantsPdf) {
-            loadingStage = "Creating PDF..."
-            val t = titleHint.ifBlank { "Study Notes" }
-            val pdfRes = withContext(Dispatchers.IO) {
-                GuruPdfGenerator.createNotesPdf(
-                    context = appCtx,
-                    title = t,
-                    markdownBody = cleanText,
-                    localImagePaths = emptyList(),
-                    remoteImages = finalImages.take(2),
-                    sources = webSources
-                )
-            }
-            if (pdfRes.isSuccess) {
-                val f = pdfRes.getOrThrow()
-                pdfPath = f.absolutePath
-                pdfTitle = "$t.pdf"
-                withContext(Dispatchers.IO) {
-                    GuruPdfGenerator.saveFileToDownloads(appCtx, f, "application/pdf")
-                }
-            }
-        }
-
-        var slidesPath: String? = null
-        if (wantsSlides) {
-            loadingStage = "Creating Google Slides deck..."
-            val t = titleHint.ifBlank { "Study Slides" }
-            val sRes = withContext(Dispatchers.IO) {
-                GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
-            }
-            if (sRes.isSuccess) {
-                val f = sRes.getOrThrow()
-                slidesPath = f.absolutePath
-                withContext(Dispatchers.IO) {
-                    GuruPdfGenerator.saveFileToDownloads(
-                        appCtx,
-                        f,
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    )
-                }
-            }
-        }
-
-        return Result.success(
-            GuruChatMessage(
-                text = cleanText,
-                isUser = false,
-                webImages = finalImages,
-                webSources = webSources,
-                webVideos = fetchedVideos,
-                pdfFilePath = pdfPath,
-                pdfTitle = pdfTitle,
-                slidesFilePath = slidesPath
-            )
-        )
-    }
-
-    /**
-     * Resolves follow-up video prompts like `"iska one shot video do"` or `"video link bhejo"`
-     * by combining with the previous study topic message in this chat thread.
-     */
-    private fun resolveVideoPromptWithHistory(
-        userQuestion: String,
-        conversation: List<GuruChatMessage>
-    ): String {
-        val core = GuruIntentRouter.extractVideoTopicQuery(userQuestion)
-            .replace(Regex("""\b(one\s*shot|lecture|iska|isaka|iski|this|that|topic|same|upar|above)\b""", RegexOption.IGNORE_CASE), "")
-            .trim()
-        if (core.length >= 4) return userQuestion
-        val prevUserTopic = conversation.dropLast(1)
-            .lastOrNull { it.isUser && GuruIntentRouter.extractSignificantTopicTokens(it.text).isNotEmpty() }
-            ?.text?.take(100)
-        return if (!prevUserTopic.isNullOrBlank()) "$prevUserTopic $userQuestion" else userQuestion
-    }
-
-    /**
-     * 100% in-app Built-in Free AI turn — sequential healthy-first keyless AI endpoints with
-     * live Wikipedia/Tavily grounding, verified study videos, real educational web images,
-     * and optional inline PDF/Slides (zero API key required, zero Multi-AI racing).
-     */
-    private suspend fun executeDirectGoogleTurn(
-        conversation: List<GuruChatMessage>,
-        userQuestion: String,
-        tavilyKey: String,
-        titleHint: String,
-        runLiveSearch: Boolean,
-        fetchRealImages: Boolean,
-        wantsVideos: Boolean,
-        wantsPdf: Boolean,
-        wantsSlides: Boolean,
-        docName: String? = null,
-        docText: String? = null,
-        cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
-    ): Result<Pair<GuruChatMessage, Boolean>> {
-        val (activePersona, activeLabel) = resolveActivePersonaAndLabel()
-
-        val fetchedVideos = if (wantsVideos) {
-            loadingStage = "Finding verified study videos..."
-            val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
-            withContext(Dispatchers.IO) {
-                runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
-                    .getOrDefault(emptyList())
-            }
-        } else {
-            emptyList()
-        }
-
-        if (wantsVideos) {
-            loadingStage = "${activeLabel ?: "Smart Tutor"} is organizing videos..."
-        } else if (GuruIntentRouter.wantsLongDetailedAnswer(userQuestion)) {
-            loadingStage = "${activeLabel ?: "Smart Tutor"} is writing detailed notes..."
-        }
-
-        val directRes = withContext(Dispatchers.IO) {
-            DirectGoogleChatClient.answer(
-                conversation = conversation,
-                userQuestion = userQuestion,
-                tavilyApiKey = tavilyKey,
-                runLiveSearch = runLiveSearch,
-                wantsPdf = wantsPdf,
-                wantsSlides = wantsSlides,
-                documentName = docName,
-                documentText = docText,
-                persona = activePersona,
-                customEngineLabel = activeLabel,
-                videoResults = fetchedVideos,
-                onPartialText = { partial ->
-                    if (!cancelFlag.get()) {
-                        viewModelScope.launch(Dispatchers.Main) {
-                            if (!cancelFlag.get() && loading) {
-                                streamingReplyText = partial
-                            }
-                        }
-                    }
-                },
-                isCancelled = { cancelFlag.get() }
-            )
-        }
-        if (directRes.isFailure) {
-            return Result.failure(directRes.exceptionOrNull() ?: Exception("Built-in AI request failed."))
-        }
-        val payload = directRes.getOrThrow()
-        val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(payload.replyText)
-        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
-
-        // Fetch REAL web educational diagrams/photos when helpful (zero AI image generation!)
-        val finalImages = mutableListOf<GuruWebImage>()
-        val seenImgUrls = HashSet<String>()
-        val wantsStudyImage = fetchRealImages && (
-            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries) ||
-                GuruIntentRouter.isLegacyAiArtPrompt(userQuestion)
-            )
-        if (wantsStudyImage) {
-            loadingStage = "Fetching web diagrams..."
-            val queries = if (imageTagQueries.isNotEmpty()) {
-                imageTagQueries
-            } else {
-                listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
-            }
-            val fetched = withContext(Dispatchers.IO) {
-                queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
-            }
-            fetched.forEach {
-                if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
-            }
-        }
-
-        var pdfPath: String? = null
-        var pdfTitle: String? = null
-        if (wantsPdf) {
-            loadingStage = "Creating PDF..."
-            val t = titleHint.ifBlank { "Study Notes" }
-            val pdfRes = withContext(Dispatchers.IO) {
-                GuruPdfGenerator.createNotesPdf(
-                    context = appCtx,
-                    title = t,
-                    markdownBody = cleanText,
-                    localImagePaths = emptyList(),
-                    remoteImages = finalImages.take(2),
-                    sources = payload.sources
-                )
-            }
-            if (pdfRes.isSuccess) {
-                val f = pdfRes.getOrThrow()
-                pdfPath = f.absolutePath
-                pdfTitle = "$t.pdf"
-                withContext(Dispatchers.IO) {
-                    GuruPdfGenerator.saveFileToDownloads(appCtx, f, "application/pdf")
-                }
-            }
-        }
-
-        var slidesPath: String? = null
-        if (wantsSlides) {
-            loadingStage = "Creating Google Slides deck..."
-            val t = titleHint.ifBlank { "Study Slides" }
-            val sRes = withContext(Dispatchers.IO) {
-                GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
-            }
-            if (sRes.isSuccess) {
-                val f = sRes.getOrThrow()
-                slidesPath = f.absolutePath
-                withContext(Dispatchers.IO) {
-                    GuruPdfGenerator.saveFileToDownloads(
-                        appCtx,
-                        f,
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    )
-                }
-            }
-        }
-
-        val msg = GuruChatMessage(
-            text = cleanText.ifBlank { payload.replyText },
-            isUser = false,
-            webImages = finalImages,
-            webSources = payload.sources,
-            webVideos = fetchedVideos,
-            pdfFilePath = pdfPath,
-            pdfTitle = pdfTitle,
-            slidesFilePath = slidesPath
-        )
-        return Result.success(msg to payload.usedWebDigestOnly)
-    }
-
-    fun attachPdfToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String) -> Unit) {
-        val chat = chats.firstOrNull { it.id == chatId } ?: return
-        val msg = chat.messages.getOrNull(messageIndex) ?: return
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                val pdfRes = GuruPdfGenerator.createNotesPdf(
-                    context = appCtx,
-                    title = titleHint.ifBlank { chat.title },
-                    markdownBody = msg.text,
-                    localImagePaths = msg.allImagePaths,
-                    remoteImages = msg.webImages.take(2),
-                    sources = msg.webSources
-                )
-                if (pdfRes.isFailure) return@withContext Result.failure<Pair<File, String>>(pdfRes.exceptionOrNull()!!)
-                val file = pdfRes.getOrThrow()
-                val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
-                    .getOrDefault(file.name)
-                Result.success(file to savedWhere)
-            }
-            if (res.isSuccess) {
-                val (file, savedWhere) = res.getOrThrow()
-                val latest = chats.firstOrNull { it.id == chatId }
-                if (latest != null && messageIndex in latest.messages.indices) {
-                    val updatedMsgs = latest.messages.toMutableList()
-                    updatedMsgs[messageIndex] = updatedMsgs[messageIndex].copy(
-                        pdfFilePath = file.absolutePath,
-                        pdfTitle = file.name
-                    )
-                    updateAndPersistChats(
-                        listOf(latest.copy(messages = updatedMsgs)) + chats.filterNot { it.id == chatId }
-                    )
-                }
-                onDone("PDF saved to $savedWhere")
-            } else {
-                onDone("PDF failed: ${res.exceptionOrNull()?.message}")
-            }
-        }
-    }
-
-    fun attachSlidesToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String, File?, String?) -> Unit) {
-        val chat = chats.firstOrNull { it.id == chatId } ?: return
-        val msg = chat.messages.getOrNull(messageIndex) ?: return
-        val deckTitle = titleHint.ifBlank { chat.title }
-        viewModelScope.launch {
-            val out = withContext(Dispatchers.IO) {
-                val pptxRes = GuruSlidesGenerator.createPptxFile(appCtx, deckTitle, msg.text)
-                if (pptxRes.isFailure) return@withContext Result.failure<Triple<File, String, String?>>(pptxRes.exceptionOrNull()!!)
-                val file = pptxRes.getOrThrow()
-                val savedWhere = GuruPdfGenerator.saveFileToDownloads(
-                    appCtx,
-                    file,
-                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                ).getOrDefault(file.name)
-                var cloudLink: String? = null
-                if (GoogleCloudConnector.getState(appCtx).isOAuthConnected) {
-                    val cloudRes = GoogleCloudConnector.uploadFileToDrive(
-                        context = appCtx,
-                        file = file,
-                        mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                        targetName = deckTitle,
-                        convertToMimeType = "application/vnd.google-apps.presentation"
-                    )
-                    if (cloudRes.isSuccess) cloudLink = cloudRes.getOrThrow().webViewLink
-                }
-                Result.success(Triple(file, savedWhere, cloudLink))
-            }
-            if (out.isSuccess) {
-                val (file, savedWhere, cloudLink) = out.getOrThrow()
-                val latest = chats.firstOrNull { it.id == chatId }
-                if (latest != null && messageIndex in latest.messages.indices) {
-                    val updatedMsgs = latest.messages.toMutableList()
-                    updatedMsgs[messageIndex] = updatedMsgs[messageIndex].copy(slidesFilePath = file.absolutePath)
-                    updateAndPersistChats(
-                        listOf(latest.copy(messages = updatedMsgs)) + chats.filterNot { it.id == chatId }
-                    )
-                }
-                val note = if (cloudLink != null) "Created in Google Slides + saved to $savedWhere"
-                else "Slides saved to $savedWhere"
-                onDone(note, file, cloudLink)
-            } else {
-                onDone("Slides failed: ${out.exceptionOrNull()?.message}", null, null)
-            }
-        }
-    }
-
-    fun regenerateLastResponse(targetChat: GuruChat) {
-        if (loading || readingDocument || processingImage) return
-        val lastUserIdx = targetChat.messages.indexOfLast { it.isUser }
-        if (lastUserIdx < 0) return
-
-        val lastQuestion = targetChat.messages[lastUserIdx].text
-        val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
-        val hasImg = targetChat.messages[lastUserIdx].allImagePaths.isNotEmpty()
-
-        val provider = allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first()
-        val routeMode = chatRouteMode
-        val lockedPersonaProviderId = if (routeMode == AiChatRouteMode.GOOGLE_DIRECT) {
-            resolveMatchingConnectedApiProviderId(selectedPersona)
-        } else null
-        val effectiveProvider = if (lockedPersonaProviderId != null) {
-            allProviders().firstOrNull { it.id == lockedPersonaProviderId } ?: provider
-        } else provider
-        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
-        val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
-        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
-        val wantsVideos = !hasImg && GuruIntentRouter.isStudyVideoRequest(lastQuestion)
-        val useDirectGoogleForChat = !hasImg && (
-            (routeMode == AiChatRouteMode.GOOGLE_DIRECT && lockedPersonaProviderId == null) ||
-                (routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK && !providerConnected)
-            )
-        if (!providerConnected && !useDirectGoogleForChat) {
-            statusMessage = "Please add an API key in Settings (or switch mode to Built-in Free AI)."
-            return
-        }
-
-        val apiKey = savedKeys[effectiveProvider.id].orEmpty()
-        val model = savedModels[effectiveProvider.id].orEmpty().ifBlank { effectiveProvider.defaultModel }
-        val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
-        val tavilyKeyCopy = savedTavilyKey
-        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
-        val shouldAttachWebImages = autoWebImagesEnabled
-
-        val conversation = targetChat.messages.take(lastUserIdx + 1)
-        val trimmedChat = targetChat.copy(
-            updatedAt = System.currentTimeMillis(),
-            messages = conversation
-        )
-        updateAndPersistChats(listOf(trimmedChat) + chats.filterNot { it.id == targetChat.id })
-
-        loading = true
-        loadingStage = when {
-            wantsVideos -> "Finding verified study videos..."
-            useDirectGoogleForChat -> "Regenerating reply..."
-            shouldAutoWeb -> "Searching the web..."
-            else -> "Thinking..."
-        }
-        statusMessage = ""
-        val targetId = targetChat.id
-
-        viewModelScope.launch {
-            if (useDirectGoogleForChat) {
-                val lastUserMsg = targetChat.messages[lastUserIdx]
-                val directRes = executeDirectGoogleTurn(
-                    conversation = conversation,
-                    userQuestion = lastQuestion,
-                    tavilyKey = tavilyKeyCopy,
-                    titleHint = targetChat.title,
-                    runLiveSearch = shouldAutoWeb,
-                    fetchRealImages = shouldAttachWebImages,
-                    wantsVideos = wantsVideos,
-                    wantsPdf = wantsPdf,
-                    wantsSlides = wantsSlides,
-                    docName = lastUserMsg.documentName,
-                    docText = lastUserMsg.documentText
-                )
-                val latest = chats.firstOrNull { it.id == targetId }
-                if (directRes.isSuccess && latest != null) {
-                    val finalChat = latest.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = latest.messages + directRes.getOrThrow().first
-                    )
-                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetId })
-                    loading = false
-                    loadingStage = "Thinking..."
-                    return@launch
-                }
-                if (!providerConnected) {
-                    statusMessage = directRes.exceptionOrNull()?.message ?: "Could not refresh reply right now."
-                    loading = false
-                    loadingStage = "Thinking..."
-                    return@launch
-                }
-            }
-            val outcome = executeEnrichedAiTurn(
-                providerId = effectiveProvider.id,
-                apiKey = apiKey,
-                model = model,
-                customEndpoint = customEndpoint,
-                tavilyKey = tavilyKeyCopy,
-                conversation = conversation,
-                userQuestion = lastQuestion,
-                titleHint = targetChat.title,
-                runAutoWeb = shouldAutoWeb,
-                fetchRealImages = shouldAttachWebImages,
-                wantsVideos = wantsVideos,
-                wantsPdf = wantsPdf,
-                wantsSlides = wantsSlides
-            )
-            val latestChat = chats.firstOrNull { it.id == targetId }
-            if (outcome.isSuccess && latestChat != null) {
-                val updated = latestChat.copy(
-                    updatedAt = System.currentTimeMillis(),
-                    messages = latestChat.messages + outcome.getOrThrow()
-                )
-                updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
-            } else if (outcome.isFailure) {
-                val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
-                var backedUp = false
-                if (!hasImg && routeMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK) {
-                    val lastUserMsg = targetChat.messages[lastUserIdx]
-                    val directRes = executeDirectGoogleTurn(
-                        conversation = conversation,
-                        userQuestion = lastQuestion,
-                        tavilyKey = tavilyKeyCopy,
-                        titleHint = targetChat.title,
-                        runLiveSearch = shouldAutoWeb,
-                        fetchRealImages = shouldAttachWebImages,
-                        wantsVideos = wantsVideos,
-                        wantsPdf = wantsPdf,
-                        wantsSlides = wantsSlides,
-                        docName = lastUserMsg.documentName,
-                        docText = lastUserMsg.documentText
-                    )
-                    val fresh = chats.firstOrNull { it.id == targetId }
-                    if (directRes.isSuccess && fresh != null) {
-                        val finalChat = fresh.copy(
-                            updatedAt = System.currentTimeMillis(),
-                            messages = fresh.messages + directRes.getOrThrow().first
-                        )
-                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetId })
-                        backedUp = true
-                    }
-                }
-                statusMessage = if (backedUp) {
-                    "API key error — answered seamlessly via Free AI backup."
-                } else {
-                    "Regenerate failed: $errMsg"
-                }
-            }
-            loading = false
-            loadingStage = "Thinking..."
-        }
-    }
-}
-
 @Composable
 fun AiTutorPage(
     accent: Color,
@@ -1909,61 +148,125 @@ fun AiTutorPage(
     val uiScope = rememberCoroutineScope()
     var showProviderMenu by remember { mutableStateOf(false) }
 
-    // Read Aloud (TextToSpeech) state with clean auto-dispose & Hindi/English auto-locale detection
+    // Lazy Read Aloud (TextToSpeech) — initialized only on first "Listen" tap + auto-stops on navigation/chat switch!
     var speakingMessageKey by remember { mutableStateOf<String?>(null) }
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
-    val ttsEngine = remember(context.applicationContext) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-        }
-        instance
-    }
-    DisposableEffect(ttsEngine) {
-        onDispose {
-            runCatching { ttsEngine.stop() }
-            runCatching { ttsEngine.shutdown() }
-        }
-    }
-    val toggleSpeakMessage: (String, String) -> Unit = { key, rawMarkdown ->
-        if (speakingMessageKey == key) {
-            runCatching { ttsEngine.stop() }
-            speakingMessageKey = null
-        } else if (!ttsReady) {
-            Toast.makeText(context, "Voice engine initializing… try again in a second.", Toast.LENGTH_SHORT).show()
-        } else {
-            val plain = GuruMathAndMarkdown.toCleanPlainText(rawMarkdown).take(3800)
-            if (plain.isNotBlank()) {
-                val hasDevanagari = plain.any { it in '\u0900'..'\u097F' }
-                val targetLocale = if (hasDevanagari) java.util.Locale.forLanguageTag("hi-IN") else java.util.Locale.US
-                runCatching {
-                    val avail = ttsEngine.isLanguageAvailable(targetLocale)
-                    if (avail >= TextToSpeech.LANG_AVAILABLE) ttsEngine.language = targetLocale
-                }
-                ttsEngine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        uiScope.launch(Dispatchers.Main) {
-                            if (speakingMessageKey == key) speakingMessageKey = null
-                        }
+    var pendingTtsSpeak by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val startTtsPlayback: (TextToSpeech, String, String) -> Unit = { engine, key, rawMarkdown ->
+        val plain = GuruMathAndMarkdown.toCleanPlainText(rawMarkdown).take(3800)
+        if (plain.isNotBlank()) {
+            val hasDevanagari = plain.any { it in '\u0900'..'\u097F' }
+            val targetLocale = if (hasDevanagari) java.util.Locale.forLanguageTag("hi-IN") else java.util.Locale.US
+            runCatching {
+                val avail = engine.isLanguageAvailable(targetLocale)
+                if (avail >= TextToSpeech.LANG_AVAILABLE) engine.language = targetLocale
+            }
+            engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    uiScope.launch(Dispatchers.Main) {
+                        if (speakingMessageKey == key) speakingMessageKey = null
                     }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        uiScope.launch(Dispatchers.Main) {
-                            if (speakingMessageKey == key) speakingMessageKey = null
-                        }
-                    }
-                })
-                speakingMessageKey = key
-                runCatching {
-                    ttsEngine.stop()
-                    ttsEngine.speak(plain, TextToSpeech.QUEUE_FLUSH, null, key)
-                }.onFailure {
-                    speakingMessageKey = null
-                    Toast.makeText(context, "Could not start Read Aloud.", Toast.LENGTH_SHORT).show()
                 }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    uiScope.launch(Dispatchers.Main) {
+                        if (speakingMessageKey == key) speakingMessageKey = null
+                    }
+                }
+            })
+            speakingMessageKey = key
+            runCatching {
+                engine.stop()
+                engine.speak(plain, TextToSpeech.QUEUE_FLUSH, null, key)
+            }.onFailure {
+                speakingMessageKey = null
+                Toast.makeText(context, "Could not start Read Aloud.", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    LaunchedEffect(ttsReady, pendingTtsSpeak) {
+        val engine = ttsEngine
+        val req = pendingTtsSpeak
+        if (ttsReady && engine != null && req != null) {
+            pendingTtsSpeak = null
+            startTtsPlayback(engine, req.first, req.second)
+        }
+    }
+
+    LaunchedEffect(vm.screen, vm.currentChatId, vm.loading) {
+        if (speakingMessageKey != null && (vm.loading || vm.screen != "chat")) {
+            runCatching { ttsEngine?.stop() }
+            speakingMessageKey = null
+            pendingTtsSpeak = null
+        }
+    }
+    LaunchedEffect(vm.currentChatId) {
+        if (speakingMessageKey != null) {
+            runCatching { ttsEngine?.stop() }
+            speakingMessageKey = null
+            pendingTtsSpeak = null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { ttsEngine?.stop() }
+            runCatching { ttsEngine?.shutdown() }
+            ttsEngine = null
+            ttsReady = false
+        }
+    }
+
+    val toggleSpeakMessage: (String, String) -> Unit = { key, rawMarkdown ->
+        if (speakingMessageKey == key) {
+            runCatching { ttsEngine?.stop() }
+            speakingMessageKey = null
+            pendingTtsSpeak = null
+        } else {
+            val existing = ttsEngine
+            if (existing == null) {
+                pendingTtsSpeak = key to rawMarkdown
+                speakingMessageKey = key
+                var created: TextToSpeech? = null
+                created = TextToSpeech(context.applicationContext) { status ->
+                    uiScope.launch(Dispatchers.Main) {
+                        if (status == TextToSpeech.SUCCESS) {
+                            ttsReady = true
+                        } else {
+                            speakingMessageKey = null
+                            pendingTtsSpeak = null
+                            Toast.makeText(context, "Voice engine unavailable on this device.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                ttsEngine = created
+            } else if (!ttsReady) {
+                pendingTtsSpeak = key to rawMarkdown
+                speakingMessageKey = key
+            } else {
+                startTtsPlayback(existing, key, rawMarkdown)
+            }
+        }
+    }
+
+    // Shared Rename & Subject Tag dialog (accessible from Dashboard, History, AND Chat header!)
+    var renameTagTarget by remember { mutableStateOf<GuruChat?>(null) }
+    val activeRenameTarget = renameTagTarget
+    if (activeRenameTarget != null) {
+        ChatRenameTagDialog(
+            chat = activeRenameTarget,
+            accent = accent,
+            onDismiss = { renameTagTarget = null },
+            onSave = { newTitle, newTag ->
+                vm.renameChat(activeRenameTarget.id, newTitle)
+                vm.setChatSubjectTag(activeRenameTarget.id, newTag)
+                renameTagTarget = null
+            }
+        )
     }
 
     // Voice Input (Mic) via Android system Speech Recognizer (no RECORD_AUDIO permission needed!)
@@ -2174,14 +477,11 @@ fun AiTutorPage(
 
     fun openExternalUrl(url: String) {
         if (!isSafeExternalWebUrl(url)) {
+            vm.statusIsInfo = false
             vm.statusMessage = "Blocked unsafe link scheme."
             return
         }
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())))
-        } catch (_: Exception) {
-            vm.statusMessage = "Could not open browser for this link."
-        }
+        openExternalWebUrlSafe(context, url.trim())
     }
 
     fun navigateToDashboard() {
@@ -2210,6 +510,19 @@ fun AiTutorPage(
         }
     }
 
+    // Smooth auto-scroll during live SSE streaming (only when user is already near the bottom!)
+    val streamScrollTick = vm.streamingReplyText.length / 40
+    LaunchedEffect(streamScrollTick) {
+        if (vm.screen == "chat" && vm.loading && vm.streamingReplyText.isNotEmpty()) {
+            val info = chatListState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (total > 0 && lastVisible >= (total - 2).coerceAtLeast(0)) {
+                chatListState.scrollToItem(total - 1, Int.MAX_VALUE / 4)
+            }
+        }
+    }
+
     val deleteTarget = chatToDelete
     if (deleteTarget != null) {
         AlertDialog(
@@ -2218,7 +531,7 @@ fun AiTutorPage(
             title = { Text("Delete Chat?", color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "Permanently delete “${deleteTarget.title.ifBlank { "Untitled" }}” and any attached images?",
+                    text = "Permanently delete “${deleteTarget.title.ifBlank { "Untitled" }}” along with its attached images, PDFs, and slides?",
                     color = FocusPalette.TextMuted,
                     fontSize = 13.sp
                 )
@@ -2260,7 +573,13 @@ fun AiTutorPage(
             },
             onConnectApiKey = {
                 AppConsentPrefs.markAiTutorNoticeSeen(tutorConsentPrefs)
+                AppConsentPrefs.markAiTutorApiGuideSeen(tutorConsentPrefs)
                 aiTutorNoticeSeen = true
+                aiTutorApiGuideSeen = true
+                expandAllProviders = true
+                vm.clearStatusNotice()
+                vm.tavilyStatusMessage = ""
+                vm.screen = "settings"
             }
         )
         return
@@ -2513,14 +832,48 @@ fun AiTutorPage(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         },
+                                        trailingIcon = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = {
+                                                        if (vm.currentChatId.isBlank()) vm.createNewChat() else vm.screen = "chat"
+                                                        launchVoiceInput()
+                                                    },
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Mic,
+                                                        contentDescription = "Ask by voice",
+                                                        tint = FocusPalette.TextSecondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        if (vm.currentChatId.isBlank()) vm.createNewChat() else vm.screen = "chat"
+                                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                                        FocusSessionStore.markAllowedExternalLaunch()
+                                                        photoLauncher.launch("image/*")
+                                                    },
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.CameraAlt,
+                                                        contentDescription = "Scan / attach photo",
+                                                        tint = FocusPalette.TextSecondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                         keyboardActions = KeyboardActions(onSend = { launchDashboardQuestion() }),
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = FocusPalette.Ink,
-                                            unfocusedTextColor = FocusPalette.Ink,
+                                            focusedTextColor = FocusPalette.TextPrimary,
+                                            unfocusedTextColor = FocusPalette.TextPrimary,
                                             focusedContainerColor = FocusPalette.Card,
                                             unfocusedContainerColor = FocusPalette.Card,
-                                            focusedBorderColor = FocusPalette.Ink,
+                                            focusedBorderColor = FocusPalette.Coral,
                                             unfocusedBorderColor = Color.Transparent,
                                             cursorColor = FocusPalette.Coral
                                         )
@@ -2549,7 +902,8 @@ fun AiTutorPage(
                                     "Explain simply" to "Explain this topic in simple, clean bullet points: ",
                                     "Revision notes" to "Make short, bold, exam-ready revision notes on: ",
                                     "5 MCQs quiz" to "Create 5 practice MCQs with answers and brief explanations on: ",
-                                    "Generate image" to "Generate a clean educational diagram of: "
+                                    "Study diagram" to "Show verified educational diagram notes and key labeled parts for: ",
+                                    "One-shot video" to "Find the best one-shot study video lecture and quick summary on: "
                                 )
                                 Row(
                                     modifier = Modifier
@@ -2638,11 +992,11 @@ fun AiTutorPage(
                                     val isSmartTutor = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
                                         vm.selectedPersona == AiPersonaStyle.SMART_TUTOR
                                     Surface(
-                                        color = if (isSmartTutor) FocusPalette.Ink else FocusPalette.Card,
+                                        color = if (isSmartTutor) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
                                         shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isSmartTutor) FocusPalette.Ink else FocusPalette.Border
+                                            if (isSmartTutor) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.selectSinglePersona(AiPersonaStyle.SMART_TUTOR)
@@ -2669,11 +1023,11 @@ fun AiTutorPage(
                                     val isGoogleDirectOnly = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
                                         vm.selectedPersona == AiPersonaStyle.GOOGLE_DIRECT
                                     Surface(
-                                        color = if (isGoogleDirectOnly) FocusPalette.Ink else FocusPalette.Card,
+                                        color = if (isGoogleDirectOnly) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
                                         shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isGoogleDirectOnly) FocusPalette.Ink else FocusPalette.Border
+                                            if (isGoogleDirectOnly) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.selectSinglePersona(AiPersonaStyle.GOOGLE_DIRECT)
@@ -2703,11 +1057,11 @@ fun AiTutorPage(
                                     val isGeminiLocked = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
                                         vm.selectedPersona == AiPersonaStyle.GEMINI
                                     Surface(
-                                        color = if (isGeminiLocked) FocusPalette.Ink else FocusPalette.Card,
+                                        color = if (isGeminiLocked) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
                                         shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isGeminiLocked) FocusPalette.Ink else FocusPalette.Border
+                                            if (isGeminiLocked) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.selectSinglePersona(AiPersonaStyle.GEMINI)
@@ -2737,11 +1091,11 @@ fun AiTutorPage(
                                     val isChatGptLocked = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT &&
                                         vm.selectedPersona == AiPersonaStyle.CHATGPT
                                     Surface(
-                                        color = if (isChatGptLocked) FocusPalette.Ink else FocusPalette.Card,
+                                        color = if (isChatGptLocked) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
                                         shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isChatGptLocked) FocusPalette.Ink else FocusPalette.Border
+                                            if (isChatGptLocked) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             vm.selectSinglePersona(AiPersonaStyle.CHATGPT)
@@ -2771,11 +1125,11 @@ fun AiTutorPage(
                                     val isApiKey = vm.chatRouteMode == AiChatRouteMode.API_WITH_DIRECT_FALLBACK ||
                                         vm.chatRouteMode == AiChatRouteMode.API_ONLY
                                     Surface(
-                                        color = if (isApiKey) FocusPalette.Ink else FocusPalette.Card,
+                                        color = if (isApiKey) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
                                         shape = RoundedCornerShape(99.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isApiKey) FocusPalette.Ink else FocusPalette.Border
+                                            if (isApiKey) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
                                         ),
                                         modifier = Modifier.clickable {
                                             if (availableProviders.isNotEmpty()) {
@@ -3029,37 +1383,32 @@ fun AiTutorPage(
                                     }
                                 )
                                 TutorFeatureCard(
-                                    title = "API Settings",
-                                    subtitle = "Optional BYOK keys",
-                                    icon = Icons.Default.Settings,
+                                    title = "Voice Doubt",
+                                    subtitle = "Speak Hindi or English question",
+                                    icon = Icons.Default.Mic,
                                     gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
                                     borderColor = FocusPalette.Border,
                                     iconBg = FocusPalette.Emerald,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
-                                        expandAllProviders = false
-                                        vm.statusMessage = ""
-                                        vm.screen = "settings"
+                                        vm.clearStatusNotice()
+                                        if (vm.currentChatId.isBlank()) vm.createNewChat() else vm.screen = "chat"
+                                        launchVoiceInput()
                                     }
                                 )
                             }
 
                             TutorFeatureCard(
-                                title = "Connectors",
-                                subtitle = if (vm.isGoogleDriveConnected) {
-                                    vm.googleAccountEmail.ifBlank { "15 GB Google Drive Connected" }
-                                } else {
-                                    "15 GB Google Drive, Keep, Slides & AI Apps"
-                                },
-                                icon = Icons.Default.Extension,
+                                title = "Quick Quiz & Flashcards",
+                                subtitle = "Generate 5 practice MCQs with instant interactive scoring",
+                                icon = Icons.Default.Quiz,
                                 gradientColors = listOf(FocusPalette.Card, FocusPalette.Card),
                                 borderColor = FocusPalette.Border,
-                                iconBg = FocusPalette.Coral,
+                                iconBg = FocusPalette.MarigoldDeep,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
-                                    vm.refreshConnectorState()
-                                    vm.statusMessage = ""
-                                    vm.screen = "connectors"
+                                    vm.clearStatusNotice()
+                                    vm.createNewChat(initialInput = "Create 5 practice MCQs with answers and brief explanations on: ")
                                 }
                             )
                         }
@@ -3103,12 +1452,17 @@ fun AiTutorPage(
                             }
                         }
                     } else {
-                        items(vm.chats.take(6), key = { it.id }) { chat ->
+                        val recentSorted = vm.chats
+                            .sortedWith(compareByDescending<GuruChat> { it.isPinned }.thenByDescending { it.updatedAt })
+                            .take(6)
+                        items(recentSorted, key = { it.id }) { chat ->
                             ChatSummaryRow(
                                 chat = chat,
                                 accent = accent,
                                 onOpen = { vm.openExistingChat(chat.id) },
-                                onDelete = { chatToDelete = chat }
+                                onDelete = { chatToDelete = chat },
+                                onTogglePin = { vm.togglePinChat(chat.id) },
+                                onEditMeta = { renameTagTarget = chat }
                             )
                         }
                     }
@@ -3151,19 +1505,32 @@ fun AiTutorPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Button(
-                                        onClick = { vm.performWebSearch(vm.webQuery) },
-                                        enabled = !vm.webSearching && vm.webQuery.isNotBlank(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = FocusPalette.Coral,
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (vm.webSearching) "Searching..." else "Search Web", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    if (vm.webSearching) {
+                                        OutlinedButton(
+                                            onClick = { vm.cancelWebSearch() },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.65f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.Stop, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Cancel Search", color = FocusPalette.Rose, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { vm.performWebSearch(vm.webQuery) },
+                                            enabled = vm.webQuery.isNotBlank(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = FocusPalette.Coral,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Search Web", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -3781,18 +2148,32 @@ fun AiTutorPage(
                                 modifier = Modifier.padding(13.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                var backupExpanded by remember { mutableStateOf(false) }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { backupExpanded = !backupExpanded },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Appearance & Local Backup", color = FocusPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                                        Text("Exports chats & routine tasks as JSON (no API keys).", color = FocusPalette.TextMuted, fontSize = 10.8.sp)
+                                        Text(
+                                            if (backupExpanded) "Exports chats & routine tasks as JSON (no API keys)." else "Theme toggle · Tap to expand Export / Restore",
+                                            color = FocusPalette.TextMuted,
+                                            fontSize = 10.8.sp
+                                        )
                                     }
                                     BotanicalThemeTogglePill(compact = false)
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = if (backupExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (backupExpanded) "Collapse backup" else "Expand backup",
+                                        tint = FocusPalette.TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                Row(
+                                if (backupExpanded) Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -4184,6 +2565,40 @@ fun AiTutorPage(
                                             shape = RoundedCornerShape(14.dp),
                                             colors = tutorTextFieldColors()
                                         )
+                                        if (provider.suggestedModels.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val currentModel = vm.draftModels[provider.id].orEmpty().trim()
+                                                provider.suggestedModels.forEach { preset ->
+                                                    val isSel = currentModel.equals(preset, ignoreCase = true)
+                                                    val shortLabel = preset.substringAfterLast('/').removeSuffix(":free")
+                                                    Surface(
+                                                        color = if (isSel) accent.copy(alpha = 0.16f) else FocusPalette.CardSoft,
+                                                        shape = RoundedCornerShape(99.dp),
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (isSel) accent else FocusPalette.Border
+                                                        ),
+                                                        modifier = Modifier.clickable {
+                                                            vm.draftModels[provider.id] = preset
+                                                            vm.providerTestResults.remove(provider.id)
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = if (preset.endsWith(":free")) "$shortLabel · free" else shortLabel,
+                                                            color = if (isSel) accent else FocusPalette.TextSecondary,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
 
                                     if (provider.id == "custom") {
@@ -4296,8 +2711,11 @@ fun AiTutorPage(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(11.dp)
                             ) {
+                                var tavilyExpanded by remember(hasTavilySaved) { mutableStateOf(false) }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { tavilyExpanded = !tavilyExpanded },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -4328,8 +2746,15 @@ fun AiTutorPage(
                                             )
                                         }
                                     }
+                                    Icon(
+                                        imageVector = if (tavilyExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (tavilyExpanded) "Collapse Tavily" else "Expand Tavily",
+                                        tint = FocusPalette.TextMuted,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
 
+                                if (tavilyExpanded) Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                                 Text(
                                     text = "Free tier gives 1,000 live web searches/month. Without a key, Smart Focus AI automatically uses DuckDuckGo Instant Answers.",
                                     color = FocusPalette.TextSecondary,
@@ -4482,13 +2907,18 @@ fun AiTutorPage(
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                     }
 
                     item {
                         if (vm.statusMessage.isNotBlank()) {
-                            ErrorBanner(vm.statusMessage)
+                            if (vm.statusIsInfo) {
+                                InfoBanner(vm.statusMessage, onDismiss = { vm.clearStatusNotice() })
+                            } else {
+                                ErrorBanner(vm.statusMessage)
+                            }
                             Spacer(Modifier.height(8.dp))
                         }
                         Button(
@@ -4544,49 +2974,99 @@ fun AiTutorPage(
                         }
                         Spacer(Modifier.width(4.dp))
 
-                        if (availableProviders.isNotEmpty()) {
-                            Box {
-                                Surface(
-                                    color = FocusPalette.Card,
-                                    shape = RoundedCornerShape(18.dp),
-                                    border = BorderStroke(1.dp, FocusPalette.Border),
-                                    modifier = Modifier.clickable { showProviderMenu = true }
+                        val isUsingFreeRoute = vm.chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT || availableProviders.isEmpty()
+                        val engineLabel = if (isUsingFreeRoute) {
+                            when {
+                                vm.multiStyleEnabled && vm.multiStyleSelection.size >= 2 -> "Auto-Mix · Free"
+                                vm.selectedPersona == AiPersonaStyle.GEMINI -> "Gemini Style · Free"
+                                vm.selectedPersona == AiPersonaStyle.CHATGPT -> "ChatGPT Style · Free"
+                                else -> "Smart Tutor · Free"
+                            }
+                        } else {
+                            "${activeProvider.name.substringBefore(" (")} · API"
+                        }
+                        Box {
+                            Surface(
+                                color = FocusPalette.Card,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, FocusPalette.Border),
+                                modifier = Modifier.clickable { showProviderMenu = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(modifier = Modifier.size(7.dp).background(accent, CircleShape))
-                                        Spacer(Modifier.width(7.dp))
-                                        Text(activeProvider.name, color = FocusPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        Text("  ▼", color = FocusPalette.TextMuted, fontSize = 9.sp)
-                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(
+                                                if (isUsingFreeRoute) FocusPalette.Emerald else accent,
+                                                CircleShape
+                                            )
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = engineLabel,
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text("  ▼", color = FocusPalette.TextMuted, fontSize = 9.sp)
                                 }
-                                DropdownMenu(
-                                    expanded = showProviderMenu,
-                                    onDismissRequest = { showProviderMenu = false },
-                                    modifier = Modifier.background(FocusPalette.Surface)
-                                ) {
+                            }
+                            DropdownMenu(
+                                expanded = showProviderMenu,
+                                onDismissRequest = { showProviderMenu = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(Modifier.size(7.dp).background(FocusPalette.Emerald, CircleShape))
+                                            Text(
+                                                text = if (isUsingFreeRoute) "Built-in Free AI ✓" else "Built-in Free AI (No Key)",
+                                                color = FocusPalette.TextPrimary,
+                                                fontWeight = if (isUsingFreeRoute) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        vm.selectFreeAiFromChatBar()
+                                        showProviderMenu = false
+                                    }
+                                )
+                                if (availableProviders.isNotEmpty()) {
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
                                     availableProviders.forEach { provider ->
+                                        val isActiveApi = !isUsingFreeRoute && activeProvider.id == provider.id
                                         DropdownMenuItem(
-                                            text = { Text(provider.name, color = FocusPalette.TextPrimary) },
+                                            text = {
+                                                Text(
+                                                    text = if (isActiveApi) "${provider.name} ✓" else provider.name,
+                                                    color = FocusPalette.TextPrimary,
+                                                    fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
                                             onClick = {
-                                                vm.setActiveProvider(provider.id)
+                                                vm.selectApiProviderFromChatBar(provider.id)
                                                 showProviderMenu = false
                                             }
                                         )
                                     }
                                 }
+                                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+                                DropdownMenuItem(
+                                    text = { Text("+ Connect / Manage API Keys", color = FocusPalette.Coral, fontWeight = FontWeight.SemiBold) },
+                                    onClick = {
+                                        showProviderMenu = false
+                                        expandAllProviders = true
+                                        vm.clearStatusNotice()
+                                        vm.screen = "settings"
+                                    }
+                                )
                             }
-                        } else {
-                            StatusBadgePill(
-                                label = "Connect API Key",
-                                dotColor = FocusPalette.Amber,
-                                modifier = Modifier.clickable {
-                                    expandAllProviders = true
-                                    vm.screen = "settings"
-                                }
-                            )
                         }
 
                         Spacer(Modifier.weight(1f))
@@ -4594,7 +3074,7 @@ fun AiTutorPage(
                         IconButton(
                             onClick = {
                                 vm.refreshConnectorState()
-                                vm.statusMessage = ""
+                                vm.clearStatusNotice()
                                 vm.screen = "connectors"
                             },
                             modifier = Modifier.size(34.dp)
@@ -4606,36 +3086,97 @@ fun AiTutorPage(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                expandAllProviders = false
-                                vm.tavilyStatusMessage = ""
-                                vm.statusMessage = ""
-                                vm.screen = "settings"
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Default.Settings, contentDescription = "API Settings", tint = FocusPalette.TextSecondary, modifier = Modifier.size(18.dp))
-                        }
-                        if (currentChat != null) {
-                            IconButton(onClick = { chatToDelete = currentChat }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete Chat", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
-                            }
-                        }
                         IconButton(onClick = { vm.createNewChat() }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Default.Add, contentDescription = "New Chat", tint = FocusPalette.TextPrimary, modifier = Modifier.size(20.dp))
+                        }
+                        var showChatOverflow by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { showChatOverflow = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = FocusPalette.TextSecondary, modifier = Modifier.size(19.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showChatOverflow,
+                                onDismissRequest = { showChatOverflow = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                if (currentChat != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (currentChat.isPinned) "Unpin Chat" else "Pin Chat to Top", color = FocusPalette.TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = FocusPalette.MarigoldDeep, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            vm.togglePinChat(currentChat.id)
+                                            Toast.makeText(context, if (currentChat.isPinned) "Unpinned" else "Pinned to top", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rename & Subject Tag", color = FocusPalette.TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            renameTagTarget = currentChat
+                                        }
+                                    )
+                                    if (currentChat.messages.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Copy Whole Chat", color = FocusPalette.TextPrimary) },
+                                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
+                                            onClick = {
+                                                showChatOverflow = false
+                                                val text = vm.formatWholeChatForCopy(currentChat)
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("Smart Focus AI Chat", text))
+                                                Toast.makeText(context, "Entire chat copied!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Chat", color = FocusPalette.Rose, fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            chatToDelete = currentChat
+                                        }
+                                    )
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("AI & API Settings", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
+                                    onClick = {
+                                        showChatOverflow = false
+                                        expandAllProviders = false
+                                        vm.tavilyStatusMessage = ""
+                                        vm.clearStatusNotice()
+                                        vm.screen = "settings"
+                                    }
+                                )
+                            }
                         }
                     }
 
                     HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
 
-                    LazyColumn(
-                        state = chatListState,
+                    val showJumpToBottom by remember {
+                        derivedStateOf {
+                            val info = chatListState.layoutInfo
+                            val total = info.totalItemsCount
+                            val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            total > 3 && lastVis < total - 2
+                        }
+                    }
+
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                        contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)
+                            .fillMaxWidth()
+                    ) {
+                        LazyColumn(
+                            state = chatListState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)
                     ) {
                         if (currentChat == null || currentChat.messages.isEmpty()) {
                             item {
@@ -4848,8 +3389,44 @@ fun AiTutorPage(
                         }
                     }
 
+                        if (showJumpToBottom) {
+                            Surface(
+                                onClick = {
+                                    uiScope.launch {
+                                        val last = (chatListState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                        chatListState.animateScrollToItem(last)
+                                    }
+                                },
+                                color = FocusPalette.Coral,
+                                shape = CircleShape,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 6.dp, bottom = 10.dp)
+                                    .size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Jump to latest message",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (vm.statusMessage.isNotBlank()) {
-                        ErrorBanner(vm.statusMessage, modifier = Modifier.padding(vertical = 4.dp))
+                        if (vm.statusIsInfo) {
+                            InfoBanner(
+                                message = vm.statusMessage,
+                                onDismiss = { vm.clearStatusNotice() },
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        } else {
+                            ErrorBanner(vm.statusMessage, modifier = Modifier.padding(vertical = 4.dp))
+                        }
                     }
 
                     if (vm.editingMessageIndex != null) {
@@ -5448,705 +4025,3 @@ fun AiTutorPage(
     }
 }
 
-@Composable
-private fun AsyncChatThumbnail(
-    path: String,
-    maxDimPx: Int,
-    modifier: Modifier = Modifier
-) {
-    var bitmap by remember(path, maxDimPx) { mutableStateOf<Bitmap?>(null) }
-    var isLoaded by remember(path, maxDimPx) { mutableStateOf(false) }
-    LaunchedEffect(path, maxDimPx) {
-        bitmap = withContext(Dispatchers.IO) {
-            AiTutorStorage.decodeThumbnail(path, maxDimPx)
-        }
-        isLoaded = true
-    }
-    val currentBitmap = bitmap
-    if (currentBitmap != null) {
-        Image(
-            bitmap = currentBitmap.asImageBitmap(),
-            contentDescription = "Attached photo",
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(FocusPalette.Bg),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isLoaded) {
-                Text("Image unavailable", color = FocusPalette.TextMuted, fontSize = 10.sp)
-            } else {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = FocusPalette.Cyan
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UserMessageBubble(
-    message: GuruChatMessage,
-    accent: Color,
-    enabled: Boolean,
-    onEdit: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
-        Box(
-            modifier = Modifier
-                .widthIn(max = 312.dp)
-                .clip(shape)
-                .background(FocusPalette.BotanicalHeroBrush)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val allImgs = message.allImagePaths
-                if (allImgs.size == 1) {
-                    AsyncChatThumbnail(
-                        path = allImgs.first(),
-                        maxDimPx = 640,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 80.dp, max = 220.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                } else if (allImgs.size > 1) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        allImgs.chunked(2).forEach { rowPaths ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                rowPaths.forEach { path ->
-                                    AsyncChatThumbnail(
-                                        path = path,
-                                        maxDimPx = 420,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(112.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                }
-                                if (rowPaths.size == 1) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-                val docName = message.documentName
-                if (!docName.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                            .border(1.dp, FocusPalette.Marigold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Marigold, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text(docName, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (message.text.isNotBlank()) {
-                    Text(message.text, color = Color.White, fontSize = 15.5.sp, lineHeight = 23.sp)
-                }
-            }
-        }
-        TextButton(
-            onClick = onEdit,
-            enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-            modifier = Modifier.height(26.dp)
-        ) {
-            Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Edit", color = FocusPalette.TextMuted, fontSize = 11.5.sp)
-        }
-    }
-}
-
-@Composable
-private fun AssistantMessageBubble(
-    message: GuruChatMessage,
-    accent: Color,
-    isLastMessage: Boolean,
-    isLoading: Boolean,
-    isDriveConnected: Boolean,
-    onCopy: () -> Unit,
-    onExportPdf: () -> Unit,
-    onExportSlides: () -> Unit,
-    onSendToKeep: () -> Unit,
-    onSaveToDrive: () -> Unit,
-    onUploadFileToDrive: (File, String, String) -> Unit,
-    onUploadRemoteImageToDrive: (GuruWebImage) -> Unit,
-    onRegenerate: () -> Unit,
-    onQuickFollowUp: (String) -> Unit = {},
-    isSpeaking: Boolean = false,
-    onToggleSpeak: () -> Unit = {},
-    onOpenStudyDeck: () -> Unit = {}
-) {
-    // Calm Botanical Studio editorial assistant card with crisp sage hairline, clean Markdown,
-    // Unicode math, real web diagrams, generated images, inline PDF/Slides exports & Drive/Keep actions.
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
-            .background(FocusPalette.Card)
-            .border(
-                1.dp,
-                FocusPalette.Border,
-                RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .background(FocusPalette.BotanicalHeroBrush, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = null,
-                    tint = FocusPalette.Marigold,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Text(
-                text = "AI Tutor",
-                color = FocusPalette.TextSecondary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.2.sp
-            )
-            if (message.webSources.isNotEmpty()) {
-                Surface(
-                    color = FocusPalette.Blue.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "Web Grounded",
-                        color = FocusPalette.Cyan,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                    )
-                }
-            }
-            if (message.webVideos.isNotEmpty()) {
-                Surface(
-                    color = FocusPalette.Rose.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "${message.webVideos.size} Videos",
-                        color = FocusPalette.Rose,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                    )
-                }
-            }
-            val answerWordCount = remember(message.text) { GuruWordLimit.countWords(message.text) }
-            if (answerWordCount >= 300) {
-                val mins = GuruWordLimit.estimateReadingMinutes(answerWordCount)
-                Surface(
-                    color = FocusPalette.CoralWash,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "$answerWordCount words · ${mins}m read",
-                        color = FocusPalette.Coral,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                    )
-                }
-            }
-        }
-
-        // 1. Real web educational diagrams/photos (fetched via Tavily / Wikipedia / Wikimedia / Openverse)
-        if (message.webImages.isNotEmpty()) {
-            WebImageCarousel(
-                images = message.webImages,
-                isDriveConnected = isDriveConnected,
-                onUploadRemoteToDrive = onUploadRemoteImageToDrive
-            )
-        }
-
-        // 2. Legacy saved image attachment (read-only backward compatibility; AI image generation is disabled)
-        if (message.isGeneratedImage && !message.imagePath.isNullOrBlank() && File(message.imagePath).exists()) {
-            GeneratedLocalImageCard(
-                localPath = message.imagePath,
-                engineLabel = message.imageEngineLabel.orEmpty(),
-                caption = message.text.take(80),
-                isDriveConnected = isDriveConnected,
-                onUploadFileToDrive = onUploadFileToDrive
-            )
-        }
-
-        // 3. Rich Markdown + Unicode Math / Formula Cards + Clickable Links
-        if (message.text.isNotBlank()) {
-            GuruMarkdownText(
-                text = message.text,
-                accent = accent,
-                modifier = Modifier.padding(start = 2.dp, end = 2.dp)
-            )
-        }
-
-        // 3b. Verified Study & One-Shot Video Cards (explicitly showing where each video is hosted!)
-        if (message.webVideos.isNotEmpty()) {
-            StudyVideoCardsSection(videos = message.webVideos)
-        }
-
-        // 4. Web citation source chips (collapsed by default so every reply stays clean)
-        var showSources by remember(message.webSources) { mutableStateOf(false) }
-        var showMoreMenu by remember { mutableStateOf(false) }
-        if (showSources && message.webSources.isNotEmpty()) {
-            WebSourcesChipRow(sources = message.webSources)
-        }
-
-        // 5. Inline generated PDF download/open card (only when explicitly requested or exported)
-        if (!message.pdfFilePath.isNullOrBlank() && File(message.pdfFilePath).exists()) {
-            ExportedFileAttachmentCard(
-                filePath = message.pdfFilePath,
-                title = message.pdfTitle ?: File(message.pdfFilePath).name,
-                isSlides = false,
-                isDriveConnected = isDriveConnected,
-                onUploadFileToDrive = onUploadFileToDrive
-            )
-        }
-
-        // 6. Inline generated Google Slides (.pptx) card (only when explicitly requested or exported)
-        if (!message.slidesFilePath.isNullOrBlank() && File(message.slidesFilePath).exists()) {
-            ExportedFileAttachmentCard(
-                filePath = message.slidesFilePath,
-                title = File(message.slidesFilePath).name,
-                isSlides = true,
-                isDriveConnected = isDriveConnected,
-                onUploadFileToDrive = onUploadFileToDrive
-            )
-        }
-
-        // 7. Clean editorial footer: Copy · Listen (TTS) · Quiz/Cards · Regenerate · discreet ⋮ menu
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 2.dp)
-        ) {
-            MiniActionChip(icon = Icons.Default.ContentCopy, label = "Copy", tint = FocusPalette.TextSecondary, onClick = onCopy)
-            MiniActionChip(
-                icon = if (isSpeaking) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                label = if (isSpeaking) "Stop" else "Listen",
-                tint = if (isSpeaking) FocusPalette.Rose else FocusPalette.TextSecondary,
-                onClick = onToggleSpeak
-            )
-            if (message.text.length >= 120) {
-                MiniActionChip(
-                    icon = Icons.Default.Quiz,
-                    label = "Quiz/Cards",
-                    tint = FocusPalette.Coral,
-                    onClick = onOpenStudyDeck
-                )
-            }
-            if (isLastMessage && !isLoading) {
-                MiniActionChip(icon = Icons.Default.Refresh, label = "Regenerate", tint = FocusPalette.TextSecondary, onClick = onRegenerate)
-            }
-            if (message.webSources.isNotEmpty()) {
-                Text(
-                    text = if (showSources) "Hide sources" else "Sources (${message.webSources.size})",
-                    color = FocusPalette.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { showSources = !showSources }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            }
-            Box {
-                IconButton(
-                    onClick = { showMoreMenu = true },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Export options",
-                        tint = FocusPalette.TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { showMoreMenu = false },
-                    modifier = Modifier.background(FocusPalette.Surface)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Export PDF", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
-                        onClick = {
-                            showMoreMenu = false
-                            onExportPdf()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Create Google Slides", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Slideshow, contentDescription = null, tint = FocusPalette.Amber, modifier = Modifier.size(17.dp)) },
-                        onClick = {
-                            showMoreMenu = false
-                            onExportSlides()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Send to Google Keep", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null, tint = FocusPalette.Amber, modifier = Modifier.size(17.dp)) },
-                        onClick = {
-                            showMoreMenu = false
-                            onSendToKeep()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Save to Google Drive", color = FocusPalette.TextPrimary, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.CloudUpload, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(17.dp)) },
-                        onClick = {
-                            showMoreMenu = false
-                            onSaveToDrive()
-                        }
-                    )
-                }
-            }
-        }
-
-        // 8. Smart 1-tap study follow-up chips on the latest substantial assistant reply
-        val replyWords = remember(message.text) { GuruWordLimit.countWords(message.text) }
-        if (isLastMessage && !isLoading && replyWords >= 35) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (message.webVideos.isEmpty()) {
-                    Surface(
-                        color = FocusPalette.Rose.copy(alpha = 0.09f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.28f)),
-                        modifier = Modifier.clickable {
-                            onQuickFollowUp("Iska best one-shot study video link do aur batao kis platform par available hai.")
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, null, tint = FocusPalette.Rose, modifier = Modifier.size(12.dp))
-                            Text("Find Videos", color = FocusPalette.Rose, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                Surface(
-                    color = FocusPalette.CoralWash,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, FocusPalette.Coral.copy(alpha = 0.28f)),
-                    modifier = Modifier.clickable {
-                        onQuickFollowUp("Isi topic ko aur detail aur examples ke saath deep dive mein samjhao.")
-                    }
-                ) {
-                    Text(
-                        text = "Deep Dive",
-                        color = FocusPalette.Coral,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Surface(
-                    color = FocusPalette.Surface,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, FocusPalette.Border),
-                    modifier = Modifier.clickable {
-                        onQuickFollowUp("Isko bahut simple language aur short bullet points mein samjhao.")
-                    }
-                ) {
-                    Text(
-                        text = "Simpler",
-                        color = FocusPalette.TextSecondary,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatSummaryRow(
-    chat: GuruChat,
-    accent: Color,
-    onOpen: () -> Unit,
-    onDelete: () -> Unit,
-    onTogglePin: (() -> Unit)? = null,
-    onEditMeta: (() -> Unit)? = null
-) {
-    Surface(
-        color = FocusPalette.Card,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            1.dp,
-            if (chat.isPinned) FocusPalette.Marigold.copy(alpha = 0.65f) else FocusPalette.Border
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .background(
-                        (if (chat.isPinned) FocusPalette.Marigold else accent).copy(alpha = 0.16f),
-                        RoundedCornerShape(10.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (chat.isPinned) Icons.Default.PushPin else Icons.AutoMirrored.Filled.Send,
-                    contentDescription = null,
-                    tint = if (chat.isPinned) FocusPalette.MarigoldDeep else accent,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = chat.title.ifBlank { "Untitled" },
-                        color = FocusPalette.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = if (chat.isPinned) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (chat.subjectTag.isNotBlank()) {
-                        Surface(
-                            color = accent.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = chat.subjectTag,
-                                color = accent,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "${chat.messages.size} messages · ${formatRelativeTimestamp(chat.updatedAt)}",
-                    color = FocusPalette.TextMuted,
-                    fontSize = 11.sp
-                )
-            }
-            if (onTogglePin != null) {
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.PushPin,
-                        contentDescription = if (chat.isPinned) "Unpin chat" else "Pin chat",
-                        tint = if (chat.isPinned) FocusPalette.MarigoldDeep else FocusPalette.TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-            if (onEditMeta != null) {
-                IconButton(onClick = onEditMeta, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Rename or tag chat",
-                        tint = FocusPalette.TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete Chat", tint = FocusPalette.Rose, modifier = Modifier.size(17.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun TutorFeatureCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    gradientColors: List<Color>,
-    borderColor: Color,
-    iconBg: Color,
-    modifier: Modifier = Modifier,
-    isDarkCard: Boolean = false,
-    onClick: () -> Unit
-) {
-    val titleCol = if (isDarkCard) Color.White else FocusPalette.TextPrimary
-    val subCol = if (isDarkCard) Color(0xFFD6CEC6) else FocusPalette.TextMuted
-    Box(
-        modifier = modifier
-            .height(114.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(colors = gradientColors))
-            .border(
-                width = 1.dp,
-                color = if (isDarkCard) Color.Transparent else borderColor,
-                shape = RoundedCornerShape(24.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(15.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (isDarkCard) iconBg else FocusPalette.Border.copy(alpha = 0.72f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        icon,
-                        contentDescription = null,
-                        tint = if (isDarkCard) FocusPalette.Ink else iconBg,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .border(
-                            1.dp,
-                            if (isDarkCard) Color.White.copy(alpha = 0.25f) else FocusPalette.Ink.copy(alpha = 0.22f),
-                            CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EditorialDiagonalArrowUpRight(
-                        size = 14.dp,
-                        color = if (isDarkCard) Color.White else FocusPalette.Ink
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    color = titleCol,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    color = subCol,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LoadingPill(label: String, color: Color) {
-    Surface(
-        color = FocusPalette.Surface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.5f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            CircularProgressIndicator(color = color, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-            Text(label, color = FocusPalette.TextSecondary, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
-    Surface(
-        color = FocusPalette.Rose.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.45f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Text(
-            text = message,
-            color = FocusPalette.Rose,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
-    }
-}
-
-private fun readClipboardPlainText(context: Context): String? {
-    return try {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clip = cm?.primaryClip
-        if (clip != null && clip.itemCount > 0) {
-            clip.getItemAt(0)?.coerceToText(context)?.toString()
-        } else {
-            null
-        }
-    } catch (_: Exception) {
-        null
-    }
-}
-
-@Composable
-private fun tutorTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = FocusPalette.TextPrimary,
-    unfocusedTextColor = FocusPalette.TextPrimary,
-    disabledTextColor = FocusPalette.TextMuted,
-    focusedContainerColor = FocusPalette.Card,
-    unfocusedContainerColor = FocusPalette.BgElevated,
-    focusedBorderColor = FocusPalette.Coral,
-    unfocusedBorderColor = FocusPalette.BorderStrong,
-    focusedLabelColor = FocusPalette.Coral,
-    unfocusedLabelColor = FocusPalette.TextSecondary,
-    cursorColor = FocusPalette.Coral,
-    focusedPlaceholderColor = FocusPalette.TextMuted,
-    unfocusedPlaceholderColor = FocusPalette.TextMuted.copy(alpha = 0.85f)
-)

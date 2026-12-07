@@ -106,4 +106,39 @@ class GuruDocumentReaderTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun detectsMultiPageScannedPdfEvenWithPageFooters() {
+        val footerOnly = (1..5).joinToString("\n\n") { "Page $it of 5\nScanned with CamScanner" }
+        assertTrue(isLikelyScannedPdfText(footerOnly, pageCount = 5))
+    }
+
+    @Test
+    fun detectsMultiPageScannedPdfWithLowAverageCharsPerPage() {
+        val sparse = "Chapter 2 Notes\nPage 1 of 10\nPage 2 of 10\nDiagram A\nPage 3 of 10"
+        assertTrue(isLikelyScannedPdfText(sparse, pageCount = 10))
+    }
+
+    @Test
+    fun doesNotFlagDigitalTextbookPdfAsScanned() {
+        val textbook = (1..3).joinToString("\n\n") { i ->
+            "Page $i of 3. Newton's second law states that acceleration depends on the net force acting upon the object and inversely upon the object's mass. F = ma."
+        }
+        assertFalse(isLikelyScannedPdfText(textbook, pageCount = 3))
+    }
+
+    @Test
+    fun builtInProvidersIncludeDefaultModelInSuggestedPresets() {
+        assertTrue(GURU_PROVIDERS.isNotEmpty())
+        for (provider in GURU_PROVIDERS) {
+            assertTrue(
+                "Provider ${provider.id} must expose suggestedModels",
+                provider.suggestedModels.isNotEmpty()
+            )
+            assertTrue(
+                "Provider ${provider.id} defaultModel should be in suggestedModels",
+                provider.suggestedModels.contains(provider.defaultModel)
+            )
+        }
+    }
 }

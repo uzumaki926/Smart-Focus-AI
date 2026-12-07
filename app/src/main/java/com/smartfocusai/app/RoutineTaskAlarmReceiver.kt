@@ -1,5 +1,6 @@
 package com.smartfocusai.app
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,7 +8,9 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import java.util.Calendar
 import java.util.Locale
@@ -169,8 +172,29 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
+        /** True on Android <12, or when exact alarm permission is allowed on Android 12+. */
+        fun canScheduleExactAlarms(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+            return runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
+        }
+
+        /** Opens system Alarms & Reminders screen on Android 12+ so routine alarms fire right on time. */
+        fun openExactAlarmSettings(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+            FocusSessionStore.markAllowedExternalLaunch(isPermissionSetup = true)
+            val intent = Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.fromParts("package", context.packageName, null)
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }.onFailure {
+                AccessibilityHelper.openAppInfoSettings(context)
+            }
+        }
     }
 
+    @SuppressLint("MissingPermission")
     override fun onReceive(context: Context, intent: Intent?) {
         val taskId = intent?.getStringExtra(EXTRA_TASK_ID)?.takeIf { it.isNotBlank() } ?: return
         val title = intent.getStringExtra(EXTRA_TASK_TITLE).orEmpty().ifBlank { "Study Task" }

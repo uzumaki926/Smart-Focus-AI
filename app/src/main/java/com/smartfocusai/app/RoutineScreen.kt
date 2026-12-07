@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -281,6 +282,7 @@ internal fun DailyRoutinePage(
     onSectionChange: (String) -> Unit,
     onAddTask: () -> Unit,
     onAddTemplateTask: (String, String, String, Int) -> Unit,
+    onAddTaskWithReminder: ((String, String, String, Int, Boolean) -> Unit)? = null,
     onTaskToggle: (String, Boolean) -> Unit,
     onEditTask: (String, String, String, Int) -> Unit,
     onDeleteTask: (String) -> Unit,
@@ -297,6 +299,8 @@ internal fun DailyRoutinePage(
     var viewFilter by remember { mutableStateOf("All") }
     var statusFilter by remember { mutableStateOf("All") } // "All" | "Active" | "Done"
     var showAddDialog by remember { mutableStateOf(false) }
+    var addDialogReminder by remember { mutableStateOf(false) }
+    val routineContext = LocalContext.current
     var addDialogSection by remember { mutableStateOf(selectedSection) }
     var reminderExpanded by remember { mutableStateOf(scheduleError.isNotBlank()) }
 
@@ -1525,6 +1529,33 @@ internal fun DailyRoutinePage(
                             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (!RoutineTaskAlarmReceiver.canScheduleExactAlarms(routineContext)) {
+                            Surface(
+                                color = FocusPalette.MarigoldWash,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, FocusPalette.Amber.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Exact alarms are off — task reminders may be delayed a few minutes on Android 12+.",
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { RoutineTaskAlarmReceiver.openExactAlarmSettings(routineContext) }
+                                    ) {
+                                        Text("Allow Exact", color = FocusPalette.Coral, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                         HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.65f))
 
                         // Quick preset times
@@ -1701,6 +1732,9 @@ internal fun DailyRoutinePage(
             selectedSection = addDialogSection,
             allowSectionChange = true,
             presetTimes = modalMeta.presetTimes,
+            reminderEnabled = addDialogReminder,
+            showReminderToggle = true,
+            onReminderToggle = { addDialogReminder = it },
             onTitleChange = onTaskTextChange,
             onTimeChange = onTaskTimeLabelChange,
             onDurationChange = onTaskDurationChange,
@@ -1708,18 +1742,33 @@ internal fun DailyRoutinePage(
                 addDialogSection = sec
                 onSectionChange(sec)
             },
-            onDismiss = { showAddDialog = false },
+            onDismiss = {
+                addDialogReminder = false
+                showAddDialog = false
+            },
             onConfirm = {
                 val clean = taskText.trim()
                 if (clean.isNotEmpty()) {
-                    onAddTemplateTask(
-                        addDialogSection,
-                        clean,
-                        taskTimeLabel.trim(),
-                        taskDurationMin
-                    )
+                    val trimmedTime = taskTimeLabel.trim()
+                    if (onAddTaskWithReminder != null) {
+                        onAddTaskWithReminder(
+                            addDialogSection,
+                            clean,
+                            trimmedTime,
+                            taskDurationMin,
+                            addDialogReminder
+                        )
+                    } else {
+                        onAddTemplateTask(
+                            addDialogSection,
+                            clean,
+                            trimmedTime,
+                            taskDurationMin
+                        )
+                    }
                     onTaskTextChange("")
                     onTaskTimeLabelChange("")
+                    addDialogReminder = false
                     if (viewFilter != "All" && !viewFilter.equals(addDialogSection, ignoreCase = true)) {
                         viewFilter = addDialogSection
                     }
@@ -2296,6 +2345,9 @@ private fun RoutineEditorDialog(
     selectedSection: String,
     allowSectionChange: Boolean,
     presetTimes: List<String>,
+    reminderEnabled: Boolean = false,
+    showReminderToggle: Boolean = false,
+    onReminderToggle: (Boolean) -> Unit = {},
     onTitleChange: (String) -> Unit,
     onTimeChange: (String) -> Unit,
     onDurationChange: (Int) -> Unit,
@@ -2484,6 +2536,47 @@ private fun RoutineEditorDialog(
                                     fontSize = 12.sp,
                                     fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showReminderToggle) {
+                    val hasValidTime = RoutineTaskAlarmReceiver.parseTaskStartTime(timeLabel) != null
+                    Surface(
+                        color = if (reminderEnabled && hasValidTime) FocusPalette.MarigoldWash else FocusPalette.Surface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (reminderEnabled && hasValidTime) FocusPalette.Marigold.copy(alpha = 0.7f) else FocusPalette.Border
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onReminderToggle(!reminderEnabled) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (reminderEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                                contentDescription = null,
+                                tint = if (reminderEnabled && hasValidTime) FocusPalette.MarigoldDeep else FocusPalette.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (reminderEnabled) "Daily Alarm Reminder: ON" else "Daily Alarm Reminder: OFF",
+                                    color = FocusPalette.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (hasValidTime) "Alerts daily at $timeLabel" else "Pick or type a start time (e.g. 07:00 AM) above",
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 10.5.sp
                                 )
                             }
                         }
