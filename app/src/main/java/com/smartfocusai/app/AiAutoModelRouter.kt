@@ -43,7 +43,11 @@ internal object AiAutoModelRouter {
         "cerebras" to setOf("llama-3.3-70b"),
         "mistral" to setOf("mistral-small-latest"),
         "cloudflare" to setOf("@cf/openai/gpt-oss-20b"),
-        "openrouter" to setOf("meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.0-flash-exp:free"),
+        "openrouter" to setOf(
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemini-2.0-flash-exp:free",
+            "qwen/qwen3.8-27b:free"
+        ),
         "openai" to setOf("gpt-4o-mini")
     )
 
@@ -124,14 +128,63 @@ internal object AiAutoModelRouter {
     }
 
     fun autoModeDescription(providerId: String): String = when (providerId) {
-        "openrouter" -> "Live :free models se Chat, Photo/Vision aur Docs/PDF ke liye best free model apne aap pick & switch hoga (429 busy hone par auto fallback)."
-        "gemini" -> "Chat, Photo/Vision aur large PDFs ke liye gemini-2.5-flash + automatic backup (2.0-flash / 2.5-pro)."
+        "openrouter" -> "Live :free models se Photo/OCR (Nemotron 3.5 Super VL / Gemma 4), Long Docs aur Chat ke liye best free model apne aap pick & retry hoga."
+        "gemini" -> "Chat, HD Photo/Vision (high media resolution) aur large PDFs ke liye gemini-2.5-flash + automatic backup (2.5-pro / 2.5-flash-lite)."
         "cloudflare" -> "Chat ke liye fast model, aur Photo/Docs ke liye Llama 4 Scout Vision apne aap select hoga."
         "groq" -> "Live active Groq models check karke Chat, Docs & Vision ke liye best available model pick hoga."
         "mistral" -> "Chat, Photo/Vision aur long Docs ke liye mistral-small-latest + medium backup."
         "openai" -> "Chat, Photo/Vision aur Docs ke liye gpt-4o-mini + automatic fallback (4.1-mini / 4o)."
         "cerebras" -> "Ultra-fast Llama 3.3 for Chat/Docs. Photo aane par connected Vision provider ya offline OCR fallback chalega."
         else -> "Automatically selects the best available model for each message."
+    }
+
+    /** True for models that emit internal reasoning tokens before the visible answer (need larger max_tokens). */
+    fun isReasoningModel(modelId: String): Boolean {
+        val lower = modelId.trim().lowercase()
+        return listOf(
+            "gemma-4", "nemotron-3.5", "nemotron-3-ultra", "nemotron-3-nano",
+            "qwen3", "qwen-3", "deepseek-r1", "inkling", "gemini-2.5", "gemini-3",
+            "o3", "o4-mini", "reasoning", "magistral"
+        ).any { lower.contains(it) }
+    }
+
+    private val lowResRefusalPatterns = listOf(
+        "resolution is too low", "resolution is low", "resolution is very low",
+        "low resolution", "low-resolution", "insufficient resolution",
+        "too blurry", "very blurry", "extremely blurry", "image is blurry", "photo is blurry",
+        "too small to read", "too pixelated", "heavily pixelated",
+        "cannot read the text", "can't read the text", "unable to read the text",
+        "cannot clearly read", "unable to clearly read", "impossible to read",
+        "cannot make out the", "can't make out the", "not legible", "illegible",
+        "higher resolution", "higher-resolution", "clearer photo", "clearer image", "sharper image",
+        "resolution kam", "resolution bahut kam", "resolution bohot kam", "resolution kaafi kam",
+        "kam resolution", "bahut dhundhl", "bohot dhundhl", "dhundhli hai", "dhundla hai",
+        "blur hai", "blurry hai", "saaf nahi dikh", "saaf nahin dikh", "clear nahi dikh",
+        "clear nahin dikh", "padh nahi pa", "padh nahin pa", "read nahi ho pa",
+        "स्पष्ट नहीं", "धुंधली", "धुंधला", "रेजोल्यूशन कम", "रिज़ॉल्यूशन कम", "पढ़ा नहीं जा"
+    )
+
+    /**
+     * Detects when a vision model refuses to solve a photo by claiming low resolution / blur
+     * WITHOUT actually providing a worked solution — so Auto Router can seamlessly retry the next
+     * vision model (e.g. switching from Gemma 4's small token budget to Nemotron 3.5 Super VL).
+     */
+    fun isLowResolutionRefusalReply(replyText: String?): Boolean {
+        val clean = replyText.orEmpty().trim()
+        if (clean.isEmpty() || clean.length > 950) return false
+        val lower = clean.lowercase()
+        val mentionsLowRes = lowResRefusalPatterns.any { lower.contains(it) }
+        if (!mentionsLowRes) return false
+
+        // If the reply actually delivered a full worked solution despite mentioning one tiny blurry part, keep it!
+        val hasFinalAnswer = lower.contains("final answer") || lower.contains("**answer") ||
+            lower.contains("अंतिम उत्तर") || lower.contains("hence proved")
+        val stepMatches = Regex("""(?i)\bstep\s*[2-9]\b""").containsMatchIn(clean)
+        val eqLines = clean.lines().count { line ->
+            val t = line.trim()
+            t.contains('=') && t.any { it.isDigit() } && !t.startsWith("http")
+        }
+        return !(hasFinalAnswer || (stepMatches && eqLines >= 2) || eqLines >= 4)
     }
 
     fun isProviderVisionCapable(providerId: String): Boolean = providerId != "cerebras"
@@ -214,7 +267,8 @@ internal object AiAutoModelRouter {
             "rate limit", "rate-limit", "quota", "too many requests",
             "does not exist", "not found", "deprecated", "decommissioned", "retired",
             "no endpoints found", "provider returned error", "overloaded",
-            "temporarily unavailable", "capacity", "model is currently"
+            "temporarily unavailable", "capacity", "model is currently",
+            "internal reasoning", "returned an empty response", "returned blank text"
         ).any { lower.contains(it) }
     }
 
@@ -311,36 +365,36 @@ internal object AiAutoModelRouter {
 
     internal fun staticFallbackModels(providerId: String, taskKind: AiTaskKind): List<String> = when (providerId) {
         "gemini" -> when (taskKind) {
-            AiTaskKind.DEEP_REASONING -> listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
-            else -> listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro")
+            AiTaskKind.DEEP_REASONING -> listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
+            else -> listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro")
         }
         "openrouter" -> when (taskKind) {
             AiTaskKind.VISION -> listOf(
-                "google/gemma-4-31b-it:free",
-                "qwen/qwen3.8-27b:free",
-                "google/gemma-4-26b-a4b-it:free",
                 "nvidia/nemotron-3.5-super-vl:free",
+                "google/gemma-4-31b-it:free",
+                "google/gemma-4-26b-a4b-it:free",
+                "dots-studio/dots-3-note-preview:free",
+                "particle-ai/particle-1:free",
                 "thinkingmachines/inkling:free"
             )
             AiTaskKind.DOCUMENT -> listOf(
                 "nvidia/nemotron-3.5-super-vl:free",
                 "google/gemma-4-31b-it:free",
-                "qwen/qwen3.8-27b:free",
                 "google/gemma-4-26b-a4b-it:free",
+                "dots-studio/dots-3-note-preview:free",
                 "openrouter/free"
             )
             AiTaskKind.DEEP_REASONING -> listOf(
                 "google/gemma-4-31b-it:free",
-                "qwen/qwen3.8-27b:free",
+                "nvidia/nemotron-3.5-super-vl:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free",
                 "google/gemma-4-26b-a4b-it:free",
                 "openrouter/free"
             )
             AiTaskKind.CHAT -> listOf(
                 "google/gemma-4-31b-it:free",
-                "qwen/qwen3.8-27b:free",
+                "nvidia/nemotron-3.5-super-vl:free",
                 "google/gemma-4-26b-a4b-it:free",
-                "meta-llama/llama-3.3-70b-instruct:free",
                 "openrouter/free"
             )
         }
@@ -451,14 +505,14 @@ internal object AiAutoModelRouter {
 
             // Base quality bias for proven high-accuracy study/math/multimodal families
             score += when {
+                lower.contains("gemini-3") -> 148
                 lower.contains("gemini-2.5-pro") -> 145
                 lower.contains("gemini-2.5-flash") -> 140
-                lower.contains("gemini-2.0-flash") -> 130
                 lower.contains("gemma-4-31b") -> 132
                 lower.contains("qwen3.8") || lower.contains("qwen-3.8") -> 130
                 lower.contains("qwen3.6") || lower.contains("qwen-3.6") -> 122
                 lower.contains("qwen2.5-vl-72b") || lower.contains("qwen3-vl") -> 126
-                lower.contains("nemotron-3.5-super-vl") -> 124
+                lower.contains("nemotron-3.5-super-vl") -> 128
                 lower.contains("gemma-4-26b") -> 120
                 lower.contains("thinkingmachines/inkling:") -> 122
                 lower.contains("gemma-3-27b") -> 114
@@ -469,7 +523,7 @@ internal object AiAutoModelRouter {
                 lower.contains("mistral-small") -> 112
                 lower.contains("llama-3.3-70b") -> 110
                 lower.contains("nemotron-3-nano-omni") -> 104
-                lower.contains("dots-3") || lower.contains("particle-1") -> 100
+                lower.contains("dots-3") || lower.contains("particle-1") -> 106
                 lower.contains("gemma-3-12b") -> 96
                 lower.contains("1b") || lower.contains("1.7b") || lower.contains("3b") -> 40
                 else -> 78
@@ -480,8 +534,14 @@ internal object AiAutoModelRouter {
             when (taskKind) {
                 AiTaskKind.VISION -> {
                     if (supportsImage) score += 40
-                    if (lower.contains("vl") || lower.contains("gemma-4") || lower.contains("qwen3.8") || lower.contains("gemini")) {
+                    // Prioritize dedicated high-resolution document/OCR multimodal VL models over
+                    // Gemma 4's default low (280 soft-token) visual budget on free endpoints
+                    if (lower.contains("nemotron-3.5-super-vl") || lower.contains("qwen3-vl") || lower.contains("qwen2.5-vl")) {
+                        score += 28
+                    } else if (lower.contains("qwen3.8") || lower.contains("gemini") || lower.contains("dots-3")) {
                         score += 18
+                    } else if (lower.contains("gemma-4")) {
+                        score += 12
                     }
                     if (contextLen >= 128_000) score += 10
                 }

@@ -14,9 +14,12 @@ import java.io.File
 import java.util.UUID
 
 private const val MAX_RAW_IMAGE_BYTES = 20L * 1024L * 1024L
-private const val MAX_SAVED_IMAGE_DIM = 2048
-private const val JPEG_QUALITY_DEFAULT = 88
-private const val MAX_SAVED_JPEG_BYTES = 1_500_000 // keeps crisp textbook photos compatible with 4 MB API base64 caps
+private const val MAX_SAVED_IMAGE_DIM = 3072
+private const val MAX_TALL_IMAGE_LONG_SIDE = 4608
+private const val TALL_ASPECT_THRESHOLD = 2.2f
+private const val TALL_SHORT_SIDE_TARGET = 1440
+private const val JPEG_QUALITY_DEFAULT = 92
+private const val MAX_SAVED_JPEG_BYTES = 2_800_000 // sharp dense textbook pages (Groq auto-re-encodes on-the-fly)
 private const val LEGACY_TUTOR_PREFS = "smart_focus_ai_tutor"
 private const val LEGACY_CHATS_KEY = "saved_chats"
 
@@ -86,6 +89,7 @@ internal object AiTutorStorage {
             runCatching {
                 if (file.canonicalPath.startsWith(baseDir.canonicalPath)) {
                     file.delete()
+                    GuruImageOcr.invalidateCache(path)
                 }
             }
         }
@@ -168,8 +172,36 @@ internal object AiTutorStorage {
     }
 
     /**
-     * Reads, EXIF-auto-rotates upright, downscales (max 2048px for sharp textbook/math reading),
-     * and JPEG-compresses (adaptively bounded ≤ 1.5 MB) a user-selected or camera image URI off the main thread.
+     * Computes crisp target output dimensions while protecting tall portrait photos & scrolling
+     * screenshots from getting crushed horizontally.
+     * - Normal aspect (`<= 2.2:1`): caps longest side at `3072px` (never upscales).
+     * - Tall/wide aspect (`> 2.2:1`, e.g. `1080×5000` screenshot): preserves short side up to
+     *   `1440px`, capping longest side at `4608px` to stay OOM-safe.
+     */
+    internal fun computeTargetImageDimensions(srcWidth: Int, srcHeight: Int): Pair<Int, Int> {
+        val w = srcWidth.coerceAtLeast(1)
+        val h = srcHeight.coerceAtLeast(1)
+        val longSide = maxOf(w, h)
+        val shortSide = minOf(w, h)
+        val aspect = longSide.toFloat() / shortSide.toFloat()
+
+        val maxAllowedLong = if (aspect > TALL_ASPECT_THRESHOLD && shortSide > 0) {
+            val targetShort = minOf(shortSide, TALL_SHORT_SIDE_TARGET)
+            val neededLong = (targetShort.toFloat() * aspect).toInt()
+            neededLong.coerceIn(MAX_SAVED_IMAGE_DIM, MAX_TALL_IMAGE_LONG_SIDE)
+        } else {
+            MAX_SAVED_IMAGE_DIM
+        }
+
+        if (longSide <= maxAllowedLong) return w to h
+        val ratio = maxAllowedLong.toFloat() / longSide.toFloat()
+        return (w * ratio).toInt().coerceAtLeast(1) to (h * ratio).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * Reads, EXIF-auto-rotates upright, downscales with tall-page protection (up to 3072px normal /
+     * 4608px tall screenshots), pre-warms offline OCR on the **full decoded upright bitmap**,
+     * and JPEG-compresses (adaptively bounded ≤ 2.8 MB, 92% default) off the main thread.
      */
     fun saveCompressedImageFromUri(context: Context, uri: Uri): Pair<String, String> {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -203,8 +235,10 @@ internal object AiTutorStorage {
             throw Exception("Unsupported or corrupted image file.")
         }
 
+        // Keep decoded RAM bounded (~16-24 MP max) while staying super sharp for native OCR & crop
+        val decodeTargetMax = 3840
         val sampleOpts = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_SAVED_IMAGE_DIM)
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, decodeTargetMax)
         }
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, sampleOpts)
             ?: throw Exception("Could not decode the selected image.")
@@ -212,6 +246,8 @@ internal object AiTutorStorage {
         val upright = applyExifOrientation(decoded, exifOrientation)
         return try {
             val path = saveCompressedBitmap(context, upright)
+            // Extract & cache full-res offline OCR BEFORE recycling the upright decoded bitmap
+            GuruImageOcr.preWarmCacheFromBitmap(path, upright)
             path to "image/jpeg"
         } finally {
             if (upright !== decoded) upright.recycle()
@@ -220,15 +256,9 @@ internal object AiTutorStorage {
     }
 
     fun saveCompressedBitmap(context: Context, bitmap: Bitmap): String {
-        val maxSide = maxOf(bitmap.width, bitmap.height)
-        val scaled = if (maxSide > MAX_SAVED_IMAGE_DIM) {
-            val ratio = MAX_SAVED_IMAGE_DIM.toFloat() / maxSide.toFloat()
-            Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * ratio).toInt().coerceAtLeast(1),
-                (bitmap.height * ratio).toInt().coerceAtLeast(1),
-                true
-            )
+        val (dstW, dstH) = computeTargetImageDimensions(bitmap.width, bitmap.height)
+        val scaled = if (dstW < bitmap.width || dstH < bitmap.height) {
+            Bitmap.createScaledBitmap(bitmap, dstW, dstH, true)
         } else {
             bitmap
         }
@@ -236,7 +266,7 @@ internal object AiTutorStorage {
         val file = File(imagesDir(context), "img_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
         try {
             var encodedBytes = ByteArray(0)
-            for (q in intArrayOf(JPEG_QUALITY_DEFAULT, 80, 72, 62)) {
+            for (q in intArrayOf(JPEG_QUALITY_DEFAULT, 86, 80, 74)) {
                 val baos = ByteArrayOutputStream()
                 scaled.compress(Bitmap.CompressFormat.JPEG, q, baos)
                 encodedBytes = baos.toByteArray()
@@ -249,6 +279,94 @@ internal object AiTutorStorage {
             throw e
         } finally {
             if (scaled !== bitmap) scaled.recycle()
+        }
+    }
+
+    /**
+     * Crops and/or rotates a saved local image into a brand-new sharp JPEG (giving Vision AI up to
+     * 4× pixel density on a specific question like Q3(i) or Q1(iii)) and refreshes its OCR cache.
+     */
+    fun saveCroppedOrRotatedImage(
+        context: Context,
+        sourcePath: String,
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float,
+        rotateDegrees: Int = 0
+    ): String {
+        val srcFile = File(sourcePath)
+        if (!srcFile.exists() || !srcFile.isFile) {
+            throw Exception("Original photo could not be found.")
+        }
+        val decoded = BitmapFactory.decodeFile(sourcePath)
+            ?: throw Exception("Could not open photo for cropping.")
+        val normDeg = ((rotateDegrees % 360) + 360) % 360
+        val rotated = if (normDeg != 0) {
+            val matrix = Matrix().apply { postRotate(normDeg.toFloat()) }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        } else {
+            decoded
+        }
+        var cropped: Bitmap? = null
+        return try {
+            val l = leftFrac.coerceIn(0f, 0.92f)
+            val t = topFrac.coerceIn(0f, 0.92f)
+            val r = rightFrac.coerceIn(l + 0.08f, 1f)
+            val b = bottomFrac.coerceIn(t + 0.08f, 1f)
+            val x = (rotated.width * l).toInt().coerceIn(0, rotated.width - 1)
+            val y = (rotated.height * t).toInt().coerceIn(0, rotated.height - 1)
+            val w = (rotated.width * (r - l)).toInt().coerceIn(1, rotated.width - x)
+            val h = (rotated.height * (b - t)).toInt().coerceIn(1, rotated.height - y)
+            cropped = Bitmap.createBitmap(rotated, x, y, w, h)
+            val outPath = saveCompressedBitmap(context, cropped)
+            GuruImageOcr.preWarmCacheFromBitmap(outPath, cropped)
+            outPath
+        } finally {
+            if (cropped != null && cropped !== rotated) cropped.recycle()
+            if (rotated !== decoded) rotated.recycle()
+            decoded.recycle()
+        }
+    }
+
+    /**
+     * Reads an image's JPEG bytes for API upload; if the file exceeds [maxBytes] (e.g. Groq's strict
+     * 4 MB total payload limit), re-encodes in-memory without modifying the saved crisp file on disk.
+     */
+    fun readImageBytesWithinBudget(imagePath: String, maxBytes: Long): ByteArray? {
+        val file = File(imagePath)
+        if (!file.exists() || !file.isFile) return null
+        val len = file.length()
+        if (len <= 0L) return null
+        if (len <= maxBytes) return file.readBytes()
+
+        val bmp = runCatching { BitmapFactory.decodeFile(imagePath) }.getOrNull() ?: return null
+        var current = bmp
+        return try {
+            for (scaleMax in intArrayOf(2048, 1600, 1280)) {
+                val longSide = maxOf(current.width, current.height)
+                if (longSide > scaleMax) {
+                    val ratio = scaleMax.toFloat() / longSide.toFloat()
+                    val next = Bitmap.createScaledBitmap(
+                        current,
+                        (current.width * ratio).toInt().coerceAtLeast(1),
+                        (current.height * ratio).toInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (current !== bmp) current.recycle()
+                    current = next
+                }
+                for (q in intArrayOf(84, 74, 64)) {
+                    val baos = ByteArrayOutputStream()
+                    current.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                    val bytes = baos.toByteArray()
+                    if (bytes.size <= maxBytes) return bytes
+                }
+            }
+            null
+        } finally {
+            if (current !== bmp) current.recycle()
+            bmp.recycle()
         }
     }
 

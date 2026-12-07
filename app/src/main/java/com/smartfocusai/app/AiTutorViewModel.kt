@@ -67,7 +67,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     private var activeGenerationJob: kotlinx.coroutines.Job? = null
     private var activeCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-    private var activeGenerationChatId: String = ""
+    var activeGenerationChatId by mutableStateOf("")
+        private set
 
     var savedCloudflareAccountId by mutableStateOf("")
         private set
@@ -183,8 +184,15 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val obj = root.optJSONObject(provider.id)
                     val key = normalizeSecretKey(obj?.optString("key", "").orEmpty())
                     val rawModel = obj?.optString("model", "").orEmpty().trim()
+                    val isRetiredModel = rawModel.equals("gemini-2.0-flash", ignoreCase = true) ||
+                        rawModel.equals("qwen/qwen3.8-27b:free", ignoreCase = true) ||
+                        rawModel.equals("google/gemini-2.0-flash-exp:free", ignoreCase = true)
                     val model = when {
                         rawModel.isBlank() || rawModel.equals(AUTO_MODEL_ID, ignoreCase = true) -> AUTO_MODEL_ID
+                        isRetiredModel -> {
+                            migratedAny = true
+                            AUTO_MODEL_ID
+                        }
                         needsAutoMigration && AiAutoModelRouter.isLegacyUntouchedDefault(provider.id, rawModel) -> {
                             migratedAny = true
                             AUTO_MODEL_ID
@@ -220,7 +228,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        if (needsAutoMigration) {
+        if (needsAutoMigration || migratedAny) {
             metaPrefs.edit().putBoolean(GURU_AUTO_MODEL_MIGRATED_KEY, true).apply()
             if (migratedAny) {
                 persistEncryptedConfigs()
@@ -383,6 +391,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             draftCloudflareAccountId = savedCloudflareAccountId
         }
 
+        val hadNoConnectedProvider = availableProviders().isEmpty()
         savedKeys[provider.id] = key
         savedModels[provider.id] = model
         draftKeys[provider.id] = key
@@ -391,8 +400,19 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (!isProviderSavedConnected(selectedProviderId)) {
             selectedProviderId = provider.id
         }
+        var autoActivated = false
+        if (hadNoConnectedProvider && chatRouteMode == AiChatRouteMode.GOOGLE_DIRECT) {
+            selectedProviderId = provider.id
+            chatRouteMode = AiChatRouteMode.API_WITH_DIRECT_FALLBACK
+            InAppAiPrefs.setChatRouteMode(appCtx, chatRouteMode)
+            autoActivated = true
+        }
         persistEncryptedConfigs()
-        providerTestResults[provider.id] = "Saved securely on device."
+        providerTestResults[provider.id] = if (autoActivated) {
+            "Saved & activated for chat (with Free AI backup)."
+        } else {
+            "Saved securely on device."
+        }
         return true
     }
 
@@ -703,19 +723,61 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 selectedImageMime = firstMime ?: selectedImageMime ?: "image/jpeg"
                 selectedDocumentName = null
                 selectedDocumentText = null
-                statusIsInfo = false
-                statusMessage = when {
+                when {
                     skippedByCap > 0 && failedCount > 0 ->
-                        "Attached ${savedPaths.size} image(s). Max $MAX_CHAT_ATTACHED_IMAGES allowed; $failedCount could not be loaded."
-                    skippedByCap > 0 ->
-                        "Attached ${savedPaths.size} image(s) (max $MAX_CHAT_ATTACHED_IMAGES images per message)."
+                        setErrorNotice("Attached ${savedPaths.size} image(s). Max $MAX_CHAT_ATTACHED_IMAGES allowed; $failedCount could not be loaded.")
                     failedCount > 0 ->
-                        "Attached ${savedPaths.size} image(s); $failedCount photo(s) could not be loaded."
-                    else -> ""
+                        setErrorNotice("Attached ${savedPaths.size} image(s); $failedCount photo(s) could not be loaded.")
+                    skippedByCap > 0 ->
+                        setInfoNotice("Attached ${savedPaths.size} image(s) (max $MAX_CHAT_ATTACHED_IMAGES images per message).")
+                    else -> clearStatusNotice()
                 }
             } else {
-                statusIsInfo = false
-                statusMessage = "Could not load selected photo(s)."
+                setErrorNotice("Could not load selected photo(s).")
+            }
+        }
+    }
+
+    /** Replaces one pending attached photo with a crisp cropped / rotated version and deletes old unused copy. */
+    fun replacePendingImageWithCrop(
+        index: Int,
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float,
+        rotateDegrees: Int
+    ) {
+        if (processingImage || index !in selectedImagePaths.indices) return
+        val oldPath = selectedImagePaths[index]
+        processingImage = true
+        clearStatusNotice()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    AiTutorStorage.saveCroppedOrRotatedImage(
+                        context = appCtx,
+                        sourcePath = oldPath,
+                        leftFrac = leftFrac,
+                        topFrac = topFrac,
+                        rightFrac = rightFrac,
+                        bottomFrac = bottomFrac,
+                        rotateDegrees = rotateDegrees
+                    )
+                }
+            }
+            processingImage = false
+            if (res.isSuccess && index in selectedImagePaths.indices && selectedImagePaths[index] == oldPath) {
+                val newPath = res.getOrThrow()
+                val updated = selectedImagePaths.toMutableList()
+                updated[index] = newPath
+                selectedImagePaths = updated
+                setInfoNotice("Photo cropped & sharpened for HD AI reading.")
+                val currentChats = chats
+                viewModelScope.launch(Dispatchers.IO) {
+                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                }
+            } else if (res.isFailure) {
+                setErrorNotice("Could not crop photo: ${res.exceptionOrNull()?.message ?: "Unknown error"}")
             }
         }
     }
@@ -830,6 +892,15 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteChat(chatId: String) {
+        if (loading && activeGenerationChatId == chatId) {
+            activeCancelFlag.set(true)
+            activeGenerationJob?.cancel()
+            activeGenerationJob = null
+            streamingReplyText = ""
+            activeGenerationChatId = ""
+            loading = false
+            loadingStage = "Thinking..."
+        }
         val removed = chats.firstOrNull { it.id == chatId }
         val remaining = chats.filterNot { it.id == chatId }
         updateAndPersistChats(remaining)
@@ -1143,10 +1214,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         pendingHiddenWebSources = emptyList()
         pendingHiddenWebVideos = emptyList()
 
+        val isPhotoFollowUp = !hasImages && recentHistoryImages.isNotEmpty() &&
+            GuruIntentRouter.looksLikePhotoFollowUp(effectiveQuestion)
         val shouldAutoWeb = hiddenWebCtx.isBlank() && autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
             effectiveQuestion,
             hasAttachedDocument = !docText.isNullOrBlank(),
-            hasAttachedImage = !imagePath.isNullOrBlank()
+            hasAttachedImage = hasImages || isPhotoFollowUp
         )
         val effectiveDocName = docName ?: if (hiddenWebCtx.isNotBlank()) "Web Search Results" else null
         val effectiveDocText = docText ?: hiddenWebCtx.takeIf { it.isNotBlank() }
@@ -1215,53 +1288,59 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         if (isWholeChatPdf || isPrevAnswerPdf) {
             loadingStage = "Creating PDF..."
+            activeGenerationChatId = targetChatId
             val snapshotForChat = chat.copy(messages = baseMessages)
             val prevMsg = lastAssistantMsg
             viewModelScope.launch {
-                val pdfOut = withContext(Dispatchers.IO) {
-                    val res = if (isWholeChatPdf || prevMsg == null) {
-                        GuruPdfGenerator.createChatTranscriptPdf(appCtx, snapshotForChat)
-                    } else {
-                        val titleFromPrevUser = baseMessages
-                            .dropLastWhile { !it.isUser }
-                            .lastOrNull()?.text?.take(56)
-                            ?.ifBlank { chatTitleHint }
-                            ?: chatTitleHint
-                        GuruPdfGenerator.createNotesPdf(
-                            context = appCtx,
-                            title = titleFromPrevUser.ifBlank { "Study Notes" },
-                            markdownBody = prevMsg.text,
-                            localImagePaths = prevMsg.allImagePaths,
-                            remoteImages = prevMsg.webImages.take(2),
-                            sources = prevMsg.webSources
-                        )
+                try {
+                    val pdfOut = withContext(Dispatchers.IO) {
+                        val res = if (isWholeChatPdf || prevMsg == null) {
+                            GuruPdfGenerator.createChatTranscriptPdf(appCtx, snapshotForChat)
+                        } else {
+                            val titleFromPrevUser = baseMessages
+                                .dropLastWhile { !it.isUser }
+                                .lastOrNull()?.text?.take(56)
+                                ?.ifBlank { chatTitleHint }
+                                ?: chatTitleHint
+                            GuruPdfGenerator.createNotesPdf(
+                                context = appCtx,
+                                title = titleFromPrevUser.ifBlank { "Study Notes" },
+                                markdownBody = prevMsg.text,
+                                localImagePaths = prevMsg.allImagePaths,
+                                remoteImages = prevMsg.webImages.take(2),
+                                sources = prevMsg.webSources
+                            )
+                        }
+                        if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
+                        val file = res.getOrThrow()
+                        val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
+                            .getOrDefault("Downloads/SmartFocusAI/${file.name}")
+                        Result.success(file to savedWhere)
                     }
-                    if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
-                    val file = res.getOrThrow()
-                    val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
-                        .getOrDefault("Downloads/SmartFocusAI/${file.name}")
-                    Result.success(file to savedWhere)
-                }
-                val latestChat = chats.firstOrNull { it.id == targetChatId }
-                if (pdfOut.isSuccess && latestChat != null) {
-                    val (file, savedWhere) = pdfOut.getOrThrow()
-                    val label = if (isWholeChatPdf) "full chat" else "previous answer"
-                    val finalChat = latestChat.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = latestChat.messages + GuruChatMessage(
-                            text = "Here is the PDF of the **$label** (saved to `$savedWhere`).",
-                            isUser = false,
-                            pdfFilePath = file.absolutePath,
-                            pdfTitle = file.name
+                    val latestChat = chats.firstOrNull { it.id == targetChatId }
+                    if (pdfOut.isSuccess && latestChat != null) {
+                        val (file, savedWhere) = pdfOut.getOrThrow()
+                        val label = if (isWholeChatPdf) "full chat" else "previous answer"
+                        val finalChat = latestChat.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latestChat.messages + GuruChatMessage(
+                                text = "Here is the PDF of the **$label** (saved to `$savedWhere`).",
+                                isUser = false,
+                                pdfFilePath = file.absolutePath,
+                                pdfTitle = file.name
+                            )
                         )
-                    )
-                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                } else if (pdfOut.isFailure) {
-                    statusIsInfo = false
-                    statusMessage = "PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}"
+                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                    } else if (pdfOut.isFailure) {
+                        setErrorNotice("PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}")
+                    }
+                } catch (e: Exception) {
+                    setErrorNotice("PDF failed: ${e.message ?: "Unknown error"}")
+                } finally {
+                    activeGenerationChatId = ""
+                    loading = false
+                    loadingStage = "Thinking..."
                 }
-                loading = false
-                loadingStage = "Thinking..."
             }
             return
         }
@@ -1283,72 +1362,76 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             activeGenerationChatId = targetChatId
             streamingReplyText = ""
             activeGenerationJob = viewModelScope.launch {
-                val (ocrDocName, ocrDocText, ocrNotice, ocrEmptyError) = prepareDirectTurnDocWithOcr(
-                    baseDocName = effectiveDocName,
-                    baseDocText = effectiveDocText,
-                    activeImagePaths = if (hasImages) imagePaths else collectRecentActiveImagePaths(updatedMessages, windowSize = 4),
-                    currentTurnHasImages = hasImages,
-                    cancelFlag = cancelFlag
-                )
-                if (cancelFlag.get()) return@launch
-                if (ocrEmptyError != null) {
-                    setErrorNotice(ocrEmptyError)
-                    streamingReplyText = ""
-                    activeGenerationChatId = ""
-                    activeGenerationJob = null
-                    loading = false
-                    loadingStage = "Thinking..."
-                    return@launch
-                }
-                if (hasImages) {
-                    loadingStage = "$stageName is solving from photo..."
-                }
-                val directOutcome = executeDirectGoogleTurn(
-                    conversation = updatedMessages,
-                    userQuestion = effectiveQuestion.ifBlank { "Solve / explain the questions in this photo step-by-step." },
-                    tavilyKey = tavilyKeyCopy,
-                    titleHint = chatTitleHint,
-                    runLiveSearch = shouldAutoWeb && ocrDocText.isNullOrBlank(),
-                    fetchRealImages = shouldAttachWebImages && !hasImages,
-                    wantsVideos = wantsVideos,
-                    wantsPdf = wantsPdf,
-                    wantsSlides = wantsSlides,
-                    docName = ocrDocName,
-                    docText = ocrDocText,
-                    cancelFlag = cancelFlag
-                )
-                if (cancelFlag.get()) return@launch
-
-                val latestChat = chats.firstOrNull { it.id == targetChatId }
-                if (directOutcome.isSuccess && latestChat != null) {
-                    val baseReply = directOutcome.getOrThrow().first
-                    val enrichedReply = if (hiddenWebSrcs.isNotEmpty() || hiddenWebVids.isNotEmpty()) {
-                        baseReply.copy(
-                            webSources = (baseReply.webSources + hiddenWebSrcs).distinctBy { it.url },
-                            webVideos = (baseReply.webVideos + hiddenWebVids).distinctBy { it.url }
-                        )
-                    } else baseReply
-                    val finalChat = latestChat.copy(
-                        updatedAt = System.currentTimeMillis(),
-                        messages = latestChat.messages + enrichedReply
+                try {
+                    val (ocrDocName, ocrDocText, ocrNotice, ocrEmptyError) = prepareDirectTurnDocWithOcr(
+                        baseDocName = effectiveDocName,
+                        baseDocText = effectiveDocText,
+                        activeImagePaths = if (hasImages) imagePaths else collectRecentActiveImagePaths(updatedMessages, windowSize = 4),
+                        currentTurnHasImages = hasImages,
+                        cancelFlag = cancelFlag
                     )
-                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
-                    if (!ocrNotice.isNullOrBlank()) {
-                        setInfoNotice(ocrNotice)
-                    } else {
-                        clearStatusNotice()
+                    if (cancelFlag.get()) return@launch
+                    if (ocrEmptyError != null) {
+                        setErrorNotice(ocrEmptyError)
+                        return@launch
                     }
-                } else {
-                    setErrorNotice(
-                        directOutcome.exceptionOrNull()?.message
-                            ?: "Could not reach AI right now. Internet check karke retry karein."
+                    if (hasImages) {
+                        loadingStage = "$stageName is solving from photo..."
+                    }
+                    val directOutcome = executeDirectGoogleTurn(
+                        conversation = updatedMessages,
+                        userQuestion = effectiveQuestion.ifBlank { "Solve / explain the questions in this photo step-by-step." },
+                        tavilyKey = tavilyKeyCopy,
+                        titleHint = chatTitleHint,
+                        runLiveSearch = shouldAutoWeb && ocrDocText.isNullOrBlank(),
+                        fetchRealImages = shouldAttachWebImages && !hasImages,
+                        wantsVideos = wantsVideos,
+                        wantsPdf = wantsPdf,
+                        wantsSlides = wantsSlides,
+                        docName = ocrDocName,
+                        docText = ocrDocText,
+                        cancelFlag = cancelFlag
                     )
+                    if (cancelFlag.get()) return@launch
+
+                    val latestChat = chats.firstOrNull { it.id == targetChatId }
+                    if (directOutcome.isSuccess && latestChat != null) {
+                        val baseReply = directOutcome.getOrThrow().first
+                        val enrichedReply = if (hiddenWebSrcs.isNotEmpty() || hiddenWebVids.isNotEmpty()) {
+                            baseReply.copy(
+                                webSources = (baseReply.webSources + hiddenWebSrcs).distinctBy { it.url },
+                                webVideos = (baseReply.webVideos + hiddenWebVids).distinctBy { it.url }
+                            )
+                        } else baseReply
+                        val finalChat = latestChat.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latestChat.messages + enrichedReply
+                        )
+                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                        if (!ocrNotice.isNullOrBlank()) {
+                            setInfoNotice(ocrNotice)
+                        } else {
+                            clearStatusNotice()
+                        }
+                    } else {
+                        setErrorNotice(
+                            directOutcome.exceptionOrNull()?.message
+                                ?: "Could not reach AI right now. Internet check karke retry karein."
+                        )
+                    }
+                } catch (e: Exception) {
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice(e.message ?: "Could not reach AI right now. Please retry.")
+                    }
+                } finally {
+                    if (!cancelFlag.get()) {
+                        streamingReplyText = ""
+                        activeGenerationChatId = ""
+                        activeGenerationJob = null
+                        loading = false
+                        loadingStage = "Thinking..."
+                    }
                 }
-                streamingReplyText = ""
-                activeGenerationChatId = ""
-                activeGenerationJob = null
-                loading = false
-                loadingStage = "Thinking..."
             }
             return
         }
@@ -1685,6 +1768,27 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         var lastError = ""
         var primaryHadAuthError = false
+        var cachedOcrResult: OcrExtractionResult? = null
+        var hybridVisionOcrHint = ""
+        var fallbackLowResReply: Pair<String, String?>? = null
+
+        // Pre-fetch cached full-res on-device OCR text to send ALONGSIDE the photo as a hybrid
+        // reading aid (0 ms cache hit for newly attached photos; prevents Gemma 4 / VL models from
+        // complaining "resolution is too low" on dense A4 question papers!).
+        if (hasVisionInput && !cancelFlag.get()) {
+            val ocr = withContext(Dispatchers.IO) {
+                GuruImageOcr.extractTextFromImages(
+                    context = appCtx,
+                    imagePaths = activeImagePaths,
+                    isCancelled = { cancelFlag.get() }
+                )
+            }
+            if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+            cachedOcrResult = ocr
+            if (ocr.hasReadableText) {
+                hybridVisionOcrHint = GuruImageOcr.formatHybridVisionOcrHint(ocr)
+            }
+        }
 
         suspend fun runCandidateCall(
             pId: String,
@@ -1725,6 +1829,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
             val shortName = AiAutoModelRouter.shortModelName(candidateModel)
             loadingStage = when {
+                fallbackLowResReply != null -> "$primaryName · retrying sharper model ($shortName)..."
                 idx > 0 -> "$primaryName · trying backup ($shortName)..."
                 taskKind == AiTaskKind.VISION -> "$primaryName · reading photo ($shortName)..."
                 taskKind == AiTaskKind.DOCUMENT -> "$primaryName · reading doc ($shortName)..."
@@ -1740,24 +1845,41 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 pKey = primaryApiKey,
                 pEndpoint = primaryCustomEndpoint,
                 candidateModel = candidateModel,
-                includeImgs = allowBinaryImages
+                includeImgs = allowBinaryImages,
+                ocrCtx = if (allowBinaryImages) hybridVisionOcrHint else ""
             )
             if (res.isSuccess) {
+                val replyText = res.getOrThrow()
                 val isFreeTag = if (candidateModel.endsWith(":free")) " (free)" else ""
+                val hasMoreToTry = idx < resolution.candidates.lastIndex ||
+                    AiAutoModelRouter.VISION_PROVIDER_FALLBACK_ORDER.any { it != primaryProviderId && isProviderSavedConnected(it) } ||
+                    (cachedOcrResult?.hasReadableText == true)
+                // If this vision model refused claiming "resolution kam hai / blurry", auto-retry next sharper vision model!
+                if (hasVisionInput && hasMoreToTry && AiAutoModelRouter.isLowResolutionRefusalReply(replyText)) {
+                    streamingReplyText = ""
+                    if (fallbackLowResReply == null) {
+                        fallbackLowResReply = replyText to "Tip: Poore page ke bajay photo ke Crop icon se sirf zaroori question zoom-crop karke bhejein."
+                    }
+                    lastError = "Low-resolution refusal from $shortName — trying next vision model."
+                    continue
+                }
+                val usedHybridTag = if (allowBinaryImages && hybridVisionOcrHint.isNotEmpty()) " + HD OCR" else ""
                 val notice = when {
+                    fallbackLowResReply != null ->
+                        "Sharper Vision model se solve kiya: $shortName$isFreeTag$usedHybridTag."
                     resolution.replacedTextOnlyManualModel ->
-                        "Photo read via Auto Vision: $shortName$isFreeTag ($primaryName)."
+                        "Photo read via Auto Vision: $shortName$isFreeTag$usedHybridTag ($primaryName)."
                     idx > 0 && taskKind == AiTaskKind.VISION ->
-                        "Auto Vision fallback: $shortName$isFreeTag."
+                        "Auto Vision fallback: $shortName$isFreeTag$usedHybridTag."
                     idx > 0 ->
                         "Primary model busy — switched to $shortName$isFreeTag."
                     resolution.isAuto && currentTurnHasImages ->
-                        "Auto Vision: $shortName$isFreeTag"
+                        "Auto Vision: $shortName$isFreeTag$usedHybridTag"
                     resolution.isAuto && taskKind == AiTaskKind.DOCUMENT ->
                         "Auto Doc Reader: $shortName$isFreeTag"
                     else -> null
                 }
-                return Result.success(res.getOrThrow() to notice)
+                return Result.success(replyText to notice)
             }
 
             val err = res.exceptionOrNull()?.message ?: "Request failed."
@@ -1800,11 +1922,19 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         pKey = bKey,
                         pEndpoint = bEndpoint,
                         candidateModel = bModel,
-                        includeImgs = true
+                        includeImgs = true,
+                        ocrCtx = hybridVisionOcrHint
                     )
                     if (attempt.isSuccess) {
-                        val notice = "$primaryName vision unavailable — photo read via $bName ($bShort)."
-                        return Result.success(attempt.getOrThrow() to notice)
+                        val bReply = attempt.getOrThrow()
+                        if (AiAutoModelRouter.isLowResolutionRefusalReply(bReply)) {
+                            if (fallbackLowResReply == null) {
+                                fallbackLowResReply = bReply to "Tip: Photo ke Crop icon se sirf zaroori question crop karke bhejein."
+                            }
+                            continue
+                        }
+                        val notice = "$primaryName vision unavailable/low-res — photo read via $bName ($bShort)."
+                        return Result.success(bReply to notice)
                     }
                     val bErr = attempt.exceptionOrNull()?.message.orEmpty()
                     if (AiAutoModelRouter.isAuthOrKeyError(bErr)) break
@@ -1812,10 +1942,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Tier 3 (Vision fallback on text-only / busy vision providers): Offline ML Kit OCR + fast text model
+        // Tier 3 (Vision fallback on text-only / busy / low-res-refusing vision providers): Offline ML Kit OCR + fast text model
         if (hasVisionInput && !primaryHadAuthError && !cancelFlag.get()) {
             loadingStage = "Reading photo text offline (OCR)..."
-            val ocr = withContext(Dispatchers.IO) {
+            val ocr = cachedOcrResult ?: withContext(Dispatchers.IO) {
                 GuruImageOcr.extractTextFromImages(
                     context = appCtx,
                     imagePaths = activeImagePaths,
@@ -1892,6 +2022,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 lastError = "Is provider me live vision model available nahi hai aur photo me clear text detect nahi hua. " +
                     "Sharp close-up photo bhejein ya OpenRouter / Gemini key (Auto mode) connect karein."
             }
+        }
+
+        // If every alternate vision model & OCR retry couldn't beat a low-res reply, return the
+        // saved vision reply gracefully with the Crop tip instead of showing a raw red error!
+        if (fallbackLowResReply != null) {
+            return Result.success(fallbackLowResReply)
         }
 
         val finalMsg = when {
@@ -2365,7 +2501,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             .ifBlank { if (effectiveProvider.id == "custom") "" else AUTO_MODEL_ID }
         val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
-        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(lastQuestion, hasDoc, hasImg)
+        val isPhotoFollowUp = !hasImg && activeImagePaths.isNotEmpty() &&
+            GuruIntentRouter.looksLikePhotoFollowUp(lastQuestion)
+        val shouldAutoWeb = autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
+            lastQuestion,
+            hasDoc,
+            hasImg || isPhotoFollowUp
+        )
         val shouldAttachWebImages = autoWebImagesEnabled
 
         val trimmedChat = targetChat.copy(

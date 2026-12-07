@@ -384,8 +384,8 @@ internal fun getPdfPageCount(pdfFile: File): Int {
 internal fun renderPdfPagesToVisionImages(
     context: Context,
     pdfFile: File,
-    maxPages: Int = 3,
-    maxDimensionPx: Int = 1280
+    maxPages: Int = 4,
+    maxDimensionPx: Int = 2200
 ): List<Pair<String, String>> {
     if (!pdfFile.exists() || !pdfFile.isFile) return emptyList()
     val results = mutableListOf<Pair<String, String>>()
@@ -394,7 +394,7 @@ internal fun renderPdfPagesToVisionImages(
     try {
         pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
         renderer = PdfRenderer(pfd)
-        val total = renderer.pageCount.coerceAtMost(maxPages.coerceIn(1, 5))
+        val total = renderer.pageCount.coerceAtMost(maxPages.coerceIn(1, 6))
         val outDir = File(context.filesDir, "guru_images").apply { mkdirs() }
         val stamp = System.currentTimeMillis()
         for (i in 0 until total) {
@@ -403,16 +403,17 @@ internal fun renderPdfPagesToVisionImages(
             try {
                 val srcW = page.width.coerceAtLeast(1)
                 val srcH = page.height.coerceAtLeast(1)
-                val scale = (maxDimensionPx.toFloat() / maxOf(srcW, srcH).toFloat()).coerceIn(0.4f, 2.2f)
-                val dstW = (srcW * scale).toInt().coerceIn(320, maxDimensionPx)
-                val dstH = (srcH * scale).toInt().coerceIn(320, maxDimensionPx)
+                val scale = (maxDimensionPx.toFloat() / maxOf(srcW, srcH).toFloat()).coerceIn(0.5f, 3.5f)
+                val dstW = (srcW * scale).toInt().coerceIn(480, maxDimensionPx)
+                val dstH = (srcH * scale).toInt().coerceIn(480, maxDimensionPx)
                 bmp = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
                 Canvas(bmp).drawColor(Color.WHITE)
-                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                 val outFile = File(outDir, "pdf_scan_${stamp}_p${i + 1}.jpg")
                 outFile.outputStream().use { fos ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 84, fos)
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
                 }
+                GuruImageOcr.preWarmCacheFromBitmap(outFile.absolutePath, bmp)
                 results.add(outFile.absolutePath to "image/jpeg")
             } finally {
                 bmp?.recycle()

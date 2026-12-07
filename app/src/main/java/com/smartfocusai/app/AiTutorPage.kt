@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
@@ -430,7 +431,31 @@ fun AiTutorPage(
     var showTavilyKey by remember { mutableStateOf(false) }
     var expandAllProviders by remember { mutableStateOf(false) }
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
+    var zoomedLocalImagePath by remember { mutableStateOf<String?>(null) }
+    var cropPendingTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
+
+    val activeZoomPath = zoomedLocalImagePath
+    if (activeZoomPath != null) {
+        LocalPhotoZoomDialog(
+            imagePath = activeZoomPath,
+            onDismiss = { zoomedLocalImagePath = null }
+        )
+    }
+
+    val activeCrop = cropPendingTarget
+    if (activeCrop != null) {
+        PhotoCropRotateDialog(
+            imagePath = activeCrop.second,
+            accent = accent,
+            onDismiss = { cropPendingTarget = null },
+            onApply = { l, t, r, b, deg ->
+                val idx = activeCrop.first
+                cropPendingTarget = null
+                vm.replacePendingImageWithCrop(idx, l, t, r, b, deg)
+            }
+        )
+    }
 
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -505,7 +530,11 @@ fun AiTutorPage(
     }
 
     BackHandler(enabled = vm.screen != "dashboard") {
-        navigateToDashboard()
+        if (vm.screen == "settings") {
+            vm.finishSettings()
+        } else {
+            navigateToDashboard()
+        }
     }
 
     LaunchedEffect(
@@ -523,10 +552,13 @@ fun AiTutorPage(
         }
     }
 
-    // Smooth auto-scroll during live SSE streaming (only when user is already near the bottom!)
+    val isLoadingThisChat = vm.loading &&
+        (vm.activeGenerationChatId.isEmpty() || vm.activeGenerationChatId == currentChat?.id)
+
+    // Smooth auto-scroll during live SSE streaming (only for the actively streaming chat & when near bottom!)
     val streamScrollTick = vm.streamingReplyText.length / 40
     LaunchedEffect(streamScrollTick) {
-        if (vm.screen == "chat" && vm.loading && vm.streamingReplyText.isNotEmpty()) {
+        if (vm.screen == "chat" && isLoadingThisChat && vm.streamingReplyText.isNotEmpty()) {
             val info = chatListState.layoutInfo
             val total = info.totalItemsCount
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -1700,7 +1732,7 @@ fun AiTutorPage(
                     }
 
                     if (vm.webError.isNotBlank()) {
-                        item { ErrorBanner(vm.webError) }
+                        item { ErrorBanner(vm.webError, onDismiss = { vm.webError = "" }) }
                     }
 
                     if (vm.webVideos.isNotEmpty()) {
@@ -2991,7 +3023,7 @@ fun AiTutorPage(
                             if (vm.statusIsInfo) {
                                 InfoBanner(vm.statusMessage, onDismiss = { vm.clearStatusNotice() })
                             } else {
-                                ErrorBanner(vm.statusMessage)
+                                ErrorBanner(vm.statusMessage, onDismiss = { vm.clearStatusNotice() })
                             }
                             Spacer(Modifier.height(8.dp))
                         }
@@ -3333,7 +3365,8 @@ fun AiTutorPage(
                                         message = message,
                                         accent = accent,
                                         enabled = !vm.loading && !vm.readingDocument && !vm.processingImage,
-                                        onEdit = { vm.startEditingMessage(index, message) }
+                                        onEdit = { vm.startEditingMessage(index, message) },
+                                        onImageClick = { clickedPath -> zoomedLocalImagePath = clickedPath }
                                     )
                                 } else {
                                     AssistantMessageBubble(
@@ -3431,7 +3464,7 @@ fun AiTutorPage(
                         if (vm.readingDocument) {
                             item { LoadingPill("Reading document (auto Vision scan for image PDFs)...", FocusPalette.Pink) }
                         }
-                        if (vm.loading && vm.streamingReplyText.isNotBlank()) {
+                        if (isLoadingThisChat && vm.streamingReplyText.isNotBlank()) {
                             item(key = "live_streaming_preview") {
                                 Surface(
                                     color = FocusPalette.Card,
@@ -3463,8 +3496,10 @@ fun AiTutorPage(
                                     }
                                 }
                             }
-                        } else if (vm.loading) {
+                        } else if (isLoadingThisChat) {
                             item { LoadingPill(vm.loadingStage, accent) }
+                        } else if (vm.loading && vm.activeGenerationChatId.isNotEmpty()) {
+                            item { LoadingPill("Replying in another chat…", FocusPalette.TextMuted) }
                         }
                     }
 
@@ -3504,7 +3539,11 @@ fun AiTutorPage(
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                         } else {
-                            ErrorBanner(vm.statusMessage, modifier = Modifier.padding(vertical = 4.dp))
+                            ErrorBanner(
+                                message = vm.statusMessage,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                onDismiss = { vm.clearStatusNotice() }
+                            )
                         }
                     }
 
@@ -3542,9 +3581,9 @@ fun AiTutorPage(
                             ) {
                                 Text(
                                     text = if (pendingImgs.size == 1) {
-                                        "1 image attached (max $MAX_CHAT_ATTACHED_IMAGES)"
+                                        "1 HD photo · Tap to Crop/Rotate"
                                     } else {
-                                        "${pendingImgs.size} images attached (max $MAX_CHAT_ATTACHED_IMAGES)"
+                                        "${pendingImgs.size} HD photos · Tap any to Crop"
                                     },
                                     color = FocusPalette.TextPrimary,
                                     fontSize = 11.5.sp,
@@ -3586,15 +3625,37 @@ fun AiTutorPage(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 pendingImgs.forEachIndexed { idx, imgPath ->
-                                    Box(modifier = Modifier.size(56.dp)) {
+                                    Box(modifier = Modifier.size(64.dp)) {
                                         AsyncChatThumbnail(
                                             path = imgPath,
-                                            maxDimPx = 180,
+                                            maxDimPx = 220,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !vm.processingImage && !vm.loading) {
+                                                    cropPendingTarget = idx to imgPath
+                                                }
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(2.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.Black.copy(alpha = 0.78f))
+                                                .clickable(enabled = !vm.processingImage && !vm.loading) {
+                                                    cropPendingTarget = idx to imgPath
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Crop,
+                                                contentDescription = "Crop or rotate photo",
+                                                tint = FocusPalette.Emerald,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)

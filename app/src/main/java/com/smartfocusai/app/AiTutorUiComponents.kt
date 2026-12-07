@@ -124,7 +124,8 @@ internal fun UserMessageBubble(
     message: GuruChatMessage,
     accent: Color,
     enabled: Boolean,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    onImageClick: ((String) -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
@@ -138,13 +139,18 @@ internal fun UserMessageBubble(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val allImgs = message.allImagePaths
                 if (allImgs.size == 1) {
+                    val imgPath = allImgs.first()
                     AsyncChatThumbnail(
-                        path = allImgs.first(),
+                        path = imgPath,
                         maxDimPx = 640,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 80.dp, max = 220.dp)
                             .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (onImageClick != null) Modifier.clickable { onImageClick(imgPath) }
+                                else Modifier
+                            )
                     )
                 } else if (allImgs.size > 1) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -161,6 +167,10 @@ internal fun UserMessageBubble(
                                             .weight(1f)
                                             .height(112.dp)
                                             .clip(RoundedCornerShape(10.dp))
+                                            .then(
+                                                if (onImageClick != null) Modifier.clickable { onImageClick(path) }
+                                                else Modifier
+                                            )
                                     )
                                 }
                                 if (rowPaths.size == 1) {
@@ -745,20 +755,42 @@ internal fun LoadingPill(label: String, color: Color) {
 }
 
 @Composable
-internal fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
+internal fun ErrorBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+    onDismiss: (() -> Unit)? = null
+) {
     Surface(
         color = FocusPalette.Rose.copy(alpha = 0.14f),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.45f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text = message,
-            color = FocusPalette.Rose,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = message,
+                color = FocusPalette.Rose,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.weight(1f)
+            )
+            if (onDismiss != null) {
+                Text(
+                    text = "✕",
+                    color = FocusPalette.Rose.copy(alpha = 0.85f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+        }
     }
 }
 

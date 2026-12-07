@@ -62,7 +62,7 @@ internal val GURU_PROVIDERS = listOf(
         name = "Google Gemini",
         defaultModel = "gemini-2.5-flash",
         website = "https://aistudio.google.com/apikey",
-        suggestedModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
+        suggestedModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite")
     ),
     GuruProvider(
         id = "groq",
@@ -107,14 +107,14 @@ internal val GURU_PROVIDERS = listOf(
     GuruProvider(
         id = "openrouter",
         name = "OpenRouter",
-        defaultModel = "google/gemma-4-31b-it:free",
+        defaultModel = "nvidia/nemotron-3.5-super-vl:free",
         website = "https://openrouter.ai/settings/keys",
         suggestedModels = listOf(
-            "google/gemma-4-31b-it:free",
-            "qwen/qwen3.8-27b:free",
-            "google/gemma-4-26b-a4b-it:free",
             "nvidia/nemotron-3.5-super-vl:free",
-            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemma-4-31b-it:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "dots-studio/dots-3-note-preview:free",
+            "particle-ai/particle-1:free",
             "openrouter/free"
         )
     ),
@@ -168,7 +168,30 @@ internal fun parseOpenAiSseDelta(dataPayload: String): String? {
     }
 }
 
-/** Extracts text chunk from one Gemini `streamGenerateContent?alt=sse` `data: {...}` line. */
+private val CLOSED_THINK_BLOCK_REGEX = Regex(
+    """<(?:think|thought|reasoning)>[\s\S]*?</(?:think|thought|reasoning)>""",
+    RegexOption.IGNORE_CASE
+)
+private val UNCLOSED_THINK_BLOCK_REGEX = Regex(
+    """<(?:think|thought|reasoning)>[\s\S]*$""",
+    RegexOption.IGNORE_CASE
+)
+
+/**
+ * Removes raw internal reasoning tags (`<think>...</think>`, `<thought>...</thought>`) emitted by
+ * reasoning models (Qwen 3, DeepSeek R1, Gemma/Nemotron variants). When [hideUnclosedThink] is true
+ * (during live SSE streaming), also hides an in-progress unclosed `<think>` block until it closes.
+ */
+internal fun stripReasoningThinkTags(raw: String, hideUnclosedThink: Boolean = false): String {
+    if (raw.isEmpty()) return raw
+    var cleaned = CLOSED_THINK_BLOCK_REGEX.replace(raw, "")
+    if (hideUnclosedThink) {
+        cleaned = UNCLOSED_THINK_BLOCK_REGEX.replace(cleaned, "")
+    }
+    return cleaned.trimStart('\n', '\r')
+}
+
+/** Extracts text chunk from one Gemini `streamGenerateContent?alt=sse` `data: {...}` line, skipping internal thought parts. */
 internal fun parseGeminiSseChunk(dataPayload: String): String? {
     val trimmed = dataPayload.trim()
     if (trimmed.isEmpty() || trimmed == "[DONE]") return null
@@ -180,7 +203,9 @@ internal fun parseGeminiSseChunk(dataPayload: String): String? {
             ?.optJSONArray("parts") ?: return null
         buildString {
             for (i in 0 until parts.length()) {
-                append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+                val part = parts.optJSONObject(i) ?: continue
+                if (part.optBoolean("thought", false)) continue
+                append(part.optString("text", ""))
             }
         }.takeIf { it.isNotEmpty() }
     } catch (_: Exception) {
@@ -301,14 +326,16 @@ internal fun parseGeminiAnswer(responseBody: String): String {
 
     val answer = buildString {
         for (i in 0 until parts.length()) {
-            append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+            val part = parts.optJSONObject(i) ?: continue
+            if (part.optBoolean("thought", false)) continue
+            append(part.optString("text", ""))
         }
     }.trim()
 
     if (answer.isBlank()) {
         throw Exception("Gemini returned blank text.")
     }
-    return answer
+    return stripReasoningThinkTags(answer).trim().ifBlank { answer }
 }
 
 internal fun parseOpenAiCompatibleAnswer(responseBody: String): String {
@@ -318,11 +345,12 @@ internal fun parseOpenAiCompatibleAnswer(responseBody: String): String {
         throw Exception("AI provider returned no response choices.")
     }
 
-    val messageObj = choices.optJSONObject(0)?.optJSONObject("message")
+    val firstChoice = choices.optJSONObject(0)
+    val messageObj = firstChoice?.optJSONObject("message")
         ?: throw Exception("AI provider returned an invalid response payload.")
 
     val content = messageObj.opt("content")
-    val answer = when (content) {
+    val rawAnswer = when (content) {
         is String -> content.trim()
         is JSONArray -> buildString {
             for (i in 0 until content.length()) {
@@ -331,8 +359,16 @@ internal fun parseOpenAiCompatibleAnswer(responseBody: String): String {
         }.trim()
         else -> ""
     }
+    val answer = stripReasoningThinkTags(rawAnswer).trim()
 
     if (answer.isBlank()) {
+        val hasReasoning = messageObj.optString("reasoning", "").isNotBlank() ||
+            messageObj.optString("reasoning_content", "").isNotBlank() ||
+            rawAnswer.contains("<think", ignoreCase = true)
+        val finishReason = firstChoice.optString("finish_reason", "").lowercase()
+        if (hasReasoning || finishReason == "length") {
+            throw Exception("Model used all output tokens on internal reasoning without visible text.")
+        }
         throw Exception("AI provider returned an empty response.")
     }
     return answer
@@ -466,11 +502,11 @@ internal fun requestAiProvider(
                 "- Real Web Study Images ONLY (NO AI image generation): Synthetic AI image generation is disabled in this app. For visual teaching, the app fetches REAL educational photos & diagrams from the web. Append `[WEB_IMAGE: concise English diagram query]` ONLY when the user asks to see a real photo/image/diagram/map OR asks about a visual textbook concept (like human heart anatomy, photosynthesis diagram, total internal reflection ray diagram, solar system, water cycle, cell structure, circuit diagram, map of a country). Do NOT emit `[WEB_IMAGE: ...]` for casual chat, greetings, coding, math calculations, essays, emails, or normal text answers. NEVER emit `[GENERATE_IMAGE: ...]`. If the user asks to AI-generate fictional art, politely note that AI image generation is turned off and real web images are fetched for study topics instead.\n" +
                 "- Study Videos & One-Shot Lectures: Whenever verified video links are provided below, include clickable `[Video Title](URL)` Markdown links AND explicitly tell the user **where each video is hosted** (platform & channel name, e.g., YouTube • Physics Wallah, Khan Academy, NPTEL, MIT OCW). NEVER fabricate or alter any URL.\n" +
                 "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when the user asks for a PDF, and into a 16:9 Google Slides (.pptx) deck when they ask for slides. So NEVER say you cannot create/generate a PDF or Slides — directly write crisp, well-structured `##` heading notes ready for the file.\n" +
-                "- PHOTO / WORKSHEET / EXAM QUESTION PRECISION: Whenever a photo is attached (or OCR photo text is provided below), inspect EVERY question number and sub-part carefully from top to bottom. " +
+                "- PHOTO / WORKSHEET / EXAM QUESTION PRECISION: Whenever a photo is attached (and/or a full-resolution on-device OCR transcript is supplied below), inspect EVERY question number and sub-part carefully from top to bottom. " +
                 "Understand Indian student shorthand accurately: e.g. '3 ka 1' / '3 ka first' = Question 3 part (i)/(a)/(1); '1 ka 3' / '1 ka third' = Question 1 part (iii)/(c)/(3); 'प्रश्न 3 का (i)' = Q3(i). " +
-                "BEFORE solving each requested question/part, quote or transcribe the EXACT problem statement verbatim (double-checking every digit, +, -, ×, ÷, = sign, decimal, exponent/power, square root, bracket, and fraction numerator/denominator). " +
-                "Solve ONLY the specific parts the user asked for (if multiple parts like Q3(i) and Q1(iii) are requested, solve each under its own clear heading). " +
-                "If any digit, symbol, or cropped line in the photo is genuinely blurry or unreadable, explicitly tell the user which exact spot is unclear instead of guessing wrong.\n" +
+                "If BOTH a photo AND a full-resolution OCR transcript are provided, combine them: trust the photo for fractions, powers/exponents, roots, signs, geometry figures & layout, and use the OCR text to verify tiny printed digits/sub-parts. " +
+                "Do NOT prematurely refuse by saying 'resolution is too low' when the question can be read by combining the image and OCR text — ALWAYS quote/transcribe the exact requested question verbatim first (double-checking +, -, ×, ÷, powers & fractions) and solve ONLY the requested parts cleanly step-by-step. " +
+                "Only flag a specific digit or symbol as unclear if it is genuinely impossible to read in BOTH the photo and OCR transcript (and still note the closest reading clearly so the student can verify).\n" +
                 "- If a document (PDF/DOCX/TXT) is attached, ground your answer strictly in the document text." +
                 ocrBlock +
                 videoBlock +
@@ -483,8 +519,11 @@ internal fun requestAiProvider(
         val isDeepRequest = GuruIntentRouter.wantsLongDetailedAnswer(lastUserText) ||
             GuruIntentRouter.isPdfExportRequest(lastUserText) ||
             GuruIntentRouter.isSlidesExportRequest(lastUserText)
+        val isReasoning = AiAutoModelRouter.isReasoningModel(cleanModel)
         val maxTokens = when {
             isGemini -> 8_192
+            isReasoning && isDeepRequest -> 12_288
+            isReasoning -> 8_192
             isDeepRequest -> 7_500
             else -> 4_096
         }
@@ -536,12 +575,15 @@ internal fun requestAiProvider(
                         val now = System.currentTimeMillis()
                         if (now - lastEmitMs >= 55L || chunk.contains('\n')) {
                             lastEmitMs = now
-                            onPartialText?.invoke(acc.toString())
+                            val visible = stripReasoningThinkTags(acc.toString(), hideUnclosedThink = true)
+                            if (visible.isNotEmpty()) {
+                                onPartialText?.invoke(visible)
+                            }
                         }
                     }
                 }
             }
-            val streamed = acc.toString().trim()
+            val streamed = stripReasoningThinkTags(acc.toString(), hideUnclosedThink = false).trim()
             if (streamed.isNotEmpty()) {
                 onPartialText?.invoke(streamed)
                 return Result.success(streamed)
@@ -628,13 +670,18 @@ internal fun requestAiProvider(
 
 private const val MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG = 16L * 1024L * 1024L
 
-private fun readBoundedImageBase64(imagePath: String): Pair<String, Long>? {
+private fun readBoundedImageBase64(imagePath: String, maxBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong()): Pair<String, Long>? {
     val file = File(imagePath)
     if (!file.exists() || !file.isFile) return null
     val len = file.length()
     if (len <= 0L || len > MAX_INLINE_IMAGE_BYTES) return null
-    val encoded = Base64.getEncoder().encodeToString(file.readBytes())
-    return encoded to len
+    val bytes = if (len <= maxBytes) {
+        file.readBytes()
+    } else {
+        AiTutorStorage.readImageBytesWithinBudget(imagePath, maxBytes) ?: return null
+    }
+    val encoded = Base64.getEncoder().encodeToString(bytes)
+    return encoded to bytes.size.toLong()
 }
 
 private const val MAX_RECENT_IMAGE_TURNS_INLINED = 2
@@ -646,8 +693,12 @@ private fun readMultipleImagesBase64(
     if (paths.isEmpty()) return emptyList()
     val result = mutableListOf<String>()
     var totalBytes = 0L
+    val perImgTarget = (maxTotalBytes / paths.size.coerceAtLeast(1)).coerceAtLeast(350_000L)
     for (p in paths) {
-        val pair = readBoundedImageBase64(p) ?: continue
+        val remaining = maxTotalBytes - totalBytes
+        if (remaining <= 64_000L) break
+        val budget = minOf(remaining, maxOf(perImgTarget, remaining / 2))
+        val pair = readBoundedImageBase64(p, maxBytes = budget) ?: continue
         if (totalBytes + pair.second > maxTotalBytes) break
         totalBytes += pair.second
         result.add(pair.first)
@@ -711,6 +762,12 @@ internal fun buildGeminiRequest(
         }
     }
 
+    val hasAnyInlineImage = recentMessages.any { it.isUser && it.allImagePaths.isNotEmpty() }
+    val genConfig = JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 8_192))
+    if (hasAnyInlineImage) {
+        genConfig.put("mediaResolution", "MEDIA_RESOLUTION_HIGH")
+    }
+
     return JSONObject()
         .put("contents", contents)
         .put(
@@ -720,10 +777,7 @@ internal fun buildGeminiRequest(
                 JSONArray().put(JSONObject().put("text", systemPrompt))
             )
         )
-        .put(
-            "generationConfig",
-            JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 8_192))
-        )
+        .put("generationConfig", genConfig)
 }
 
 internal fun buildOpenAiRequest(
@@ -820,6 +874,6 @@ internal fun buildOpenAiRequest(
         .put("model", model)
         .put("messages", apiMessages)
         .put("temperature", 0.65)
-        .put("max_tokens", maxTokens.coerceIn(512, 8_192))
+        .put("max_tokens", maxTokens.coerceIn(512, 12_288))
 }
 

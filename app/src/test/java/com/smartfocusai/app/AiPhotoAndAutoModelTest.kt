@@ -66,7 +66,12 @@ class AiPhotoAndAutoModelTest {
         assertFalse("Safety/guard model must be excluded", "nvidia/nemotron-3.5-content-safety:free" in visionModels)
         assertFalse("Text-only model must be excluded for VISION", "meta-llama/llama-3.3-70b-instruct:free" in visionModels)
         assertFalse("Router sentinel with -1 price must be excluded", "openrouter/auto" in visionModels)
-        assertEquals("google/gemma-4-31b-it:free", visionModels.first())
+        assertEquals(
+            "Dedicated high-res OCR VL model should rank first for VISION over Gemma 4 default token budget",
+            "nvidia/nemotron-3.5-super-vl:free",
+            visionModels.first()
+        )
+        assertTrue("google/gemma-4-31b-it:free" in visionModels)
         assertTrue("qwen/qwen3.8-27b:free" in visionModels)
 
         val docModels = AiAutoModelRouter.parseAndRankOpenRouterFreeModels(sampleJson, AiTaskKind.DOCUMENT)
@@ -80,6 +85,7 @@ class AiPhotoAndAutoModelTest {
 
         val chatModels = AiAutoModelRouter.parseAndRankOpenRouterFreeModels(sampleJson, AiTaskKind.CHAT)
         assertTrue(chatModels.isNotEmpty())
+        assertEquals("google/gemma-4-31b-it:free", chatModels.first())
         assertFalse("openai/gpt-4o" in chatModels)
         assertFalse("nvidia/nemotron-3.5-content-safety:free" in chatModels)
     }
@@ -249,5 +255,127 @@ class AiPhotoAndAutoModelTest {
         )
         assertTrue(formatted.contains("3 ka 1"))
         assertTrue(formatted.contains("Factorize x^2 - 9"))
+
+        val hybrid = GuruImageOcr.formatHybridVisionOcrHint(
+            OcrExtractionResult(
+                combinedText = "3. (i) Solve 2x + 3 = 9",
+                imagesWithText = 1,
+                totalImages = 1,
+                detectedHindi = false
+            )
+        )
+        assertTrue(hybrid.contains("SECONDARY", ignoreCase = true) || hybrid.contains("ON-DEVICE OCR REFERENCE"))
+        assertTrue(hybrid.contains("Solve 2x + 3 = 9"))
+    }
+
+    @Test
+    fun tallScreenshotDimensionProtectionPreservesReadableWidth() {
+        // Small image: never upscaled
+        assertEquals(900 to 600, AiTutorStorage.computeTargetImageDimensions(900, 600))
+
+        // Standard 4:3 12MP camera photo -> crisp 3072x2304
+        assertEquals(3072 to 2304, AiTutorStorage.computeTargetImageDimensions(4000, 3000))
+
+        // Tall scrolling screenshot (1080x5000, ratio 4.63:1) -> keeps readable ~995px width instead of crushed ~442px!
+        val (tallW, tallH) = AiTutorStorage.computeTargetImageDimensions(1080, 5000)
+        assertEquals(4608, tallH)
+        assertTrue("Expected tall screenshot width >= 950px, got $tallW", tallW >= 950)
+
+        // Moderate 9:20 phone portrait photo (1800x4000, ratio 2.22:1)
+        val (portW, portH) = AiTutorStorage.computeTargetImageDimensions(1800, 4000)
+        assertTrue("Expected portrait photo width >= 1400px, got $portW", portW >= 1400)
+        assertTrue(portH <= 4608)
+    }
+
+    @Test
+    fun lowResolutionRefusalDetectionDistinguishesRefusalsFromSolvedReplies() {
+        assertTrue(
+            AiAutoModelRouter.isLowResolutionRefusalReply(
+                "Sorry, is photo ka resolution bahut kam hai, main 3 ka 1 saaf nahi padh paa raha hoon. Please clearer photo bhejein."
+            )
+        )
+        assertTrue(
+            AiAutoModelRouter.isLowResolutionRefusalReply(
+                "The image resolution is too low and blurry to read the math questions. Please upload a higher resolution image."
+            )
+        )
+        assertTrue(
+            AiAutoModelRouter.isLowResolutionRefusalReply(
+                "तस्वीर बहुत धुंधली है और रेजोल्यूशन कम है, प्रश्न स्पष्ट नहीं दिख रहे हैं।"
+            )
+        )
+        // Actual worked solution that casually mentions one faint character must NOT be discarded!
+        assertFalse(
+            AiAutoModelRouter.isLowResolutionRefusalReply(
+                "Although the photo is slightly low resolution near the corner, here is Q3(i):\n" +
+                    "Step 1: 2x + 5 = 11\n" +
+                    "Step 2: 2x = 11 - 5 = 6\n" +
+                    "Step 3: x = 3\n" +
+                    "**Final Answer:** x = 3"
+            )
+        )
+    }
+
+    @Test
+    fun reasoningThinkTagsGeminiThoughtPartsAndMediaResolutionWork() {
+        // 1. Closed & streaming open <think> tags stripped cleanly
+        assertEquals(
+            "x = 3",
+            stripReasoningThinkTags("<think>Let me solve 2x=6 -> x=3</think>\n\nx = 3").trim()
+        )
+        assertEquals(
+            "",
+            stripReasoningThinkTags("<think>still thinking about step 1...", hideUnclosedThink = true).trim()
+        )
+
+        // 2. Gemini internal thought parts skipped in both SSE and full response
+        val geminiSseWithThought = """{"candidates":[{"content":{"parts":[{"thought":true,"text":"secret reasoning"},{"text":"Visible answer"}]}}]}"""
+        assertEquals("Visible answer", parseGeminiSseChunk(geminiSseWithThought))
+        assertEquals("Visible answer", parseGeminiAnswer(geminiSseWithThought))
+
+        // 3. OpenAI-compatible reasoning-only exhaustion produces retryable error message
+        val reasoningOnlyJson = """{"choices":[{"finish_reason":"length","message":{"content":"","reasoning":"long internal chain..."}}]}"""
+        val err = runCatching { parseOpenAiCompatibleAnswer(reasoningOnlyJson) }.exceptionOrNull()
+        assertTrue(err != null && AiAutoModelRouter.isRetryableModelError(err.message))
+
+        // 4. Gemini buildGeminiRequest sets MEDIA_RESOLUTION_HIGH only when an image is attached
+        val textReq = buildGeminiRequest("Tutor", listOf(GuruChatMessage("Hi", true)), emptyMap())
+        assertFalse(textReq.getJSONObject("generationConfig").has("mediaResolution"))
+
+        val tmp = File.createTempFile("gemini_hi_res_", ".jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0xFF.toByte(), 0xD9.toByte()))
+        }
+        try {
+            val imgReq = buildGeminiRequest(
+                "Tutor",
+                listOf(GuruChatMessage("Solve 3 ka 1", true, imagePath = tmp.absolutePath)),
+                emptyMap()
+            )
+            assertEquals(
+                "MEDIA_RESOLUTION_HIGH",
+                imgReq.getJSONObject("generationConfig").getString("mediaResolution")
+            )
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun retiredModelsRemovedAndSmarterAutoWebSearchWorks() {
+        val allPresetModels = GURU_PROVIDERS.flatMap { it.suggestedModels }
+        assertFalse("Shut-down gemini-2.0-flash must not be in presets", "gemini-2.0-flash" in allPresetModels)
+        assertFalse("Withdrawn qwen/qwen3.8-27b:free must not be in presets", "qwen/qwen3.8-27b:free" in allPresetModels)
+
+        // Math & worksheet prompts skip unnecessary slow web search
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("solve 2x + 5 = 11", false, false))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("3 ka 1 aur 1 ka 3 solve karo", false, false))
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("factorize x^2 - 9", false, false))
+        assertTrue(GuruIntentRouter.shouldAutoWebSearch("latest ISRO mission 2026", false, false))
+        assertTrue(GuruIntentRouter.shouldAutoWebSearch("purn antarik parvartan ko samjhaao", false, false))
+
+        // Photo follow-up detector
+        assertTrue(GuruIntentRouter.looksLikePhotoFollowUp("ab 1 ka 3 wala bhi solve karo"))
+        assertTrue(GuruIntentRouter.looksLikePhotoFollowUp("next question batao"))
+        assertFalse(GuruIntentRouter.looksLikePhotoFollowUp("latest cricket score today"))
     }
 }

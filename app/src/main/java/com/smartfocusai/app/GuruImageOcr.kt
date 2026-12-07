@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -91,11 +92,39 @@ internal object GuruImageOcr {
         )
     }
 
+    /** Clears any cached OCR text for a deleted or replaced image path. */
+    fun invalidateCache(path: String) {
+        if (path.isBlank()) return
+        synchronized(cacheLock) { cache.remove(path) }
+    }
+
+    /**
+     * Runs offline ML Kit OCR directly on the **full native-resolution upright bitmap** BEFORE
+     * JPEG downscaling/compression and caches it under [savedFilePath] so both Vision Hybrid mode
+     * and offline Free AI mode get razor-sharp reading of tiny printed digits (e.g. `3(i)`, `1(iii)`).
+     * Never throws; silently skips on error.
+     */
+    fun preWarmCacheFromBitmap(savedFilePath: String, uprightBitmap: Bitmap) {
+        if (savedFilePath.isBlank() || uprightBitmap.isRecycled) return
+        if (uprightBitmap.width < 16 || uprightBitmap.height < 16) return
+        runCatching {
+            val file = File(savedFilePath)
+            if (!file.exists()) return
+            val mtime = file.lastModified()
+            val inputImage = InputImage.fromBitmap(uprightBitmap, 0)
+            val entry = runOcrOnInputImage(inputImage, mtime)
+            synchronized(cacheLock) { cache[savedFilePath] = entry }
+        }
+    }
+
     private fun runOcrOnSingleFile(appContext: Context, file: File, mtime: Long): CachedOcr? {
         val inputImage = runCatching {
             InputImage.fromFilePath(appContext, Uri.fromFile(file))
         }.getOrNull() ?: return null
+        return runOcrOnInputImage(inputImage, mtime)
+    }
 
+    private fun runOcrOnInputImage(inputImage: InputImage, mtime: Long): CachedOcr {
         val latinText = runSingleRecognizer(
             inputImage = inputImage,
             useDevanagari = false
@@ -169,6 +198,25 @@ internal object GuruImageOcr {
         val hindiChars = countDevanagariChars(devTrim)
         if (hindiChars >= 3) return true
         return latinText.trim().length < 4 && devTrim.length >= 4
+    }
+
+    /**
+     * Formats full-resolution on-device OCR text as a **secondary reading aid** sent ALONGSIDE
+     * the actual image to multimodal Vision models — prevents models with smaller internal visual
+     * token budgets (e.g. Gemma 4 at 280 tokens) from saying "resolution is too low" on dense pages!
+     */
+    internal fun formatHybridVisionOcrHint(result: OcrExtractionResult): String {
+        val body = result.combinedText.trim()
+        if (body.isEmpty()) return ""
+        return buildString {
+            append("[FULL-RESOLUTION ON-DEVICE OCR REFERENCE — SENT ALONGSIDE THE ACTUAL PHOTO]\n")
+            append("How to use both together:\n")
+            append("- You can SEE the actual photo AND you have this full-resolution OCR scan taken before network upload.\n")
+            append("- ALWAYS rely on the actual photo for visual layout, fraction bars, exponents/powers, square roots, minus/plus/divide signs, geometry figures, graphs, matrices, and handwriting.\n")
+            append("- Use the OCR text below to double-check tiny printed characters, small question numbers (`1(iii)`, `3(i)`), words, and Hindi/English text if the photo looks internally downscaled.\n")
+            append("- Do NOT refuse with 'resolution is too low' if the requested question is readable from the photo + OCR text combined! Solve it cleanly step-by-step.\n\n")
+            append(body.take(9_000))
+        }
     }
 
     /** Formats extracted OCR text into a strict worksheet-aware prompt block for text-only AI engines. */

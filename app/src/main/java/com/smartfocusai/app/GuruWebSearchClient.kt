@@ -539,19 +539,42 @@ internal object GuruIntentRouter {
         return false
     }
 
+    private val mathOrWorksheetSolveRegex = Regex(
+        """(?i)^\s*(?:please\s+|plz\s+|ab\s+)?(?:solve|simplify|factori[sz]e|evaluate|calculate|differentiate|integrate|expand|compute|find\s+(?:the\s+value\s+of\s+)?[a-z]\b|q\.?\s*\d+|\d+\s*(?:ka|ki|ke|का|की|के)\s*\d+|is(?:a)?me\b|question\s*\d+|part\s*\(?[a-z0-9ivx]+\)?)"""
+    )
+
+    private val photoFollowUpHintRegex = Regex(
+        """(?i)\b(photo|pic|picture|image|screenshot|page|sheet|paper|isame|isme|is\s+me|uska|iska|next\s+question|agla|baki|baaki|solve|part|subpart|hal\s+karo|question\s*\d+|q\.?\s*\d+|\d+\s*(?:ka|ki|ke))\b|(?:फोटो|तस्वीर|प्रश्न|हल|इसमें|अगला)"""
+    )
+
+    private val explicitWebCueRegex = Regex(
+        """(?i)\b(search|web|google|latest|today|current|news|recent|live|price|weather|score|update|2025|2026)\b"""
+    )
+
+    /** True when a follow-up text prompt likely refers to a recently attached photo in the same chat. */
+    fun looksLikePhotoFollowUp(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return false
+        if (explicitWebCueRegex.containsMatchIn(clean)) return false
+        return photoFollowUpHintRegex.containsMatchIn(clean) ||
+            clean.length <= 45 && Regex("""\d""").containsMatchIn(clean)
+    }
+
     /** Determines whether auto web search should enrich the prompt (skips casual chat, greetings & math). */
     fun shouldAutoWebSearch(prompt: String, hasAttachedDocument: Boolean, hasAttachedImage: Boolean): Boolean {
         val clean = prompt.trim()
         if (clean.length < 4) return false
         if (hasAttachedDocument || hasAttachedImage) {
-            val lower = clean.lowercase()
-            return lower.contains("search") || lower.contains("web") || lower.contains("google") || lower.contains("latest")
+            return explicitWebCueRegex.containsMatchIn(clean)
         }
         if (trivialGreetingRegex.matches(clean)) return false
         if (isLegacyAiArtPrompt(clean)) return false
         if (isCasualConversation(clean)) return false
         if (looksLikePersonalChitchatWithoutStudyTopic(clean)) return false
         if (pureArithmeticRegex.matches(clean)) return false
+        if (mathOrWorksheetSolveRegex.containsMatchIn(clean) && !explicitWebCueRegex.containsMatchIn(clean)) {
+            return false
+        }
         return true
     }
 

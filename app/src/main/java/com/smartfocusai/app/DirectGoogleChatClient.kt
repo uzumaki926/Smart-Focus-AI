@@ -1028,7 +1028,7 @@ object DirectGoogleChatClient {
         val finalUser = buildString {
             if (!documentText.isNullOrBlank()) {
                 append("[Attached document: ").append(documentName.orEmpty().ifBlank { "notes" }).append("]\n")
-                append(documentText.take(6_000))
+                append(documentText.take(14_000))
                 append("\n\n")
             }
             // Preserve full 2,000-word user prompt (~18,000 chars generous ceiling)

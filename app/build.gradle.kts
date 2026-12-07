@@ -26,6 +26,11 @@ android {
         targetSdk = 35
         versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 3
         versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.2"
+
+        // Option B: Bundle offline ML Kit OCR only for real Android phone ABIs (drops unused x86/x86_64 emulator libs)
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
