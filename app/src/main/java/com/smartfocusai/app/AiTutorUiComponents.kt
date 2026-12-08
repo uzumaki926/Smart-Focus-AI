@@ -635,6 +635,10 @@ internal fun ChatSummaryRow(
                     fontSize = 11.sp
                 )
             }
+            if (isGenerating) {
+                CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+            }
             if (onTogglePin != null) {
                 IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
                     Icon(

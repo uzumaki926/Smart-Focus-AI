@@ -574,8 +574,7 @@ fun AiTutorPage(
         }
     }
 
-    val isLoadingThisChat = vm.loading &&
-        (vm.activeGenerationChatId.isEmpty() || vm.activeGenerationChatId == currentChat?.id)
+    val isLoadingThisChat = currentChat != null && vm.isChatGenerating(currentChat.id)
 
     // Smooth auto-scroll during live SSE streaming (only for the actively streaming chat & when near bottom!)
     val streamScrollTick = vm.streamingReplyText.length / 40
@@ -4631,16 +4630,6 @@ fun AiTutorPage(
                                     )
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-ier.size(18.dp))
                             }
                         }
                     }
