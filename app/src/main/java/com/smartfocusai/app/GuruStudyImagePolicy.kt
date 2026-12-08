@@ -1529,6 +1529,15 @@ internal object MathExprParser {
         GraphInequality.NONE -> GraphInequality.NONE
     }
 
+    /** Conservative affine check: sampling alone can misclassify a nonlinear relation whose
+     * values happen to agree at the probe points. Only sums of linear x/y terms qualify. */
+    private fun isClearlyAffineExpression(raw: String): Boolean {
+        val normalized = normalizeMathText(raw).replace(" ", "").lowercase(Locale.US)
+        val term = Regex("""(?:(?:\d+(?:\.\d*)?|\.\d+)\*?)?[xy]|(?:\d+(?:\.\d*)?|\.\d+)""")
+        val terms = normalized.split(Regex("""(?=[+\-])""")).filter { it.isNotEmpty() }
+        return terms.isNotEmpty() && terms.all { term.matches(it.removePrefix("+").removePrefix("-")) }
+    }
+
     private fun parseSingleEquation(
         rawLhs: String,
         rawRhs: String,
@@ -1579,7 +1588,8 @@ internal object MathExprParser {
                 val a = f10 - f00
                 val b = f01 - f00
                 val c = f00
-                val isLinear = abs((a * 2 + b * 3 + c) - f23) < 1e-6 &&
+                val isLinear = isClearlyAffineExpression(lhs) && isClearlyAffineExpression(rhs) &&
+                    abs((a * 2 + b * 3 + c) - f23) < 1e-6 &&
                     abs((a * -2 + b * 2 + c) - fneg) < 1e-6
                 if (isLinear && abs(b) > 1e-9) {
                     val expr = "((${-a})*x + (${-c})) / ($b)"
@@ -1684,6 +1694,9 @@ internal object MathExprParser {
     /** Finds approximate intersection points `(x, y)` of two explicit `y = f(x)` curves. */
     fun findIntersections(expr1: String, expr2: String, xMin: Double, xMax: Double): List<Pair<Double, Double>> {
         val diff = "($expr1) - ($expr2)"
+        // Identical curves have infinitely many intersections, not a handful of sample points.
+        val probes = (0..8).map { xMin + (xMax - xMin) * it / 8.0 }
+        if (probes.all { x -> eval(diff, x).let { it.isFinite() && abs(it) < 1e-10 } }) return emptyList()
         return findRoots(diff, xMin, xMax, 400).mapNotNull { rx ->
             val ry = eval(expr1, rx)
             if (ry.isFinite()) snapNearInt(rx) to snapNearInt(ry) else null

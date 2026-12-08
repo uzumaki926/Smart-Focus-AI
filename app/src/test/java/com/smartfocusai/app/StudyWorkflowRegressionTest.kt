@@ -97,6 +97,16 @@ class StudyWorkflowRegressionTest {
     }
 
     @Test
+    fun nonlinearRelationsAndCoincidentCurvesAreNotMisreported() {
+        val nonlinear = MathExprParser.extractEquations("plot y = x^3 - x + y^3 - y").single()
+        assertTrue(nonlinear is ParsedMathEquation.ImplicitXY)
+        assertTrue(MathExprParser.findIntersections("x + 1", "1 + x", -5.0, 5.0).isEmpty())
+        val crossing = MathExprParser.findIntersections("x", "-x + 2", -5.0, 5.0).single()
+        assertEquals(1.0, crossing.first, 1e-3)
+        assertEquals(1.0, crossing.second, 1e-3)
+    }
+
+    @Test
     fun graphBlockAndFollowUpPreferActualLatestUserEquations() {
         val block = MathExprParser.parseGraphCodeBlock("""title: Quadratics
             |style: sketch
@@ -135,6 +145,43 @@ class StudyWorkflowRegressionTest {
         assertFalse(GuruIntentRouter.isRelevantStudyImage("human heart diagram", brain))
         assertTrue(GuruIntentRouter.isRelevantStudyImageQuery("photosynthesis diagram", "photosynthesis light reactions"))
         assertFalse(GuruIntentRouter.isRelevantStudyImageQuery("photosynthesis diagram", "human brain anatomy"))
+    }
+
+    @Test
+    fun binaryPhotosAreScopedToTheCurrentQuestion() {
+        val history = listOf(
+            GuruChatMessage("", true, imagePath = "/private/old.jpg"),
+            GuruChatMessage("Answer", false),
+            GuruChatMessage("What is in this picture?", true, imagePaths = listOf("/private/new.jpg", "/private/second.jpg"))
+        )
+        val selected = retainSelectedImagePaths(history, setOf("/private/new.jpg", "/private/second.jpg"))
+        assertTrue(selected.first().allImagePaths.isEmpty())
+        assertTrue(selected.first().text.contains("Attached photo"))
+        assertEquals(listOf("/private/new.jpg", "/private/second.jpg"), selected.last().allImagePaths)
+        assertEquals("/private/old.jpg", history.first().imagePath)
+        assertTrue(retainSelectedImagePaths(history, emptySet()).all { it.allImagePaths.isEmpty() })
+    }
+
+    @Test
+    fun providerPayloadUsesTheEncodedPhotoMimeType() {
+        val png = java.io.File.createTempFile("guru_png", ".png")
+        val jpeg = java.io.File.createTempFile("guru_jpeg", ".jpg")
+        try {
+            png.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            jpeg.writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()))
+            val messages = listOf(GuruChatMessage("Look", true, imagePaths = listOf(png.path, jpeg.path), imageMimeType = "image/png"))
+            val openAi = buildOpenAiRequest("model", "Tutor", messages, emptyMap())
+                .getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+            assertTrue(openAi.getJSONObject(1).getJSONObject("image_url").getString("url").startsWith("data:image/png;base64,"))
+            assertTrue(openAi.getJSONObject(2).getJSONObject("image_url").getString("url").startsWith("data:image/jpeg;base64,"))
+            val gemini = buildGeminiRequest("Tutor", messages, emptyMap()).getJSONArray("contents")
+                .getJSONObject(0).getJSONArray("parts")
+            assertEquals("image/png", gemini.getJSONObject(1).getJSONObject("inlineData").getString("mimeType"))
+            assertEquals("image/jpeg", gemini.getJSONObject(2).getJSONObject("inlineData").getString("mimeType"))
+        } finally {
+            png.delete()
+            jpeg.delete()
+        }
     }
 
     @Test

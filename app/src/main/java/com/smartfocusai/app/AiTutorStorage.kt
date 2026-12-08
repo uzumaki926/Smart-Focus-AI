@@ -223,8 +223,8 @@ internal object AiTutorStorage {
 
     /**
      * Reads, EXIF-auto-rotates upright, downscales with tall-page protection (up to 3072px normal /
-     * 4608px tall screenshots), pre-warms offline OCR on the **full decoded upright bitmap**,
-     * and JPEG-compresses (adaptively bounded ≤ 2.8 MB, 92% default) off the main thread.
+     * 4608px tall screenshots), JPEG-compresses off the main thread, and schedules OCR
+     * asynchronously on the saved image (adaptively bounded ≤ 2.8 MB, 92% default).
      */
     fun saveCompressedImageFromUri(context: Context, uri: Uri): Pair<String, String> {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -269,7 +269,7 @@ internal object AiTutorStorage {
         val upright = applyExifOrientation(decoded, exifOrientation)
         return try {
             val path = saveCompressedBitmap(context, upright)
-            // Pre-warm offline ML Kit OCR asynchronously so attaching a photo feels instant!
+            // Pre-warm offline ML Kit OCR without making the attachment wait for recognition.
             GuruImageOcr.preWarmCacheAsync(context, path)
             path to "image/jpeg"
         } finally {

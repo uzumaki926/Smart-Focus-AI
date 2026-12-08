@@ -188,6 +188,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         private set
     var processingImage by mutableStateOf(false)
         private set
+    // Changes when navigation replaces the composer, preventing a pending import from
+    // silently attaching its result to a different conversation.
+    private var composerRevision = 0L
     var statusMessage by mutableStateOf("")
     var statusIsInfo by mutableStateOf(false)
 
@@ -768,6 +771,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun deleteUnclaimedImports(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val currentChats = chats
+        viewModelScope.launch(Dispatchers.IO) {
+            paths.distinct().forEach { AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, it, currentChats) }
+        }
+    }
+
     fun clearPendingImage(deleteIfUnused: Boolean = true) {
         val oldPaths = selectedImagePaths
         selectedImagePaths = emptyList()
@@ -813,6 +824,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             setErrorNotice("Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once.")
             return
         }
+        val revision = composerRevision
         processingImage = true
         clearStatusNotice()
         viewModelScope.launch {
@@ -829,6 +841,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             processingImage = false
+            if (revision != composerRevision) {
+                result.getOrNull()?.first?.let { deleteUnclaimedImports(listOf(it)) }
+                return@launch
+            }
             if (result.isSuccess) {
                 val (savedPath, mime) = result.getOrThrow()
                 selectedImagePaths = (selectedImagePaths + savedPath).distinct().take(MAX_CHAT_ATTACHED_IMAGES)
@@ -848,6 +864,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
             return
         }
+        val revision = composerRevision
         processingImage = true
         clearStatusNotice()
         viewModelScope.launch {
@@ -855,6 +872,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 runCatching { AiTutorStorage.saveCompressedBitmap(appCtx, bitmap) }
             }
             processingImage = false
+            if (revision != composerRevision) {
+                result.getOrNull()?.let { deleteUnclaimedImports(listOf(it)) }
+                return@launch
+            }
             if (result.isSuccess) {
                 selectedImagePaths = (selectedImagePaths + result.getOrThrow()).take(MAX_CHAT_ATTACHED_IMAGES)
                 selectedImageMime = "image/jpeg"
@@ -877,6 +898,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         val toProcess = uris.take(remaining)
         val skippedByCap = (uris.size - toProcess.size).coerceAtLeast(0)
+        val revision = composerRevision
         processingImage = true
         clearStatusNotice()
         viewModelScope.launch {
@@ -897,6 +919,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 Triple(paths, mime, failed)
             }
             processingImage = false
+            if (revision != composerRevision) {
+                deleteUnclaimedImports(savedPaths)
+                return@launch
+            }
             if (savedPaths.isNotEmpty()) {
                 selectedImagePaths = (selectedImagePaths + savedPaths).distinct().take(MAX_CHAT_ATTACHED_IMAGES)
                 selectedImageMime = firstMime ?: selectedImageMime ?: "image/jpeg"
@@ -928,6 +954,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     ) {
         if (processingImage || index !in selectedImagePaths.indices) return
         val oldPath = selectedImagePaths[index]
+        val revision = composerRevision
         processingImage = true
         clearStatusNotice()
         viewModelScope.launch {
@@ -945,6 +972,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             processingImage = false
+            if (revision != composerRevision) {
+                res.getOrNull()?.let { deleteUnclaimedImports(listOf(it)) }
+                return@launch
+            }
             if (res.isSuccess && index in selectedImagePaths.indices && selectedImagePaths[index] == oldPath) {
                 val newPath = res.getOrThrow()
                 val updated = selectedImagePaths.toMutableList()
@@ -957,6 +988,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             } else if (res.isFailure) {
                 setErrorNotice("Could not crop photo: ${res.exceptionOrNull()?.message ?: "Unknown error"}")
+            } else {
+                res.getOrNull()?.let { deleteUnclaimedImports(listOf(it)) }
             }
         }
     }
@@ -965,6 +998,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     fun attachDocumentUri(uri: Uri, mimeType: String) {
         if (readingDocument || loading) return
+        val revision = composerRevision
         readingDocument = true
         clearStatusNotice()
         viewModelScope.launch {
@@ -1004,6 +1038,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             readingDocument = false
+            if (revision != composerRevision) {
+                outcome.getOrNull()?.third?.map { it.first }?.let { deleteUnclaimedImports(it) }
+                return@launch
+            }
             if (outcome.isSuccess) {
                 val (docName, extracted, renderedPages) = outcome.getOrThrow()
                 if (renderedPages.isNotEmpty()) {
@@ -1027,6 +1065,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun createNewChat(keepDocument: Boolean = false, initialInput: String = "") {
+        composerRevision++
         currentChatId = ""
         updateMessageInputClamped(initialInput)
         clearPendingImage(deleteIfUnused = true)
@@ -1040,6 +1079,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openExistingChat(chatId: String) {
+        composerRevision++
         currentChatId = chatId
         editingMessageIndex = null
         messageInput = ""
@@ -1646,7 +1686,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        val activeImagePaths = if (hasImages) imagePaths else collectRecentActiveImagePaths(updatedMessages, windowSize = 6)
+        val activeImagePaths = when {
+            hasImages -> imagePaths
+            isPhotoFollowUp -> recentHistoryImages
+            else -> emptyList()
+        }
 
         launchGeneration(targetChatId) {
             try {
@@ -1661,7 +1705,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     userQuestion = effectiveQuestion,
                     titleHint = chatTitleHint,
                     runAutoWeb = shouldAutoWeb,
-                    fetchRealImages = shouldAttachWebImages && !hasImages && !wantsSketchNotes,
+                    fetchRealImages = shouldAttachWebImages && !hasImages && !isPhotoFollowUp && !wantsSketchNotes,
                     studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction else studyModeSnapshot.instruction,
                     wantsSketchNotes = wantsSketchNotes,
                     wantsMindMap = wantsMindMap,
@@ -1875,7 +1919,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }
                     },
-                    isCancelled = { cancelFlag.get() }
+                    isCancelled = { cancelFlag.get() },
+                    onlyImagePaths = activeImagePaths.toSet()
                 )
             }
         }
@@ -2491,8 +2536,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             (prevReplyWasGeneratedImg || GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion))
 
         val conversation = targetChat.messages.take(lastUserIdx + 1)
-        val activeImagePaths = if (hasImg) conversation[lastUserIdx].allImagePaths
-            else collectRecentActiveImagePaths(conversation, windowSize = 6)
+        val recentHistoryImages = collectRecentActiveImagePaths(conversation.dropLast(1), windowSize = 6)
+        val isPhotoFollowUp = !hasImg && recentHistoryImages.isNotEmpty() &&
+            GuruIntentRouter.looksLikePhotoFollowUp(lastQuestion)
+        val activeImagePaths = when {
+            hasImg -> conversation[lastUserIdx].allImagePaths
+            isPhotoFollowUp -> recentHistoryImages
+            else -> emptyList()
+        }
 
         val canRegenImg = hasAnyImageGenApiKey() ||
             (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(lastQuestion))
@@ -2525,8 +2576,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             .ifBlank { if (effectiveProvider.id == "custom") "" else AUTO_MODEL_ID }
         val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
         val tavilyKeyCopy = savedTavilyKey
-        val isPhotoFollowUp = !hasImg && activeImagePaths.isNotEmpty() &&
-            GuruIntentRouter.looksLikePhotoFollowUp(lastQuestion)
         val shouldAutoWeb = !wantsImageGen && !wantsSketchNotes && autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
             lastQuestion,
             hasDoc,
@@ -2665,7 +2714,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     userQuestion = lastQuestion,
                     titleHint = targetChat.title,
                     runAutoWeb = shouldAutoWeb,
-                    fetchRealImages = shouldAttachWebImages && !hasImg && !wantsSketchNotes,
+                    fetchRealImages = shouldAttachWebImages && !hasImg && !isPhotoFollowUp && !wantsSketchNotes,
                     studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction else studyModeSnapshot.instruction,
                     wantsSketchNotes = wantsSketchNotes,
                     wantsMindMap = wantsMindMap,
