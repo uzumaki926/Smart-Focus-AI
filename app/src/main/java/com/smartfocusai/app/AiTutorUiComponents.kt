@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
@@ -231,7 +232,8 @@ internal fun AssistantMessageBubble(
     onQuickFollowUp: (String) -> Unit = {},
     isSpeaking: Boolean = false,
     onToggleSpeak: () -> Unit = {},
-    onOpenStudyDeck: () -> Unit = {}
+    onOpenStudyDeck: () -> Unit = {},
+    onReportContent: () -> Unit = {}
 ) {
     // Calm Botanical Studio editorial assistant card with crisp sage hairline, clean Markdown,
     // Unicode math, real web diagrams, generated images, inline PDF/Slides exports & Drive/Keep actions.
@@ -476,6 +478,14 @@ internal fun AssistantMessageBubble(
                         onClick = {
                             showMoreMenu = false
                             onSaveToDrive()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Report / Flag AI reply", color = FocusPalette.Rose, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
+                        onClick = {
+                            showMoreMenu = false
+                            onReportContent()
                         }
                     )
                 }

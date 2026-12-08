@@ -299,9 +299,9 @@ fun PrivacyPolicyConsentGateScreen(
                     ConsentInfoCard(
                         icon = Icons.Default.AutoAwesome,
                         accent = FocusPalette.Violet,
-                        titleEn = "3. AI Tutor & Online Queries",
-                        bodyEn = "Network requests happen only when you send a message or search in AI Tutor. Your query is sent over HTTPS to the chosen AI provider or free web/AI endpoint. Never share passwords, OTPs, or sensitive personal data.",
-                        bodyHi = "इंटरनेट का उपयोग तभी होता है जब आप AI Tutor में कोई सवाल पूछते या सर्च करते हैं। कृपया कभी भी पासवर्ड, OTP या कोई संवेदनशील निजी जानकारी न भेजें।"
+                        titleEn = "3. Bring-Your-Own-Key AI Tutor & Search",
+                        bodyEn = "Network requests happen only when you send a prompt or search in AI Tutor. Queries go directly over HTTPS to the AI provider whose API key YOU connect (or public web search sources). Users under 18 should use online APIs/Google Sign-In with parent/guardian consent. Never share passwords, OTPs, or sensitive personal data.",
+                        bodyHi = "इंटरनेट का उपयोग तभी होता है जब आप AI Tutor में सवाल पूछते या सर्च करते हैं। सवाल सीधे उसी AI प्रदाता को HTTPS से जाते हैं जिसकी API Key आप जोड़ते हैं। 18 वर्ष से कम उम्र के उपयोगकर्ता अभिभावक की सहमति से ही ऑनलाइन सेवाएं उपयोग करें। पासवर्ड, OTP या निजी जानकारी न भेजें।"
                     )
 
                     OutlinedButton(
@@ -483,27 +483,51 @@ internal fun FullPrivacyPolicyDialog(
                     0 -> {
                         PolicySection(
                             "1. Local-First Data Storage · डेटा आपके फ़ोन में",
-                            "Focus sessions, streaks, routines, screen-time snapshots (up to 90 days if Usage Access is enabled), AI Tutor chats, exported PDFs/slides, and ≤720p study diagrams stay privately inside your device's sandboxed storage. All API keys and optional Google OAuth tokens are encrypted on-device with Android Keystore AES-256-GCM. Cloud backups are disabled (`allowBackup=false`)."
+                            "Focus sessions, streaks, routines, screen-time snapshots (up to 90 days / max 270 entries if Usage Access is enabled), AI Tutor chats, redacted local AI content flags, exported PDFs/slides, and ≤720p study diagrams stay privately inside your device's sandboxed storage. Cloud backups are disabled (`allowBackup=false`)."
                         )
                         PolicySection(
-                            "2. Zero Ads, Zero Tracking Servers",
-                            "Smart Focus AI does not operate a central user database, sell personal data, collect personal analytics/telemetry, or include any advertising SDKs."
+                            "2. Encryption & Rare OEM Keystore Fallback",
+                            "All user-provided API keys and optional Google OAuth tokens are encrypted on-device with Android Keystore AES-256-GCM (`v1:`). If a rare device/OEM Keystore failure prevents encryption, the app temporarily stores a `p0:` fallback strictly inside private app storage (`MODE_PRIVATE`, blocked from cloud backup) and opportunistically re-encrypts it to AES-256-GCM once Keystore recovers."
                         )
                         PolicySection(
-                            "3. Strictly API-Key-Only AI (BYOK)",
-                            "Network AI requests run ONLY when you send a message, sync live `/models`, generate a diagram, or run web search. Prompts go directly over HTTPS to the provider YOU connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint) — never through hidden third-party relay servers."
+                            "3. Zero Ads, Zero Tracking Servers",
+                            "Smart Focus AI operates no central user database, never sells personal data, includes zero advertising SDKs, and runs no first-party behavioral analytics or tracking."
                         )
                         PolicySection(
-                            "4. Offline Photo OCR & Study Diagrams",
-                            "Bundled ML Kit OCR (English & Hindi Devanagari) extracts text 100% offline inside your phone. Core NCERT vector diagrams, exact math equation graphs, and physics ray diagrams are also rendered locally. For custom AI diagrams, a text-free 2D image is requested and (if a Vision key is connected) a compact ≤512px copy is analyzed solely to place exact-spelling textbook labels."
+                            "4. Strictly API-Key-Only AI (BYOK)",
+                            "AI requests run ONLY when you send a prompt, sync live `/models`, or generate a diagram. Your input goes directly over HTTPS to the provider YOU connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint) — never through hidden third-party relay servers. Free-tier providers may process data across international servers under their own terms."
                         )
                         PolicySection(
-                            "5. Optional Web Search & Google Connectors",
-                            "Web searches go to Tavily (if you enter a Tavily key) or DuckDuckGo Instant Answers / Wikipedia. Google Drive, Docs, Sheets & Slides export works only when you explicitly sign in with Google."
+                            "5. Offline Photo OCR (ML Kit) & Study Diagrams",
+                            "Bundled Google ML Kit OCR (`16.0.1`, Latin & Hindi Devanagari) extracts text strictly on-device — photos and OCR text never leave your phone. Its Firebase/CCT diagnostic telemetry backend (`CctBackendFactory`) is explicitly disabled in `AndroidManifest.xml` so zero background diagnostic pings are transmitted. 16 NCERT vector diagrams, exact math graphs & physics ray diagrams render locally. For custom AI diagrams (via Cloudflare, Hugging Face, Gemini, OpenRouter, or Pollinations), a text-free 2D image is requested and (if a Vision key is connected) a ≤512px copy is analyzed solely for accurate textbook labels."
                         )
                         PolicySection(
-                            "6. Data Deletion · डेटा डिलीट करें",
-                            "Delete chats, clear saved API keys, or disconnect Google anytime inside the app. Uninstalling or clearing app storage permanently removes all local records and encrypted keys."
+                            "6. Optional Web, Media Search & External Links",
+                            "When you trigger web/image/video search, only your search query is sent to Tavily (if you save a Tavily key), DuckDuckGo Instant Answers / HTML, Wikipedia (EN/HI), Wikimedia Commons, Openverse, or Google News RSS. Tapping study links may open YouTube or Khan Academy externally."
+                        )
+                        PolicySection(
+                            "7. Optional Google Sign-In & Limited Use",
+                            "Signing in with Google is optional (PKCE OAuth) and requests ONLY: `openid`, `email`, `profile`, `drive.file`, and `presentations` (NO Gmail, Contacts, Photos, or Google Sheets scopes). Your email, display name, Drive quota bytes, folder ID & tokens stay encrypted locally inside `SecurePrefs`. Smart Focus AI's use and transfer of information received from Google APIs strictly adheres to the Google API Services User Data Policy & Google Workspace API User Data Policy, including the Limited Use requirements. Google data is NEVER sold or used to train generalized AI/ML models."
+                        )
+                        PolicySection(
+                            "8. Installed Apps Inventory (Local Only)",
+                            "To build Focus allowlists and screen-time summaries, the app queries launchable app package names/icons (`ACTION_MAIN` / `CATEGORY_LAUNCHER` via `<queries>`). This list stays strictly in local memory/storage and is NEVER transmitted off your device."
+                        )
+                        PolicySection(
+                            "9. Data Retention & Manual Backups",
+                            "• Usage reports: auto-pruned after 90 days (max 270 entries).\n• Temp camera captures: auto-cleaned after ~2 hours.\n• Chats, diagrams, routines & keys: kept until you delete them or uninstall.\n• Manual JSON backup (`Export JSON`): excludes all API keys & OAuth tokens, but saved chat/routine text is NOT encrypted — keep exported files safe."
+                        )
+                        PolicySection(
+                            "10. Children & Privacy Rights (India DPDP 2023/2025, GDPR, CCPA)",
+                            "Under India's DPDP Act 2023 & Rules 2025, a child is anyone under 18 (under 13 for US COPPA). Users under 18 should use optional third-party AI API keys or Google Sign-In only with parent/guardian consent. We run zero behavioral tracking, profiling, or targeted ads. You have the right to access, correct, export, erase data, nominate a representative (DPDP), or complain to the Data Protection Board of India (or your EU/UK/CA regulator)."
+                        )
+                        PolicySection(
+                            "11. Data Deletion & Reporting AI Content · डेटा डिलीट करें",
+                            "Delete individual chats, disconnect Google, clear API keys, or tap 'Delete All Local Data' in AI Tutor → Settings to erase every local preference, file, alarm & Keystore key in one step. Tap ⋮ → 'Report / Flag AI reply' on any AI message to flag/remove inaccurate or unsafe output locally without leaving the app."
+                        )
+                        PolicySection(
+                            "12. Publisher / Contact Notice",
+                            "Open-source project (no central developer server). Official developer entity name, privacy email, and Grievance Officer contact details will be published prior to any Google Play Store listing."
                         )
                     }
                     1 -> {
@@ -513,15 +537,19 @@ internal fun FullPrivacyPolicyDialog(
                         )
                         PolicySection(
                             "2. Verify AI Answers · जवाब दोबारा जाँचें",
-                            "AI models can occasionally make factual, mathematical, or labeling mistakes. Always cross-check formulas, definitions, diagrams, and exam answers against NCERT or official textbooks."
+                            "AI models can occasionally make factual, mathematical, or labeling mistakes. Always cross-check formulas, definitions, diagrams, and exam answers against NCERT or official textbooks. Nothing produced by AI Tutor constitutes medical, legal, financial, or emergency advice."
                         )
                         PolicySection(
-                            "3. Never Share Sensitive Data (सुरक्षा चेतावनी)",
+                            "3. In-App AI Content Reporting",
+                            "Every AI Tutor reply includes an in-app ⋮ → 'Report / Flag AI reply' button so you can flag inaccurate, offensive, or inappropriate text/diagrams and immediately remove them from your chat."
+                        )
+                        PolicySection(
+                            "4. Never Share Sensitive Data (सुरक्षा चेतावनी)",
                             "Do NOT send passwords, OTPs, bank/UPI details, Aadhaar/PAN, or private personal photos in AI chats. Free-tier third-party API providers may log or review prompts under their own privacy policies."
                         )
                         PolicySection(
-                            "4. Third-Party API Terms & Free Quotas",
-                            "Your API keys, rate limits, and billing (if any) are governed by the respective provider (Google, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Tavily). Open-source app provided as-is under the MIT License."
+                            "5. Third-Party API Terms & Free Quotas",
+                            "Your API keys, rate limits, and billing (if any) are governed by the respective provider (Google, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Hugging Face, Pollinations, Tavily). Open-source app provided as-is under the MIT License."
                         )
                     }
                     2 -> {
@@ -544,24 +572,32 @@ internal fun FullPrivacyPolicyDialog(
                     }
                     else -> {
                         PolicySection(
-                            "• Display Over Other Apps (Overlay)",
-                            "Shows your calm Focus Lock Shield screen if you open a blocked distracting app while a timer is running. Never captures screenshots."
-                        )
-                        PolicySection(
                             "• Accessibility Service (On-Demand + Auto-Off)",
-                            "NOT requested at app launch — asked ONLY when you tap Start on a Focus Timer. Declared with `canRetrieveWindowContent=false`: checks ONLY the active app package name (zero keylogging, zero password or text reading). Automatically turns itself OFF (`disableSelf()`) when you swipe Smart Focus AI from Recents. Android 13+ sideload tip: App Info → ⋮ → Allow restricted settings."
+                            "NOT requested at app launch — asked ONLY when you tap Start on a Focus Timer. Configured with `typeWindowStateChanged | typeWindowsChanged` and `canRetrieveWindowContent = false`: checks ONLY the active foreground package name (zero keylogging, zero password or text reading). Automatically turns itself OFF (`disableSelf()`) when you swipe Smart Focus AI from Recents. Android 13+ sideload tip: App Info → ⋮ → Allow restricted settings."
                         )
                         PolicySection(
-                            "• Pause & Resume + Safe Apps",
-                            "Pausing stops blocking immediately; resuming continues without setup popups. Home screen, keyboard, Phone, SMS, Emergency (112), and Android Settings are NEVER blocked."
+                            "• Display Over Other Apps (SYSTEM_ALERT_WINDOW)",
+                            "Shows your calm Focus Lock Shield screen (or floating return capsule for allowed study apps) while a focus timer is actively running. Paused timers immediately hide all overlays. Never captures screenshots."
                         )
                         PolicySection(
-                            "• Usage Access (Optional)",
-                            "Reads Android's local UsageStatsManager strictly to display on-device daily/weekly screen-time charts. Never uploaded."
+                            "• Usage Access (PACKAGE_USAGE_STATS · Optional)",
+                            "Reads Android's local `UsageStatsManager` for TWO on-device features: (1) accurate Daily/Weekly/Monthly screen-time charts (auto-pruned at 90 days), and (2) an active Focus Timer fallback watchdog if the Accessibility Service is temporarily paused/unavailable. Never uploaded."
                         )
                         PolicySection(
-                            "• Camera, Photos & Mic (On-Demand)",
-                            "Accessed only when you tap attach photo or voice input inside AI Tutor."
+                            "• Notifications & Exact Alarms",
+                            "`POST_NOTIFICATIONS` & `SCHEDULE_EXACT_ALARM` display the active focus countdown notification, session completion alert, and optional daily/per-task Routine reminders."
+                        )
+                        PolicySection(
+                            "• Background Lifecycle Helpers",
+                            "`FOREGROUND_SERVICE_SPECIAL_USE` keeps your countdown active; `RECEIVE_BOOT_COMPLETED` restores saved routine alarms & reconciles expired timers after reboot; `REORDER_TASKS` brings the focus timer back smoothly; `ACTION_SEND` lets you share images/text directly into AI Tutor."
+                        )
+                        PolicySection(
+                            "• Camera & Microphone (NOT Declared in Manifest)",
+                            "Smart Focus AI does NOT request `CAMERA` or `RECORD_AUDIO` permissions directly. Photos, gallery images, and voice dictation use Android's standard system intents/pickers only when you explicitly tap those buttons."
+                        )
+                        PolicySection(
+                            "• Safe Apps Always Allowed",
+                            "Home screen, keyboard, Phone, SMS, Contacts, Emergency (112), and Android Settings are NEVER blocked."
                         )
                     }
                 }

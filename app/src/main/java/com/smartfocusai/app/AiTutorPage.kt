@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -52,11 +54,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
@@ -446,6 +450,9 @@ fun AiTutorPage(
     var showTavilyKey by remember { mutableStateOf(false) }
     var expandAllProviders by remember { mutableStateOf(false) }
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
+    // In-app AI content Report / Flag dialog target: (chatId, messageIndex, message)
+    var messageToFlag by remember { mutableStateOf<Triple<String, Int, GuruChatMessage>?>(null) }
+    var showWipeAllDataDialog by remember { mutableStateOf(false) }
     var zoomedLocalImagePath by remember { mutableStateOf<String?>(null) }
     var cropPendingTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
@@ -608,6 +615,264 @@ fun AiTutorPage(
             },
             dismissButton = {
                 TextButton(onClick = { chatToDelete = null }) {
+                    Text("Cancel", color = FocusPalette.TextMuted)
+                }
+            }
+        )
+    }
+
+    val flagTarget = messageToFlag
+    if (flagTarget != null) {
+        val (flagChatId, flagMsgIndex, flagMsg) = flagTarget
+        var selectedReason by remember(flagChatId, flagMsgIndex) {
+            mutableStateOf(AiContentFlagLog.reportReasons.first())
+        }
+        var extraNote by remember(flagChatId, flagMsgIndex) { mutableStateOf("") }
+        var removeReplyAfterFlag by remember(flagChatId, flagMsgIndex) { mutableStateOf(true) }
+        var copySummaryAfterFlag by remember(flagChatId, flagMsgIndex) { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { messageToFlag = null },
+            containerColor = FocusPalette.Surface,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Flag, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(19.dp))
+                    Text(
+                        "Report / Flag AI Content",
+                        color = FocusPalette.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 390.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "AI answers are generated directly by the third-party provider you connected. Flagging stays strictly private on-device (no auto-upload).",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                    AiContentFlagLog.reportReasons.forEach { reason ->
+                        val chosen = selectedReason == reason
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (chosen) FocusPalette.Rose.copy(alpha = 0.10f) else FocusPalette.CardSoft)
+                                .clickable { selectedReason = reason }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = chosen,
+                                onClick = { selectedReason = reason },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = FocusPalette.Rose,
+                                    unselectedColor = FocusPalette.TextMuted
+                                )
+                            )
+                            Text(
+                                text = reason,
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = extraNote,
+                        onValueChange = { extraNote = it.take(300) },
+                        label = { Text("Optional note (no personal info)", fontSize = 11.sp) },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FocusPalette.Rose,
+                            unfocusedBorderColor = FocusPalette.Border,
+                            focusedTextColor = FocusPalette.TextPrimary,
+                            unfocusedTextColor = FocusPalette.TextPrimary
+                        )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { removeReplyAfterFlag = !removeReplyAfterFlag }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = if (removeReplyAfterFlag) FocusPalette.Rose else FocusPalette.CardSoft,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, if (removeReplyAfterFlag) FocusPalette.Rose else FocusPalette.BorderStrong),
+                            modifier = Modifier.size(18.dp)
+                        ) {
+                            if (removeReplyAfterFlag) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text(
+                            "Remove this AI reply from the chat",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { copySummaryAfterFlag = !copySummaryAfterFlag }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = if (copySummaryAfterFlag) FocusPalette.Cyan else FocusPalette.CardSoft,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, if (copySummaryAfterFlag) FocusPalette.Cyan else FocusPalette.BorderStrong),
+                            modifier = Modifier.size(18.dp)
+                        ) {
+                            if (copySummaryAfterFlag) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text(
+                            "Copy redacted report summary (no API keys)",
+                            color = FocusPalette.TextPrimary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val engine = flagMsg.imageEngineLabel?.takeIf { it.isNotBlank() }
+                            ?: (GURU_PROVIDERS.firstOrNull { it.id == vm.selectedProviderId }?.name ?: vm.selectedProviderId)
+                        val saved = AiContentFlagLog.saveFlag(
+                            context = context,
+                            reason = selectedReason,
+                            note = extraNote,
+                            isGeneratedDiagram = flagMsg.isGeneratedImage,
+                            engineLabel = engine,
+                            messageText = flagMsg.text
+                        )
+                        if (copySummaryAfterFlag) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(
+                                ClipData.newPlainText(
+                                    "Smart Focus AI Flag Report",
+                                    AiContentFlagLog.formatRedactedSummary(saved)
+                                )
+                            )
+                        }
+                        if (removeReplyAfterFlag) {
+                            vm.deleteMessageFromChat(flagChatId, flagMsgIndex)
+                        }
+                        messageToFlag = null
+                        Toast.makeText(
+                            context,
+                            if (removeReplyAfterFlag) "Reply flagged & removed locally."
+                            else "Report recorded locally on your device.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text("Submit Flag", color = FocusPalette.Rose, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { messageToFlag = null }) {
+                    Text("Cancel", color = FocusPalette.TextMuted)
+                }
+            }
+        )
+    }
+
+    if (showWipeAllDataDialog) {
+        var confirmText by remember { mutableStateOf("") }
+        var wiping by remember { mutableStateOf(false) }
+        val ready = confirmText.trim().equals("DELETE", ignoreCase = true)
+
+        AlertDialog(
+            onDismissRequest = { if (!wiping) showWipeAllDataDialog = false },
+            containerColor = FocusPalette.Surface,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(21.dp))
+                    Text(
+                        "Delete All Local Data?",
+                        color = FocusPalette.Rose,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• 90-day screen-time snapshots, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 11.8.sp,
+                        lineHeight = 16.5.sp
+                    )
+                    OutlinedTextField(
+                        value = confirmText,
+                        onValueChange = { confirmText = it.take(12) },
+                        label = { Text("Type DELETE to confirm", fontSize = 11.5.sp) },
+                        singleLine = true,
+                        enabled = !wiping,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FocusPalette.Rose,
+                            unfocusedBorderColor = FocusPalette.BorderStrong,
+                            focusedTextColor = FocusPalette.TextPrimary,
+                            unfocusedTextColor = FocusPalette.TextPrimary
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = ready && !wiping,
+                    onClick = {
+                        wiping = true
+                        uiScope.launch {
+                            withContext(Dispatchers.IO) {
+                                SmartFocusDataReset.wipeAllLocalData(context)
+                            }
+                            showWipeAllDataDialog = false
+                            Toast.makeText(context, "All local data deleted. Restarting app…", Toast.LENGTH_SHORT).show()
+                            SmartFocusDataReset.restartAppFresh(context)
+                        }
+                    }
+                ) {
+                    Text(
+                        if (wiping) "Deleting…" else "Delete Everything",
+                        color = if (ready && !wiping) FocusPalette.Rose else FocusPalette.TextMuted,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !wiping, onClick = { showWipeAllDataDialog = false }) {
                     Text("Cancel", color = FocusPalette.TextMuted)
                 }
             }
@@ -3296,6 +3561,78 @@ fun AiTutorPage(
                             )
                         }
                     }
+
+                    // 1-Tap Delete All Local Data / Reset App + Local AI Flag Log Reset
+                    item {
+                        var flagCount by remember { mutableStateOf(AiContentFlagLog.getFlagCount(context)) }
+                        Surface(
+                            color = FocusPalette.Rose.copy(alpha = 0.06f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Data Control & Reset · डेटा डिलीट करें",
+                                    color = FocusPalette.Rose,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and 90-day usage reports in one tap.",
+                                    color = FocusPalette.TextMuted,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { showWipeAllDataDialog = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.65f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteForever,
+                                            contentDescription = null,
+                                            tint = FocusPalette.Rose,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            "Delete All Local Data",
+                                            color = FocusPalette.Rose,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (flagCount > 0) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                AiContentFlagLog.clearAll(context)
+                                                flagCount = 0
+                                                Toast.makeText(context, "Cleared local AI flag log.", Toast.LENGTH_SHORT).show()
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, FocusPalette.BorderStrong)
+                                        ) {
+                                            Text(
+                                                "Clear Flags ($flagCount)",
+                                                color = FocusPalette.TextSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3683,6 +4020,9 @@ fun AiTutorPage(
                                                 ?.takeIf { it.isUser }?.text?.take(60)
                                                 ?: currentChat.title
                                             studyDeckSource = hint to message.text
+                                        },
+                                        onReportContent = {
+                                            messageToFlag = Triple(currentChat.id, index, message)
                                         }
                                     )
                                 }

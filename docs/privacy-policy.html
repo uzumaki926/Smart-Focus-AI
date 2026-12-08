@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Privacy Policy for Smart Focus AI (com.smartfocusai.app) — Local-first study timer, distraction blocker, and BYOK AI Tutor for Android." />
+  <meta name="robots" content="index, follow" />
+  <title>Privacy Policy — Smart Focus AI</title>
+  <style>
+    :root {
+      --bg: #f6f3ec;
+      --surface: #ffffff;
+      --surface-soft: #efeae0;
+      --ink: #1e241f;
+      --muted: #536056;
+      --accent: #1d6b52;
+      --accent-soft: rgba(29, 107, 82, 0.11);
+      --coral: #c95d3e;
+      --border: #ddd6c7;
+      --shadow: 0 6px 24px rgba(30, 36, 31, 0.06);
+      --code-bg: #ebe5d9;
+      --radius: 16px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #121714;
+        --surface: #1a211d;
+        --surface-soft: #222b26;
+        --ink: #ecf1ec;
+        --muted: #a6b4aa;
+        --accent: #52c39a;
+        --accent-soft: rgba(82, 195, 154, 0.14);
+        --coral: #ef8a6b;
+        --border: #2c3831;
+        --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+        --code-bg: #26312b;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #121714;
+      --surface: #1a211d;
+      --surface-soft: #222b26;
+      --ink: #ecf1ec;
+      --muted: #a6b4aa;
+      --accent: #52c39a;
+      --accent-soft: rgba(82, 195, 154, 0.14);
+      --coral: #ef8a6b;
+      --border: #2c3831;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+      --code-bg: #26312b;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(8px);
+    }
+
+    .topbar {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      display: inline-block;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill-group {
+      display: inline-flex;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    button.btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 0.82rem;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    button.btn.active {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    button.theme-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--ink);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 28px 24px;
+      box-shadow: var(--shadow);
+      margin-bottom: 22px;
+    }
+
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: clamp(1.55rem, 3.2vw, 2.2rem);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .badge {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .notice {
+      margin-top: 16px;
+      padding: 12px 15px;
+      background: var(--surface-soft);
+      border-left: 4px solid var(--coral);
+      border-radius: 10px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 18px 0 26px;
+    }
+
+    .summary-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .summary-card strong {
+      display: block;
+      color: var(--accent);
+      font-size: 0.92rem;
+      margin-bottom: 4px;
+    }
+
+    .summary-card span {
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 1.22rem;
+      color: var(--ink);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+
+    h3 {
+      margin: 18px 0 8px;
+      font-size: 1.01rem;
+      color: var(--accent);
+    }
+
+    p, li { font-size: 0.94rem; color: var(--ink); }
+    .muted { color: var(--muted); }
+    ul, ol { padding-left: 20px; margin: 8px 0; }
+    li { margin-bottom: 6px; }
+
+    code {
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.84em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      word-break: break-word;
+    }
+
+    a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+    a:hover { opacity: 0.85; }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      margin: 10px 0;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 560px;
+      font-size: 0.87rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-soft);
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    blockquote.limited-use {
+      margin: 12px 0;
+      padding: 14px 16px;
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      font-size: 0.92rem;
+    }
+
+    .hidden { display: none !important; }
+
+    footer {
+      text-align: center;
+      font-size: 0.83rem;
+      color: var(--muted);
+      margin-top: 28px;
+    }
+
+    @media print {
+      header { position: static; }
+      .controls { display: none; }
+      .card, .hero, .summary-card { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Smart Focus AI · Privacy Policy</span>
+      </div>
+      <div class="controls">
+        <div class="pill-group" role="tablist" aria-label="Language switcher">
+          <button id="btn-en" class="btn active" type="button" onclick="setLang('en')">English</button>
+          <button id="btn-hi" class="btn" type="button" onclick="setLang('hi')">हिन्दी</button>
+        </div>
+        <button id="btn-theme" class="theme-btn" type="button" onclick="toggleTheme()" aria-label="Toggle color theme">Theme</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ===================== ENGLISH ===================== -->
+    <div id="lang-en">
+      <div class="hero">
+        <h1>Privacy Policy — Smart Focus AI</h1>
+        <p class="muted" style="margin:0;">
+          Package: <code>com.smartfocusai.app</code> · Version 1.2 (Android 8.0–15 / <code>minSdk 26</code>, <code>targetSdk 35</code>)
+        </p>
+        <div class="meta-row">
+          <span class="badge">Effective: December 5, 2026</span>
+          <span class="badge">Local-First &amp; Zero Ads</span>
+          <span class="badge">BYOK AI Only</span>
+          <span class="badge">allowBackup = false</span>
+        </div>
+        <div class="notice">
+          <strong>Publisher / Contact Notice:</strong> Smart Focus AI is currently developed as an open-source, local-first Android project with <strong>no central developer server</strong>. Official developer legal name, direct privacy contact email, and India DPDP Grievance Officer details are intentionally omitted during pre-release development and will be published here prior to any Google Play Store release. Do not share passwords, API keys, or personal data in public issue trackers.
+        </div>
+      </div>
+
+      <div class="summary-grid">
+        <div class="summary-card">
+          <strong>100% Local-First Storage</strong>
+          <span>Focus stats, streaks, routines, 90-day usage reports, AI chats, PDFs, slides &amp; diagrams stay on your device.</span>
+        </div>
+        <div class="summary-card">
+          <strong>Zero Ads · Zero Tracking</strong>
+          <span>No central user database, no advertising SDKs, no data selling, and no behavioral tracking.</span>
+        </div>
+        <div class="summary-card">
+          <strong>AES-256-GCM Encrypted Keys</strong>
+          <span>User API keys &amp; optional Google OAuth tokens are encrypted on-device with Android Keystore.</span>
+        </div>
+        <div class="summary-card">
+          <strong>1-Tap Full Erase &amp; Flagging</strong>
+          <span>Report/flag any AI reply in-app or wipe every local file, preference &amp; key in one step.</span>
+        </div>
+      </div>
+
+      <section class="card">
+        <h2>1. Information Stored Locally on Your Device</h2>
+        <p>All records below stay strictly inside your phone's sandboxed app storage (<code>MODE_PRIVATE</code> SharedPreferences and internal app directories) unless <strong>you</strong> manually export, share, or upload them:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Data Category</th><th>Examples &amp; Local Store</th><th>Sent to Developer?</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Focus Sessions &amp; Streaks</strong></td><td>Active timer state, strict-mode toggle, blocked attempts, daily focus time, streak count (<code>smart_focus_mode_state</code>)</td><td>Never (no server)</td></tr>
+              <tr><td><strong>Daily Routine &amp; Reminders</strong></td><td>Task titles, schedules, durations, completion checks, reminder toggles, study allowlist slots (<code>smart_focus_preferences</code>)</td><td>Never</td></tr>
+              <tr><td><strong>Screen-Time Reports</strong></td><td>Daily/Weekly/Monthly summaries from Android <code>UsageStatsManager</code> (<code>smart_focus_usage_reports</code>, auto-pruned at 90 days)</td><td>Never</td></tr>
+              <tr><td><strong>Installed Apps Inventory</strong></td><td>Launchable app package names, labels &amp; icons queried via <code>ACTION_MAIN</code> / <code>CATEGORY_LAUNCHER</code> strictly for allowlists &amp; screen-time charts</td><td>Never</td></tr>
+              <tr><td><strong>AI Tutor Chats &amp; Exports</strong></td><td>Messages, tags, pinned flags, attached photos, PDF/DOCX/TXT/CSV files, study diagrams, exported PDFs/PPTX (<code>guru_chats</code>, <code>guru_images</code>, <code>guru_ai_images</code>, <code>guru_documents</code>, <code>guru_exports</code>)</td><td>Never (goes only to the third-party provider you choose when sending)</td></tr>
+              <tr><td><strong>Redacted AI Flag Log</strong></td><td>Local reason, optional note, content kind, model label, timestamp, and non-reversible text hash (<code>smart_focus_ai_flags</code>)</td><td>Never</td></tr>
+              <tr><td><strong>API Keys &amp; Google Tokens</strong></td><td>Encrypted BYOK API keys, optional Google OAuth PKCE tokens, Google email, display name, Drive quota bytes &amp; folder ID (<code>smart_focus_ai_tutor_secure</code>)</td><td>Never</td></tr>
+              <tr><td><strong>Theme &amp; Consent State</strong></td><td>Light/dark preference (<code>smart_focus_theme_prefs</code>), onboarding consent flag, accessibility lifecycle flag (<code>smart_focus_a11y_lifecycle</code>)</td><td>Never</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted"><strong>Manual JSON Backup Note:</strong> <em>Export JSON</em> excludes all API keys and Google OAuth tokens, but exported chat/routine text inside the <code>.json</code> file is <strong>unencrypted</strong>. Store backup files safely.</p>
+      </section>
+
+      <section class="card">
+        <h2>2. Security, Encryption &amp; Keystore Fallback</h2>
+        <ul>
+          <li><strong>HTTPS / TLS in Transit:</strong> All outbound AI, model-sync, diagram, web-search, and Google API requests use HTTPS.</li>
+          <li><strong>Android Keystore AES-256-GCM (<code>v1:</code>):</strong> User API keys and optional Google OAuth tokens are encrypted at rest with a hardware/OS-backed AES-256-GCM key (12-byte random IV, 128-bit GCM tag).</li>
+          <li><strong>Rare OEM Keystore Fallback (<code>p0:</code>):</strong> If a device's OEM Keystore temporarily fails, <code>SecurePrefs</code> writes a temporary <code>p0:</code> fallback strictly inside sandboxed <code>MODE_PRIVATE</code> storage (never backed up to cloud) and opportunistically re-encrypts it to AES-256-GCM (<code>v1:</code>) when Keystore recovers.</li>
+          <li><strong>Cloud Auto-Backup Disabled:</strong> <code>android:allowBackup="false"</code> blocks automatic system cloud backups of local app data.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>3. Android Permissions &amp; Prominent Disclosures</h2>
+
+        <h3>3.1 Accessibility Service API (<code>AppBlockerService</code>)</h3>
+        <ul>
+          <li><strong>On-Demand Only:</strong> Never requested at app launch — prompted only when you tap <strong>Start</strong> on a Focus Timer, preceded by an in-app prominent disclosure and affirmative consent.</li>
+          <li><strong>Exact Configuration:</strong> <code>typeWindowStateChanged|typeWindowsChanged</code>, <code>canRetrieveWindowContent="false"</code>, <code>flagDefault</code> (does <em>not</em> declare <code>isAccessibilityTool="true"</code>).</li>
+          <li><strong>Minimal Access:</strong> Inspects <strong>only</strong> the active foreground app package name in memory during an active, unpaused Focus Timer. <strong>Zero</strong> keylogging, passwords, typed text, messages, screenshots, screen content reading, or autonomous AI clicks.</li>
+          <li><strong>Auto-Off (<code>disableSelf()</code>):</strong> Automatically disables itself when swiped away from Android Recents and pauses blocking immediately whenever you pause or end your timer.</li>
+          <li><strong>Always-Allowed Safe Apps:</strong> Home launcher, keyboard (IME), Phone, SMS, Contacts, Emergency (<code>112</code>), and Android Settings are never blocked.</li>
+        </ul>
+
+        <h3>3.2 Usage Access (<code>PACKAGE_USAGE_STATS</code> — Optional)</h3>
+        <p>Used strictly on-device for <strong>two</strong> features (never uploaded): (1) local Daily/Weekly/Monthly Digital Wellbeing screen-time charts (auto-pruned at 90 days), and (2) an active Focus Timer fallback watchdog if the Accessibility Service is temporarily paused/unavailable.</p>
+
+        <h3>3.3 Complete Manifest Permissions Summary</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Permission / Intent</th><th>Status</th><th>Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>INTERNET</code></td><td>Standard</td><td>Active only when sending an AI prompt, syncing live <code>/models</code>, generating custom diagrams, running web search, or using Google Drive/Slides.</td></tr>
+              <tr><td><code>SYSTEM_ALERT_WINDOW</code></td><td>Optional</td><td>Displays the Focus Lock Shield over blocked apps &amp; return pill inside allowed study apps during active unpaused timers. Never captures screenshots.</td></tr>
+              <tr><td><code>PACKAGE_USAGE_STATS</code></td><td>Optional</td><td>Screen-time charts &amp; local active Focus Timer fallback watchdog.</td></tr>
+              <tr><td><code>BIND_ACCESSIBILITY_SERVICE</code></td><td>Optional (On-Demand)</td><td>Active foreground package-name detection only (<code>canRetrieveWindowContent="false"</code>).</td></tr>
+              <tr><td><code>POST_NOTIFICATIONS</code></td><td>Optional (API 33+)</td><td>Focus countdown notification, completion alert, and optional daily/per-task routine reminders.</td></tr>
+              <tr><td><code>SCHEDULE_EXACT_ALARM</code></td><td>Optional</td><td>Doze-safe session completion &amp; per-task routine reminder alarms (falls back cleanly if denied).</td></tr>
+              <tr><td><code>FOREGROUND_SERVICE_SPECIAL_USE</code></td><td>Standard</td><td>Maintains user-visible active focus countdown while studying.</td></tr>
+              <tr><td><code>RECEIVE_BOOT_COMPLETED</code></td><td>Standard</td><td>Restores enabled routine alarms &amp; reconciles expired timers after reboot (no background FGS start on boot).</td></tr>
+              <tr><td><code>REORDER_TASKS</code></td><td>Standard</td><td>Smoothly returns the Smart Focus AI task to the front during active lock enforcement.</td></tr>
+              <tr><td><code>ACTION_SEND</code> (image/text)</td><td>Optional</td><td>Lets you share an image or text from another app directly into AI Tutor.</td></tr>
+              <tr><td><code>CAMERA</code> &amp; <code>RECORD_AUDIO</code></td><td><strong>NOT Declared</strong></td><td>Not requested in the manifest. Photos, gallery picks &amp; voice input use Android system pickers/intents only when you tap them.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. On-Device ML Kit OCR (Telemetry Disabled)</h2>
+        <p>Bundled <strong>Google ML Kit Text Recognition</strong> (<code>16.0.1</code>, Latin &amp; Hindi Devanagari) performs textbook photo OCR <strong>100% offline</strong> on your device — photos and extracted text are never sent to Google by ML Kit.</p>
+        <p>By default, ML Kit Android SDKs can queue technical telemetry metrics via <code>com.google.android.datatransport</code> (<code>CctBackendFactory</code>). Smart Focus AI <strong>explicitly removes</strong> <code>backend:com.google.android.datatransport.cct.CctBackendFactory</code> in <code>AndroidManifest.xml</code> (<code>tools:node="remove"</code>) so diagnostic events are dropped locally without transmitting off-device. (<a href="https://developers.google.com/ml-kit/android-data-disclosure" target="_blank" rel="noopener noreferrer">ML Kit Data Disclosure</a>.)</p>
+        <p>16 core NCERT study diagrams, exact math equation plots, and physics ray diagrams are also rendered locally on Android Canvas.</p>
+      </section>
+
+      <section class="card">
+        <h2>5. Third-Party AI Providers, Search &amp; External Links</h2>
+        <p>Requests go directly over HTTPS only when initiated by you. <strong>Never send passwords, OTPs, bank/UPI details, Aadhaar/PAN, or private personal photos in AI chats.</strong></p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Provider / Host</th><th>When Used</th><th>Data Sent</th><th>Policy</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Google Gemini</strong> (<code>generativelanguage.googleapis.com</code>)</td><td>BYOK chat / vision / <code>/models</code> / diagram</td><td>Prompt, media/doc text, your API key</td><td><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>OpenRouter</strong> (<code>openrouter.ai</code>)</td><td>BYOK chat / vision / <code>/models</code> / diagram</td><td>Prompt, media/doc text, your API key</td><td><a href="https://openrouter.ai/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Groq</strong> (<code>api.groq.com</code>)</td><td>BYOK chat / vision / <code>/models</code></td><td>Prompt, media/doc text, your API key</td><td><a href="https://groq.com/privacy-policy/" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Cerebras</strong> (<code>api.cerebras.ai</code>)</td><td>BYOK chat / vision / <code>/models</code></td><td>Prompt, media/doc text, your API key</td><td><a href="https://cerebras.ai/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Cloudflare Workers AI</strong> (<code>api.cloudflare.com</code>)</td><td>BYOK chat / <code>/models</code> / 2D diagram</td><td>Prompt, account ID &amp; API token</td><td><a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Mistral AI</strong> (<code>api.mistral.ai</code>)</td><td>BYOK chat / vision / <code>/models</code></td><td>Prompt, media/doc text, your API key</td><td><a href="https://mistral.ai/terms/#privacy-policy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>OpenAI</strong> (<code>api.openai.com</code>)</td><td>BYOK chat / vision / <code>/models</code></td><td>Prompt, media/doc text, your API key</td><td><a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Custom HTTPS Endpoint</strong></td><td>Only if configured by you</td><td>Prompt &amp; optional key</td><td>Your endpoint's policy</td></tr>
+              <tr><td><strong>Hugging Face</strong> (<code>router.huggingface.co</code>)</td><td>Optional custom 2D diagram</td><td>Diagram prompt &amp; token</td><td><a href="https://huggingface.co/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Pollinations</strong> (<code>gen.pollinations.ai</code>)</td><td>Optional custom 2D diagram</td><td>Text-free diagram prompt (+ optional key)</td><td><a href="https://pollinations.ai/" target="_blank" rel="noopener noreferrer">Website</a></td></tr>
+              <tr><td><strong>Tavily</strong> (<code>api.tavily.com</code>)</td><td>Optional web search (if key saved)</td><td>Search query &amp; Tavily key</td><td><a href="https://tavily.com/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>DuckDuckGo</strong> (<code>api/html.duckduckgo.com</code>)</td><td>Optional free web search</td><td>Search query only</td><td><a href="https://duckduckgo.com/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Wikipedia / Wikimedia</strong> (<code>en/hi.wikipedia.org</code>, <code>commons.wikimedia.org</code>)</td><td>Optional reference/diagram search</td><td>Search query only</td><td><a href="https://foundation.wikimedia.org/wiki/Policy:Privacy_policy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Openverse</strong> (<code>api.openverse.org</code>)</td><td>Optional CC image search</td><td>Search query only</td><td><a href="https://wordpress.org/about/privacy/" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>Google News RSS</strong> (<code>news.google.com</code>)</td><td>Optional news headline lookup</td><td>Search query only</td><td><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacy</a></td></tr>
+              <tr><td><strong>YouTube &amp; Khan Academy</strong></td><td>External links tapped by you</td><td>Opened only on tap</td><td><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">YouTube</a> · <a href="https://www.khanacademy.org/about/privacy-policy" target="_blank" rel="noopener noreferrer">Khan Academy</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted">When labeling custom AI diagrams with a connected Vision key, a compact ≤512 px copy is analyzed by your chosen Vision provider solely for exact textbook label coordinates.</p>
+      </section>
+
+      <section class="card">
+        <h2>6. Optional Google Sign-In &amp; Limited Use Statement</h2>
+        <p>Google Sign-In (OAuth 2.0 + PKCE) is completely optional and requests <strong>only</strong> these exact scopes:</p>
+        <ul>
+          <li><code>openid</code>, <code>email</code>, <code>profile</code> — display your connected account name &amp; email locally.</li>
+          <li><code>https://www.googleapis.com/auth/drive.file</code> — manage only files created/exported by Smart Focus AI (inside your <code>Smart Focus AI</code> Drive folder) &amp; view Drive storage quota.</li>
+          <li><code>https://www.googleapis.com/auth/presentations</code> — create study Google Slides decks on your request.</li>
+        </ul>
+        <p class="muted">No Google Sheets, Gmail, Contacts, Photos, Calendar, or broad read-all Drive scopes are requested. Google Keep sharing uses Android's standard share intent.</p>
+        <blockquote class="limited-use">
+          Smart Focus AI's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a> and the <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy" target="_blank" rel="noopener noreferrer">Google Workspace API User Data Policy</a>, including the Limited Use requirements. Google data is <strong>never</strong> sold, used for advertising, or used to develop or train generalized AI/ML models.
+        </blockquote>
+        <p>Disconnect inside <strong>AI Tutor → Connectors</strong> anytime or revoke access at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>.</p>
+      </section>
+
+      <section class="card">
+        <h2>7. AI Content Reporting, Retention &amp; 1-Tap Data Deletion</h2>
+        <ul>
+          <li><strong>In-App AI Flag / Report:</strong> Tap <code>⋮ → Report / Flag AI reply</code> on any AI response or generated diagram to log a redacted report locally, optionally delete that reply immediately, and optionally copy a redacted summary — without leaving the app.</li>
+          <li><strong>AI Accuracy Disclaimer:</strong> Always verify formulas, definitions, diagrams, and exam answers against NCERT or official textbooks. Not medical, legal, financial, or emergency advice.</li>
+          <li><strong>Retention Schedule:</strong>
+            <ul>
+              <li>Usage reports: auto-pruned after <strong>90 days</strong> (max <strong>270</strong> snapshots).</li>
+              <li>Temp camera captures: auto-cleaned after <strong>~2 hours</strong>.</li>
+              <li>Local redacted AI flag log: rolling cap of <strong>100</strong> records.</li>
+              <li>Chats, attachments, PDFs, routines, focus history &amp; keys: kept until you delete them or uninstall.</li>
+            </ul>
+          </li>
+          <li><strong>1-Tap Full Erase:</strong> Open <strong>AI Tutor → ⚙️ Settings → Delete All Local Data</strong>, type <code>DELETE</code>, and confirm to stop active timers, cancel all alarms/notifications, erase the Android Keystore AES key, wipe all 10 SharedPreferences files, and remove every private chat/media/export/cache folder.</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>8. Children's Privacy &amp; Regional Rights (DPDP, GDPR, CCPA)</h2>
+        <ul>
+          <li><strong>India DPDP Act, 2023 &amp; DPDP Rules, 2025:</strong> Under Section 2(f), a child is anyone <strong>under 18 years of age</strong>. Users under 18 should use optional third-party AI APIs or Google Sign-In only with parent/guardian consent. We conduct zero tracking, behavioral monitoring, or targeted advertising (Section 9(3)). You have the right to access, correct, erase data, withdraw consent, nominate a representative, and lodge a complaint with the <strong>Data Protection Board of India</strong>.</li>
+          <li><strong>US COPPA:</strong> No knowing collection of personal data from children under 13 onto developer servers.</li>
+          <li><strong>EEA / UK (GDPR / UK GDPR):</strong> Optional third-party requests run directly from your device on your consent/request; you retain access, rectification, erasure, portability (<em>Export JSON</em>), and supervisory complaint rights.</li>
+          <li><strong>California (CCPA / CPRA):</strong> We do not sell or share personal information for cross-context behavioral advertising.</li>
+          <li><strong>Security Incident Principle:</strong> With no central user database, there is no remote vault of user chats or keys. If a verified app vulnerability affects local data security, a public advisory and update will be published promptly (aligned with a 72-hour awareness benchmark).</li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- ===================== HINDI ===================== -->
+    <div id="lang-hi" class="hidden" lang="hi">
+      <div class="hero">
+        <h1>प्राइवेसी पॉलिसी — Smart Focus AI</h1>
+        <p class="muted" style="margin:0;">
+          पैकेज: <code>com.smartfocusai.app</code> · संस्करण 1.2 (Android 8.0–15 / <code>minSdk 26</code>, <code>targetSdk 35</code>)
+        </p>
+        <div class="meta-row">
+          <span class="badge">प्रभावी तिथि: 5 दिसंबर 2026</span>
+          <span class="badge">लोकल-फर्स्ट · कोई विज्ञापन नहीं</span>
+          <span class="badge">केवल BYOK AI</span>
+          <span class="badge">allowBackup = false</span>
+        </div>
+        <div class="notice">
+          <strong>प्रकाशक / संपर्क सूचना:</strong> Smart Focus AI वर्तमान में एक ओपन-सोर्स, लोकल-फर्स्ट एंड्रॉइड प्रोजेक्ट है जिसका <strong>कोई केंद्रीय डेवलपर सर्वर नहीं है</strong>। डेवलपर का आधिकारिक नाम, गोपनीयता ईमेल और भारत DPDP शिकायत अधिकारी (Grievance Officer) का विवरण Google Play Store रिलीज़ से पहले यहाँ प्रकाशित किया जाएगा।
+        </div>
+      </div>
+
+      <section class="card">
+        <h2>1. आपका डेटा आपके फ़ोन में ही सुरक्षित</h2>
+        <ul>
+          <li>फोकस सेशन, स्ट्रीक, डेली रूटीन, स्क्रीन-टाइम रिपोर्ट (अधिकतम 90 दिन / 270 एंट्री), AI Tutor चैट, स्टडी डायग्राम, PDF और स्लाइड्स केवल आपके फ़ोन की निजी सैंडबॉक्स स्टोरेज में सेव रहते हैं।</li>
+          <li><strong>कोई विज्ञापन या ट्रैकिंग नहीं:</strong> कोई केंद्रीय यूज़र डेटाबेस नहीं, कोई विज्ञापन SDK नहीं, कोई डेटा बिक्री नहीं।</li>
+          <li><strong>एंड्रॉइड क्लाउड बैकअप बंद:</strong> <code>allowBackup="false"</code> के कारण लोकल डेटा अपने-आप क्लाउड पर बैकअप नहीं होता।</li>
+          <li><strong>इंस्टॉल ऐप्स की सूची:</strong> केवल लोकल अलाउलिस्ट और स्क्रीन-टाइम दिखाने के लिए पढ़ी जाती है — कभी सर्वर पर नहीं भेजी जाती।</li>
+          <li><strong>मैनुअल JSON बैकअप:</strong> <em>Export JSON</em> में आपकी API Keys और OAuth टोकन <strong>शामिल नहीं</strong> होते, लेकिन चैट व रूटीन टेक्स्ट अनएन्क्रिप्टेड होता है — फ़ाइल को सुरक्षित रखें।</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>2. सुरक्षा और एन्क्रिप्शन</h2>
+        <ul>
+          <li>सभी नेटवर्क कॉल सुरक्षित <strong>HTTPS / TLS</strong> से जाते हैं।</li>
+          <li>आपकी API Keys और वैकल्पिक Google OAuth टोकन <strong>Android Keystore AES-256-GCM (<code>v1:</code>)</strong> से एन्क्रिप्ट रहते हैं।</li>
+          <li>किसी दुर्लभ OEM Keystore त्रुटि पर अस्थायी <code>p0:</code> फ़ॉलबैक केवल निजी <code>MODE_PRIVATE</code> स्टोरेज में रखा जाता है और Keystore सामान्य होते ही पुनः एन्क्रिप्ट कर दिया जाता है।</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>3. एंड्रॉइड परमिशन का स्पष्ट विवरण</h2>
+        <ul>
+          <li><strong>Accessibility Service (वैकल्पिक, केवल ज़रूरत पर):</strong> ऐप खोलते समय नहीं माँगी जाती — केवल Focus Timer शुरू करने पर। <code>typeWindowStateChanged|typeWindowsChanged</code> और <code>canRetrieveWindowContent="false"</code> के साथ केवल सक्रिय ऐप का पैकेज नाम देखती है। कोई कीलॉगिंग, पासवर्ड, संदेश या स्क्रीन टेक्स्ट नहीं पढ़ा जाता। Recents से स्वाइप करने पर अपने आप बंद (<code>disableSelf()</code>) हो जाती है।</li>
+          <li><strong>Display Over Other Apps (<code>SYSTEM_ALERT_WINDOW</code>):</strong> सक्रिय टाइमर के दौरान ब्लॉक किए गए ऐप्स पर Focus Lock Shield दिखाने के लिए। पॉज़ करने पर तुरंत हट जाता है। कोई स्क्रीनशॉट नहीं लिया जाता।</li>
+          <li><strong>Usage Access (<code>PACKAGE_USAGE_STATS</code>):</strong> दो लोकल कामों के लिए — (1) स्क्रीन-टाइम चार्ट (90 दिन में स्वतः क्लीन) और (2) सक्रिय Focus Timer में बैकअप वॉचडॉग। कभी अपलोड नहीं होता।</li>
+          <li><strong>Camera व Microphone:</strong> मेनिफ़ेस्ट में <code>CAMERA</code> या <code>RECORD_AUDIO</code> परमिशन <strong>नहीं</strong> ली गई है। फ़ोटो/आवाज़ के लिए केवल आपके टैप करने पर एंड्रॉइड का सिस्टम पिकर/इंटेंट खुलता है।</li>
+          <li><strong>अन्य परमिशन:</strong> <code>POST_NOTIFICATIONS</code> व <code>SCHEDULE_EXACT_ALARM</code> (टाइमर/रूटीन अलार्म), <code>FOREGROUND_SERVICE_SPECIAL_USE</code> (लाइव काउंटडाउन), <code>RECEIVE_BOOT_COMPLETED</code> (रीबूट के बाद अलार्म बहाल करना), <code>REORDER_TASKS</code>, और <code>ACTION_SEND</code> (शेयर से AI Tutor में भेजना)।</li>
+          <li><strong>हमेशा सुरक्षित ऐप्स:</strong> होम स्क्रीन, कीबोर्ड, फ़ोन, SMS, कॉन्टैक्ट्स, इमरजेंसी (<code>112</code>) और सेटिंग्स कभी ब्लॉक नहीं होते।</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>4. ऑफ़लाइन ML Kit OCR, BYOK AI प्रदाता और वेब सर्च</h2>
+        <ul>
+          <li><strong>Google ML Kit OCR (<code>16.0.1</code>):</strong> अंग्रेज़ी व हिन्दी (देवनागरी) टेक्स्ट पहचान पूरी तरह ऑफ़लाइन चलती है। इसका <code>CctBackendFactory</code> टेलीमेट्री बैकएंड <code>AndroidManifest.xml</code> में स्पष्ट रूप से बंद है।</li>
+          <li><strong>BYOK AI प्रदाता:</strong> सवाल सीधे आपके द्वारा जोड़ी गई API Key से HTTPS द्वारा Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI या आपके कस्टम HTTPS URL को जाते हैं।</li>
+          <li><strong>डायग्राम व सर्च स्रोत:</strong> 16 NCERT वेक्टर डायग्राम और गणित/रे डायग्राम ऑफ़लाइन बनते हैं। कस्टम 2D डायग्राम (Cloudflare, Hugging Face, Gemini, OpenRouter, Pollinations) और वैकल्पिक वेब/मीडिया सर्च (Tavily, DuckDuckGo, Wikipedia EN/HI, Wikimedia Commons, Openverse, Google News RSS) केवल आपके अनुरोध पर चलते हैं।</li>
+          <li><strong>चेतावनी:</strong> कभी भी पासवर्ड, OTP, बैंक/UPI, आधार/पैन या निजी तस्वीरें AI चैट में न भेजें।</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>5. वैकल्पिक Google Sign-In (Limited Use नीति)</h2>
+        <p>Google से साइन-इन पूरी तरह वैकल्पिक है और केवल ये सटीक स्कोप माँगता है: <code>openid</code>, <code>email</code>, <code>profile</code>, <code>drive.file</code> और <code>presentations</code> (Google Sheets, Gmail या Contacts <strong>नहीं</strong>)।</p>
+        <blockquote class="limited-use">
+          Google APIs से प्राप्त जानकारी का Smart Focus AI द्वारा उपयोग <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a> और <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy" target="_blank" rel="noopener noreferrer">Google Workspace API User Data Policy</a> की <strong>Limited Use</strong> शर्तों का पालन करता है। इस डेटा को कभी बेचा नहीं जाता और न ही सामान्य AI/ML मॉडल ट्रेनिंग के लिए उपयोग किया जाता है।
+        </blockquote>
+      </section>
+
+      <section class="card">
+        <h2>6. AI कंटेंट रिपोर्ट, बच्चों की सुरक्षा (DPDP) और 1-टैप डेटा डिलीट</h2>
+        <ul>
+          <li><strong>AI उत्तर रिपोर्ट / फ़्लैग करें:</strong> हर AI उत्तर के <code>⋮</code> मेनू में <strong>Report / Flag AI reply</strong> विकल्प से आप बिना ऐप छोड़े गलत या अनुपयुक्त उत्तर/डायग्राम को लोकली फ़्लैग और तुरंत चैट से हटा सकते हैं।</li>
+          <li><strong>परीक्षा उत्तर सत्यापित करें:</strong> AI मॉडल से गलती हो सकती है; फ़ॉर्मूले व उत्तर हमेशा NCERT या आधिकारिक पाठ्यपुस्तक से मिलाएँ।</li>
+          <li><strong>बच्चों की गोपनीयता (भारत DPDP Act 2023 व Rules 2025):</strong> भारत में 18 वर्ष से कम उम्र के उपयोगकर्ता बच्चे माने जाते हैं। वे माता-पिता/अभिभावक की सहमति से ही ऑनलाइन AI API या Google Sign-In का उपयोग करें। बच्चों पर कोई ट्रैकिंग या लक्षित विज्ञापन नहीं है।</li>
+          <li><strong>आपके अधिकार:</strong> डेटा देखने, सुधारने, एक्सपोर्ट करने, डिलीट करने, सहमति वापस लेने, प्रतिनिधि नामित करने और <strong>Data Protection Board of India</strong> में शिकायत करने का अधिकार।</li>
+          <li><strong>1-टैप पूरा डेटा मिटाएँ:</strong> <strong>AI Tutor → ⚙️ Settings → Delete All Local Data</strong> खोलें, <code>DELETE</code> लिखें और पुष्टि करें — सभी चैट, फ़ाइलें, एन्क्रिप्टेड API Keys, Keystore key, रूटीन अलार्म और 90-दिन की स्क्रीन-टाइम रिपोर्ट तुरंत मिट जाएँगी।</li>
+        </ul>
+      </section>
+    </div>
+
+    <footer>
+      Smart Focus AI (<code>com.smartfocusai.app</code>) · Static Privacy Policy Page · Zero Cookies · Zero External Trackers
+    </footer>
+  </main>
+
+  <script>
+    function setLang(lang) {
+      var isHi = lang === 'hi';
+      document.getElementById('lang-en').classList.toggle('hidden', isHi);
+      document.getElementById('lang-hi').classList.toggle('hidden', !isHi);
+      document.getElementById('btn-en').classList.toggle('active', !isHi);
+      document.getElementById('btn-hi').classList.toggle('active', isHi);
+      document.documentElement.lang = isHi ? 'hi' : 'en';
+    }
+    function toggleTheme() {
+      var root = document.documentElement;
+      var cur = root.getAttribute('data-theme');
+      if (!cur) {
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        root.setAttribute('data-theme', prefersDark ? 'light' : 'dark');
+      } else {
+        root.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
+      }
+    }
+  </script>
+</body>
+</html>

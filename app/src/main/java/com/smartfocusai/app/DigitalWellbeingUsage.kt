@@ -147,6 +147,7 @@ internal object DigitalWellbeingUsage {
     // Canonical android.app.usage.UsageEvents.Event type codes (API 26–35 compatible)
     internal const val EVT_ACTIVITY_RESUMED = 1       // MOVE_TO_FOREGROUND / ACTIVITY_RESUMED
     internal const val EVT_ACTIVITY_PAUSED = 2        // MOVE_TO_BACKGROUND / ACTIVITY_PAUSED
+    internal const val EVT_USER_INTERACTION = 7       // USER_INTERACTION (touch/interaction heartbeat)
     internal const val EVT_SCREEN_INTERACTIVE = 15    // SCREEN_INTERACTIVE (API 28+)
     internal const val EVT_SCREEN_NON_INTERACTIVE = 16 // SCREEN_NON_INTERACTIVE (API 28+)
     internal const val EVT_KEYGUARD_SHOWN = 17        // KEYGUARD_SHOWN (API 28+)
@@ -158,8 +159,15 @@ internal object DigitalWellbeingUsage {
     internal const val EVT_USER_STOPPED = 29          // USER_STOPPED (API 29+)
 
     private const val EVENT_LOOKBACK_MS = 24L * 60L * 60L * 1000L
-    private const val QUERY_CHUNK_MS = 24L * 60L * 60L * 1000L
-    private const val MAX_ORPHAN_OPEN_CARRY_MS = 2L * 60L * 60L * 1000L
+    // 4-hour IPC chunks stay well beneath Android's ~1 MB Binder parcel limit on heavy days
+    // so tail lifecycle events (PAUSED / SCREEN_NON_INTERACTIVE) are never silently truncated.
+    private const val QUERY_CHUNK_MS = 4L * 60L * 60L * 1000L
+    private const val USER_INTERACTION_THROTTLE_MS = 60_000L
+    private const val MAX_ORPHAN_OPEN_CARRY_MS = 30L * 60L * 1000L
+    private const val MAX_UNCONFIRMED_FORCE_CLOSE_MS = 30L * 60L * 1000L
+    private const val MAX_NO_SCREEN_EVENTS_EXPLICIT_PAUSE_MS = 3L * 60L * 60L * 1000L
+    private const val UNPAIRED_WAKE_KEEP_ALIVE_MS = 2L * 60L * 1000L
+    private const val WAKE_BOUNCE_WINDOW_MS = 5_000L
     private const val WAKE_UNLOCK_RACE_WINDOW_MS = 3_000L
     private const val LEGACY_STOP_AFTER_RESUME_GRACE_MS = 2_500L
     private const val MIN_MEANINGFUL_INTERVAL_MS = 1_000L
@@ -189,7 +197,22 @@ internal object DigitalWellbeingUsage {
         "com.samsung.android.forest",
         "com.miui.face",
         "com.miui.freeform",
-        "com.xiaomi.aon"
+        "com.xiaomi.aon",
+        "com.miui.keyguard",
+        "com.oplus.lockscreen",
+        "com.glance.internet",
+        "com.miui.android.fashiongallery",
+        "com.heytap.pictorial",
+        "com.vivo.magazine",
+        "com.samsung.android.dynamiclock",
+        "com.samsung.android.app.cocktailbarservice",
+        "com.android.dream.phototable",
+        "com.android.systemui.dreams",
+        "com.miui.securitycore",
+        "com.coloros.safecenter",
+        "com.iqoo.secure",
+        "com.vivo.daemonService",
+        "com.samsung.android.lool"
     )
 
     // Transient system overlays that briefly appear on top of an app (shade, autofill, permission
@@ -475,6 +498,7 @@ internal object DigitalWellbeingUsage {
         if (queryEnd <= queryStart) return emptyList()
 
         val out = ArrayList<RawUsageEvent>(1024)
+        val lastInteractionByPkg = HashMap<String, Long>()
         val evt = UsageEvents.Event()
         var chunkStart = queryStart
         while (chunkStart < queryEnd) {
@@ -491,6 +515,7 @@ internal object DigitalWellbeingUsage {
                     if (t == EVT_ACTIVITY_RESUMED ||
                         t == EVT_ACTIVITY_PAUSED ||
                         t == EVT_ACTIVITY_STOPPED ||
+                        t == EVT_USER_INTERACTION ||
                         t == EVT_SCREEN_INTERACTIVE ||
                         t == EVT_SCREEN_NON_INTERACTIVE ||
                         t == EVT_KEYGUARD_SHOWN ||
@@ -501,10 +526,19 @@ internal object DigitalWellbeingUsage {
                     ) {
                         val ts = evt.timeStamp
                         if (ts in queryStart..queryEnd) {
-                            val instanceId = readEventInstanceIdSafe(evt)
+                            val pkg = evt.packageName ?: ""
+                            if (t == EVT_USER_INTERACTION) {
+                                if (pkg.isEmpty()) continue
+                                val prevTs = lastInteractionByPkg[pkg]
+                                if (prevTs != null && ts >= prevTs && (ts - prevTs) < USER_INTERACTION_THROTTLE_MS) {
+                                    continue
+                                }
+                                lastInteractionByPkg[pkg] = ts
+                            }
+                            val instanceId = if (t == EVT_USER_INTERACTION) 0 else readEventInstanceIdSafe(evt)
                             out.add(
                                 RawUsageEvent(
-                                    packageName = evt.packageName ?: "",
+                                    packageName = pkg,
                                     className = evt.className.orEmpty(),
                                     eventType = t,
                                     timestampMs = ts,
@@ -585,16 +619,24 @@ internal object DigitalWellbeingUsage {
 
         // Only hold resumes behind KEYGUARD_SHOWN if this device's stream actually emits KEYGUARD_HIDDEN.
         val streamSupportsKeyguardHidden = orderedEvents.any { it.eventType == EVT_KEYGUARD_HIDDEN }
+        val streamSupportsScreenEvents = orderedEvents.any {
+            it.eventType == EVT_SCREEN_INTERACTIVE || it.eventType == EVT_SCREEN_NON_INTERACTIVE
+        }
 
-        // pkg -> (activityInstanceKey -> refCount)
-        val openActivities = HashMap<String, MutableMap<String, Int>>()
-        // pkg -> (activityClassName -> latest resume timestampMs) for legacy instanceId==0 stop grace
-        val lastResumeByClass = HashMap<String, MutableMap<String, Long>>()
+        // pkg -> (activityInstanceKey -> latest resume timestampMs).
+        // Idempotent map (NOT refCount!) so duplicate ACTIVITY_RESUMED events emitted by OEM ROMs
+        // never leave an entry stuck at count=2 -> 1 overnight after a single ACTIVITY_PAUSED.
+        val openActivities = HashMap<String, MutableMap<String, Long>>()
+        // pkg -> (activityClassName -> timestampMs of an actual back-to-back duplicate RESUMED of the same class)
+        // Used strictly for legacy instanceId==0 delayed ACTIVITY_STOPPED suppression after rotation.
+        val duplicateResumeByClass = HashMap<String, MutableMap<String, Long>>()
         val pkgSessionStart = HashMap<String, Long>()
+        val pkgLastAlive = HashMap<String, Long>()
         val perAppIntervals = HashMap<String, MutableList<Pair<Long, Long>>>()
 
         var isScreenOff = false
         var isKeyguardLocked = false
+        var lastScreenInteractiveTs = Long.MIN_VALUE
 
         // Pending tracked app resumed while screen was briefly off (fingerprint/face unlock race)
         // or while keyguard was still locked awaiting KEYGUARD_HIDDEN.
@@ -619,12 +661,53 @@ internal object DigitalWellbeingUsage {
             }
         }
 
-        fun closePackage(pkg: String, atMs: Long) {
+        fun closePackage(pkg: String, atMs: Long, isExplicitPause: Boolean = false) {
             openActivities.remove(pkg)
-            lastResumeByClass.remove(pkg)
-            val start = pkgSessionStart.remove(pkg) ?: return
-            if (atMs > start) {
-                emitInterval(pkg, start, atMs)
+            duplicateResumeByClass.remove(pkg)
+            val start = pkgSessionStart.remove(pkg) ?: run {
+                pkgLastAlive.remove(pkg)
+                return
+            }
+            val lastAlive = pkgLastAlive.remove(pkg) ?: start
+            if (atMs <= start) return
+            val effectiveEnd = if (isExplicitPause &&
+                !streamSupportsScreenEvents &&
+                (atMs - lastAlive) > MAX_NO_SCREEN_EVENTS_EXPLICIT_PAUSE_MS
+            ) {
+                // Rare legacy/OEM stream lacking screen on/off events entirely: prevent a single
+                // delayed overnight PAUSED with zero touch/resume heartbeats from billing sleep.
+                minOf(atMs, lastAlive + MAX_UNCONFIRMED_FORCE_CLOSE_MS)
+            } else {
+                atMs
+            }
+            if (effectiveEnd > start) {
+                emitInterval(pkg, start, effectiveEnd)
+            }
+        }
+
+        /**
+         * Closes [pkg] when a DIFFERENT app or Home launcher resumes without [pkg] ever emitting
+         * its own PAUSED/STOPPED or SCREEN_NON_INTERACTIVE. Preserves normal quick switches
+         * (<= 30 min silent gap), while preventing a dropped pause + overnight sleep from billing
+         * 7–8 phantom hours to [pkg].
+         */
+        fun forceClosePackage(pkg: String, atMs: Long) {
+            openActivities.remove(pkg)
+            duplicateResumeByClass.remove(pkg)
+            val start = pkgSessionStart.remove(pkg) ?: run {
+                pkgLastAlive.remove(pkg)
+                return
+            }
+            val lastAlive = pkgLastAlive.remove(pkg) ?: start
+            if (atMs <= start) return
+            val silentGap = atMs - lastAlive
+            val effectiveEnd = if (silentGap > MAX_UNCONFIRMED_FORCE_CLOSE_MS) {
+                lastAlive
+            } else {
+                atMs
+            }
+            if (effectiveEnd > start) {
+                emitInterval(pkg, start, effectiveEnd)
             }
         }
 
@@ -632,13 +715,15 @@ internal object DigitalWellbeingUsage {
             clearPendingWake()
             if (pkgSessionStart.isEmpty()) {
                 openActivities.clear()
-                lastResumeByClass.clear()
+                duplicateResumeByClass.clear()
+                pkgLastAlive.clear()
                 return
             }
             val snapshotEntries = pkgSessionStart.entries.toList()
             openActivities.clear()
-            lastResumeByClass.clear()
+            duplicateResumeByClass.clear()
             pkgSessionStart.clear()
+            pkgLastAlive.clear()
             for ((pkg, start) in snapshotEntries) {
                 if (atMs > start) {
                     emitInterval(pkg, start, atMs)
@@ -646,25 +731,84 @@ internal object DigitalWellbeingUsage {
             }
         }
 
+        fun forceCloseAll(atMs: Long) {
+            clearPendingWake()
+            val pkgs = pkgSessionStart.keys.toList()
+            for (p in pkgs) {
+                forceClosePackage(p, atMs)
+            }
+            openActivities.clear()
+            duplicateResumeByClass.clear()
+            pkgLastAlive.clear()
+        }
+
+        /**
+         * Called when an UNPAIRED `SCREEN_INTERACTIVE` or `KEYGUARD_HIDDEN` arrives while the state
+         * machine thinks the screen/keyguard was already open — proving a prior `SCREEN_NON_INTERACTIVE`
+         * or `KEYGUARD_SHOWN` was dropped by the OS/Binder buffer (e.g. overnight sleep).
+         * - Preserves fast-unlock races (`ts - start <= 3s`) by re-anchoring start to `ts`.
+         * - Preserves active sessions touched within the last 2 minutes (guards against duplicate wake pings).
+         * - Otherwise closes at `lastAlive` (preserving real confirmed usage, discarding phantom sleep).
+         */
+        fun reconcileOpenSessionsOnUnpairedWake(wakeTs: Long) {
+            if (pkgSessionStart.isEmpty()) return
+            val pkgs = pkgSessionStart.keys.toList()
+            for (pkg in pkgs) {
+                val start = pkgSessionStart[pkg] ?: continue
+                val lastAlive = pkgLastAlive[pkg] ?: start
+                val sinceStart = wakeTs - start
+                val sinceAlive = wakeTs - lastAlive
+                when {
+                    sinceStart in 0L..WAKE_UNLOCK_RACE_WINDOW_MS -> {
+                        pkgSessionStart[pkg] = wakeTs
+                        pkgLastAlive[pkg] = wakeTs
+                        openActivities[pkg]?.keys?.toList()?.forEach { k ->
+                            openActivities[pkg]?.set(k, wakeTs)
+                        }
+                    }
+                    sinceAlive in 0L..UNPAIRED_WAKE_KEEP_ALIVE_MS -> {
+                        // Actively resumed/touched moments before a duplicate wake event — keep open.
+                    }
+                    else -> {
+                        openActivities.remove(pkg)
+                        duplicateResumeByClass.remove(pkg)
+                        pkgSessionStart.remove(pkg)
+                        pkgLastAlive.remove(pkg)
+                        if (lastAlive > start) {
+                            emitInterval(pkg, start, lastAlive)
+                        }
+                    }
+                }
+            }
+        }
+
         fun discardAll() {
             clearPendingWake()
             openActivities.clear()
-            lastResumeByClass.clear()
+            duplicateResumeByClass.clear()
             pkgSessionStart.clear()
+            pkgLastAlive.clear()
         }
 
         fun openActivity(pkg: String, actKey: String, clsName: String, atMs: Long) {
-            // Close any previously active OTHER package (handles missed PAUSED & app switches).
+            // Force-close any previously active OTHER package (handles missed PAUSED & app switches
+            // while refusing to bill >30m silent overnight tails).
             if (pkgSessionStart.isNotEmpty()) {
                 val others = pkgSessionStart.keys.filter { it != pkg }
                 for (other in others) {
-                    closePackage(other, atMs)
+                    forceClosePackage(other, atMs)
                 }
             }
             if (pkg in trackedPackages) {
                 val map = openActivities.getOrPut(pkg) { HashMap() }
-                map[actKey] = (map[actKey] ?: 0) + 1
-                lastResumeByClass.getOrPut(pkg) { HashMap() }[clsName] = atMs
+                val prevKeyTs = map[actKey]
+                if (prevKeyTs != null && clsName.isNotEmpty() && (atMs - prevKeyTs) >= 0L) {
+                    // Same class resumed again while still active (e.g. legacy zero-instanceId rotation).
+                    duplicateResumeByClass.getOrPut(pkg) { HashMap() }[clsName] = atMs
+                }
+                map[actKey] = atMs
+                val prevAlive = pkgLastAlive[pkg]
+                pkgLastAlive[pkg] = if (prevAlive != null) maxOf(prevAlive, atMs) else atMs
                 // Preserve earliest open timestamp when a second activity opens inside the same app.
                 if (!pkgSessionStart.containsKey(pkg)) {
                     pkgSessionStart[pkg] = atMs
@@ -690,12 +834,27 @@ internal object DigitalWellbeingUsage {
             val actKey = if (evt.instanceId != 0) "${evt.className}#${evt.instanceId}" else evt.className
 
             when (evt.eventType) {
+                EVT_USER_INTERACTION -> {
+                    if (!isScreenOff && !isKeyguardLocked && pkg.isNotEmpty() && pkgSessionStart.containsKey(pkg)) {
+                        val prevAlive = pkgLastAlive[pkg] ?: ts
+                        if (ts > prevAlive) {
+                            pkgLastAlive[pkg] = ts
+                        }
+                    }
+                }
                 EVT_SCREEN_NON_INTERACTIVE -> {
                     closeAll(ts)
                     isScreenOff = true
                 }
                 EVT_SCREEN_INTERACTIVE -> {
+                    val wasAlreadyOn = !isScreenOff
+                    val isWakeBounce = lastScreenInteractiveTs != Long.MIN_VALUE &&
+                        (ts - lastScreenInteractiveTs) in 0L..WAKE_BOUNCE_WINDOW_MS
+                    lastScreenInteractiveTs = ts
                     isScreenOff = false
+                    if (wasAlreadyOn && !isWakeBounce && pkgSessionStart.isNotEmpty()) {
+                        reconcileOpenSessionsOnUnpairedWake(ts)
+                    }
                     if (!isKeyguardLocked) {
                         promotePendingWakeIfFresh(ts, requireUnlockRaceWindow = true)
                     }
@@ -707,8 +866,12 @@ internal object DigitalWellbeingUsage {
                     }
                 }
                 EVT_KEYGUARD_HIDDEN -> {
+                    val wasAlreadyUnlocked = !isScreenOff && !isKeyguardLocked
                     isScreenOff = false
                     isKeyguardLocked = false
+                    if (wasAlreadyUnlocked && pkgSessionStart.isNotEmpty()) {
+                        reconcileOpenSessionsOnUnpairedWake(ts)
+                    }
                     // Promote any activity resumed just before unlock, anchoring start at unlock instant.
                     promotePendingWakeIfFresh(ts, requireUnlockRaceWindow = true)
                 }
@@ -757,7 +920,7 @@ internal object DigitalWellbeingUsage {
                         openActivity(pkg, actKey, evt.className, ts)
                     } else if (pkgSessionStart.isNotEmpty()) {
                         // User switched to Home launcher or another non-overlay full-screen package.
-                        closeAll(ts)
+                        forceCloseAll(ts)
                     }
                 }
                 EVT_ACTIVITY_PAUSED,
@@ -770,30 +933,20 @@ internal object DigitalWellbeingUsage {
                     }
                     val map = openActivities[pkg] ?: continue
 
-                    // On pre-API 29 or zero-instanceId streams, ignore a delayed ACTIVITY_STOPPED from
-                    // a recreated/rotated previous instance arriving right after a fresh RESUMED of the same class.
-                    if (evt.eventType == EVT_ACTIVITY_STOPPED && evt.instanceId == 0) {
-                        val lastRes = lastResumeByClass[pkg]?.get(evt.className)
-                        if (lastRes != null && (ts - lastRes) in 0L..LEGACY_STOP_AFTER_RESUME_GRACE_MS) {
-                            val currentCount = map[actKey] ?: 0
-                            if (currentCount == 1) {
-                                continue
-                            }
+                    // On pre-API 29 or zero-instanceId streams, ignore a delayed ACTIVITY_STOPPED ONLY
+                    // when a back-to-back duplicate RESUMED of the same class was just observed (rotation),
+                    // NEVER after a single quick-glance open (which must close immediately!).
+                    if (evt.eventType == EVT_ACTIVITY_STOPPED && evt.instanceId == 0 && evt.className.isNotEmpty()) {
+                        val dupTs = duplicateResumeByClass[pkg]?.get(evt.className)
+                        if (dupTs != null && (ts - dupTs) in 0L..LEGACY_STOP_AFTER_RESUME_GRACE_MS) {
+                            duplicateResumeByClass[pkg]?.remove(evt.className)
+                            continue
                         }
                     }
 
-                    val existingCount = map[actKey]
-                    when {
-                        existingCount != null && existingCount > 1 -> {
-                            map[actKey] = existingCount - 1
-                        }
-                        existingCount != null -> {
-                            map.remove(actKey)
-                        }
-                        evt.className.isEmpty() || map.containsKey("") -> {
-                            val blankCount = map[""] ?: 0
-                            if (blankCount > 1) map[""] = blankCount - 1 else map.remove("")
-                        }
+                    val removedResumeTs: Long? = when {
+                        map.containsKey(actKey) -> map.remove(actKey)
+                        evt.className.isEmpty() || map.containsKey("") -> map.remove("")
                         evt.instanceId != 0 -> {
                             // Unmatched instanceId belongs to an older destroyed/recreated instance —
                             // DO NOT close the newly resumed activity instance!
@@ -802,11 +955,24 @@ internal object DigitalWellbeingUsage {
                         evt.eventType == EVT_ACTIVITY_PAUSED && map.size == 1 &&
                             pkgSessionStart[pkg]?.let { ts - it >= 0L } == true -> {
                             // Some legacy OEMs alter alias activity class names between RESUMED and PAUSED.
+                            val onlyTs = map.values.firstOrNull()
+                            map.clear()
+                            onlyTs
+                        }
+                        else -> null
+                    }
+
+                    // If the TOP-MOST (latest resumed) activity of this package just paused/stopped,
+                    // any strictly older entries still in `map` are orphaned activities whose own PAUSED
+                    // event was dropped during in-app navigation — clear them so the app closes cleanly!
+                    if (removedResumeTs != null && map.isNotEmpty()) {
+                        val newestRemaining = map.values.maxOrNull() ?: Long.MIN_VALUE
+                        if (removedResumeTs >= newestRemaining) {
                             map.clear()
                         }
                     }
                     if (map.isEmpty()) {
-                        closePackage(pkg, ts)
+                        closePackage(pkg, ts, isExplicitPause = true)
                     }
                 }
                 EVT_ACTIVITY_DESTROYED -> {
@@ -816,14 +982,14 @@ internal object DigitalWellbeingUsage {
             }
         }
 
-        // Handle any session still active at streamEndMs (e.g. currently open app at `now` or crossing midnight).
+        // Handle any session still active at streamEndMs (e.g. currently open app at `now`).
+        // Always cap unclosed orphan tails to MAX_ORPHAN_OPEN_CARRY_MS beyond `lastAlive` — even for
+        // `selfPackage` or historical ranges (`streamEndMs > rangeEnd`) — so an unclosed overnight
+        // activity can never inflate a day by 8–24 phantom hours.
         if (carryOpenAtRangeEnd && !isScreenOff && !isKeyguardLocked && pkgSessionStart.isNotEmpty()) {
             for ((pkg, start) in pkgSessionStart.entries) {
-                val capEnd = if (pkg == selfPackage || streamEndMs > rangeEnd) {
-                    streamEndMs
-                } else {
-                    minOf(streamEndMs, start + MAX_ORPHAN_OPEN_CARRY_MS)
-                }
+                val lastAlive = pkgLastAlive[pkg] ?: start
+                val capEnd = minOf(streamEndMs, lastAlive + MAX_ORPHAN_OPEN_CARRY_MS)
                 if (capEnd > start) {
                     emitInterval(pkg, start, capEnd)
                 }
@@ -908,7 +1074,15 @@ internal object DigitalWellbeingUsage {
             if (midpoint !in rangeStart until rangeEnd) continue
             val bucketKey = "$pkg|$firstTs|$lastTs"
             if (!seenBuckets.add(bucketKey)) continue
-            val timeMs = stat.totalTimeInForeground.coerceAtLeast(0L)
+            val fgMs = stat.totalTimeInForeground.coerceAtLeast(0L)
+            val rawMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val visMs = stat.totalTimeVisible.coerceAtLeast(0L)
+                if (visMs > 0L) minOf(fgMs, visMs) else fgMs
+            } else {
+                fgMs
+            }
+            val bucketSpan = (lastTs - firstTs).coerceAtLeast(0L)
+            val timeMs = if (bucketSpan > 0L) rawMs.coerceAtMost(bucketSpan) else rawMs
             if (timeMs < MIN_MEANINGFUL_INTERVAL_MS) continue
             aggregated[pkg] = (aggregated[pkg] ?: 0L) + timeMs
         }
@@ -930,6 +1104,13 @@ internal object DigitalWellbeingUsage {
     ): ComputedUsageResult {
         if (rangeEnd <= rangeStart) return ComputedUsageResult(emptyMap(), 0L)
         if (cachedEvents.isEmpty() || earliestEventTs == null) {
+            // On Android 11+ (API 30+), queryEvents() returns null when locked/post-boot.
+            // Never fall back to rolling UTC INTERVAL_DAILY buckets for today or yesterday,
+            // which bleed hours of prior-day usage (especially in non-UTC zones like IST UTC+5:30)
+            // and inflate foreground time with screen-off playback.
+            if (rangeStart >= startOfDayMs(streamEndMs, -1)) {
+                return ComputedUsageResult(emptyMap(), 0L)
+            }
             val bucketMap = queryOlderForegroundByBuckets(manager, trackedPackages, rangeStart, rangeEnd)
             return ComputedUsageResult(
                 perAppMs = bucketMap,

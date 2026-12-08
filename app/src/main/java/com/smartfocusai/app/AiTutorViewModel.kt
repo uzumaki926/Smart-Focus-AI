@@ -1016,6 +1016,29 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteMessageFromChat(chatId: String, messageIndex: Int) {
+        if (loading && activeGenerationChatId == chatId) return
+        val target = chats.firstOrNull { it.id == chatId } ?: return
+        if (messageIndex !in target.messages.indices) return
+        val removedMsg = target.messages[messageIndex]
+        val updatedMsgs = target.messages.toMutableList().apply { removeAt(messageIndex) }
+        val updatedChats = chats.map { c ->
+            if (c.id == chatId) c.copy(messages = updatedMsgs, updatedAt = System.currentTimeMillis()) else c
+        }
+        updateAndPersistChats(updatedChats)
+        val removedPaths = removedMsg.allImagePaths + listOfNotNull(removedMsg.pdfFilePath, removedMsg.slidesFilePath)
+        if (removedPaths.isNotEmpty()) {
+            val stillReferenced = updatedChats.flatMap { c ->
+                c.messages.flatMap { m -> m.allImagePaths + listOfNotNull(m.pdfFilePath, m.slidesFilePath) }
+            }.toSet()
+            viewModelScope.launch(Dispatchers.IO) {
+                removedPaths.filter { it.isNotBlank() && it !in stillReferenced }.forEach { path ->
+                    runCatching { File(path).delete() }
+                }
+            }
+        }
+    }
+
     fun togglePinChat(chatId: String) {
         val updated = chats.map { c ->
             if (c.id == chatId) c.copy(isPinned = !c.isPinned) else c

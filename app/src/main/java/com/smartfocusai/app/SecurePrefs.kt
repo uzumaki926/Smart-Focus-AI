@@ -171,4 +171,27 @@ internal object SecurePrefs {
 
     /** True if any saved API key fell back to non-Keystore encoding (`p0:`) due to an OEM Keystore error. */
     fun isUsingPlaintextFallback(context: Context): Boolean = plaintextFallbackKeyCount(context) > 0
+
+    /**
+     * Clears all stored secrets and deletes the Android Keystore AES-256-GCM key alias.
+     * Used exclusively by the user-confirmed "Delete All Local Data / Reset App" action.
+     */
+    @android.annotation.SuppressLint("ApplySharedPref")
+    fun clearAll(context: Context) {
+        val appCtx = context.applicationContext
+        runCatching {
+            appCtx.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+        synchronized(keyLock) {
+            runCatching {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                if (keyStore.containsAlias(KEY_ALIAS)) {
+                    keyStore.deleteEntry(KEY_ALIAS)
+                }
+            }
+        }
+    }
 }

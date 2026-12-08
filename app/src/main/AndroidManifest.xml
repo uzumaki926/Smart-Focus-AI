@@ -197,6 +197,20 @@
             </intent-filter>
         </receiver>
 
+        <!--
+            Disable bundled Google ML Kit's Firebase/CCT diagnostic telemetry transport backend
+            so on-device Latin & Devanagari OCR makes zero background diagnostic network requests.
+            Queued telemetry records are safely dropped in-memory by transport-runtime without error.
+        -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            android:exported="false">
+            <meta-data
+                android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                android:value="cct"
+                tools:node="remove" />
+        </service>
+
     </application>
 
 </manifest>

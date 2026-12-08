@@ -308,6 +308,28 @@ internal object AiTutorStorage {
      * Crops and/or rotates a saved local image into a brand-new sharp JPEG (giving Vision AI up to
      * 4× pixel density on a specific question like Q3(i) or Q1(iii)) and refreshes its OCR cache.
      */
+    /**
+     * Decodes an image file safely with `inJustDecodeBounds` + power-of-two `inSampleSize` so
+     * ultra-high-resolution camera photos (e.g. 48 MP) never trigger OOM on low-RAM phones.
+     */
+    private fun decodeSampledBitmapFile(path: String, maxDimension: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+        var sample = 1
+        val limit = maxDimension.coerceAtLeast(256)
+        while ((srcW / sample) > limit * 2 || (srcH / sample) > limit * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
+
     fun saveCroppedOrRotatedImage(
         context: Context,
         sourcePath: String,
@@ -321,7 +343,7 @@ internal object AiTutorStorage {
         if (!srcFile.exists() || !srcFile.isFile) {
             throw Exception("Original photo could not be found.")
         }
-        val decoded = BitmapFactory.decodeFile(sourcePath)
+        val decoded = decodeSampledBitmapFile(sourcePath, maxDimension = 3072)
             ?: throw Exception("Could not open photo for cropping.")
         val normDeg = ((rotateDegrees % 360) + 360) % 360
         val rotated = if (normDeg != 0) {
@@ -362,7 +384,7 @@ internal object AiTutorStorage {
         if (len <= 0L) return null
         if (len <= maxBytes) return file.readBytes()
 
-        val bmp = runCatching { BitmapFactory.decodeFile(imagePath) }.getOrNull() ?: return null
+        val bmp = runCatching { decodeSampledBitmapFile(imagePath, maxDimension = 2560) }.getOrNull() ?: return null
         var current = bmp
         return try {
             for (scaleMax in intArrayOf(2048, 1600, 1280)) {

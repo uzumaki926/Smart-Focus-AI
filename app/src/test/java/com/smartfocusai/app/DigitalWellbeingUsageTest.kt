@@ -1,6 +1,7 @@
 package com.smartfocusai.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.Calendar
 
@@ -225,6 +226,186 @@ class DigitalWellbeingUsageTest {
             rangeEnd = now
         )
         assertEquals(30 * m, result.perAppMs["com.youtube"])
+        assertEquals(30 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun duplicateActivityResumedDoesNotStickOpenOvernight() {
+        val m = 60_000L
+        val midnight = 1_700_500_000_000L
+        val now = midnight + 9 * 60 * m
+        val tracked = setOf("com.whatsapp")
+
+        // OEM ROM fires duplicate ACTIVITY_RESUMED for the same activity, followed by a single real PAUSED.
+        val events = listOf(
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 10 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 10 * m + 400L),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 15 * m),
+            // Morning real usage: 65 minutes
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 7 * 60 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 8 * 60 * m + 5 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(70 * m, result.perAppMs["com.whatsapp"])
+        assertEquals(70 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun orphanedEarlierActivityClosesWhenLatestActivityPauses() {
+        val m = 60_000L
+        val midnight = 1_700_600_000_000L
+        val now = midnight + 9 * 60 * m
+        val tracked = setOf("com.whatsapp")
+
+        // ConversationActivity's PAUSED was dropped when user navigated back to HomeActivity.
+        // Pausing HomeActivity (the latest resumed activity) must close WhatsApp instead of leaking 8h.
+        val events = listOf(
+            RawUsageEvent("com.whatsapp", "ConversationActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 5 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 7 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 10 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(5 * m, result.perAppMs["com.whatsapp"])
+        assertEquals(5 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun unpairedMorningScreenInteractiveDiscardsMissedOvernightSleep() {
+        val m = 60_000L
+        val midnight = 1_700_700_000_000L
+        val now = midnight + 9 * 60 * m
+        val tracked = setOf("com.instagram", "com.android.chrome")
+
+        // Instagram left open before midnight; SCREEN_NON_INTERACTIVE was dropped during sleep.
+        // User wakes at 07:00 AM (unpaired SCREEN_INTERACTIVE) and uses Chrome for 1h 10m.
+        val events = listOf(
+            RawUsageEvent("com.instagram", "MainActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight - 20 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_INTERACTIVE, midnight + 7 * 60 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_KEYGUARD_HIDDEN, midnight + 7 * 60 * m),
+            RawUsageEvent("com.android.chrome", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 7 * 60 * m + 5 * m),
+            RawUsageEvent("com.android.chrome", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 8 * 60 * m + 15 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertNull(result.perAppMs["com.instagram"])
+        assertEquals(70 * m, result.perAppMs["com.android.chrome"])
+        assertEquals(70 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun unpairedMorningWakeKeepsConfirmedInteractionTimeBeforeSleep() {
+        val m = 60_000L
+        val midnight = 1_700_750_000_000L
+        val now = midnight + 9 * 60 * m
+        val tracked = setOf("com.youtube")
+
+        // Opened at 00:05, actively interacted until 00:20, then screen-off event dropped until 07:30 wake.
+        val events = listOf(
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 5 * m),
+            RawUsageEvent("com.youtube", "WatchActivity", DigitalWellbeingUsage.EVT_USER_INTERACTION, midnight + 20 * m),
+            RawUsageEvent("", "", DigitalWellbeingUsage.EVT_SCREEN_INTERACTIVE, midnight + 7 * 60 * m + 30 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(15 * m, result.perAppMs["com.youtube"])
+        assertEquals(15 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun quickGlanceActivityStoppedClosesWithoutLeakingOvernight() {
+        val m = 60_000L
+        val midnight = 1_700_800_000_000L
+        val now = midnight + 8 * 60 * m
+        val tracked = setOf("com.whatsapp")
+
+        // Single 1.5s glance with zero instanceId where ROM only delivers ACTIVITY_STOPPED (no PAUSED).
+        val events = listOf(
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 10 * m),
+            RawUsageEvent("com.whatsapp", "HomeActivity", DigitalWellbeingUsage.EVT_ACTIVITY_STOPPED, midnight + 10 * m + 1_500L)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertEquals(1_500L, result.perAppMs["com.whatsapp"])
+        assertEquals(1_500L, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun unclosedOvernightForceCloseByAnotherAppDoesNotBillSevenHours() {
+        val m = 60_000L
+        val midnight = 1_700_900_000_000L
+        val now = midnight + 9 * 60 * m
+        val tracked = setOf("com.instagram", "com.android.chrome")
+
+        // Neither PAUSED nor SCREEN_NON_INTERACTIVE/SCREEN_INTERACTIVE was emitted overnight.
+        // Switching to Chrome 7h later must NOT bill 7 phantom hours to Instagram.
+        val events = listOf(
+            RawUsageEvent("com.instagram", "MainActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 5 * m),
+            RawUsageEvent("com.android.chrome", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 7 * 60 * m + 5 * m),
+            RawUsageEvent("com.android.chrome", "Main", DigitalWellbeingUsage.EVT_ACTIVITY_PAUSED, midnight + 8 * 60 * m + 5 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now
+        )
+        assertNull(result.perAppMs["com.instagram"])
+        assertEquals(60 * m, result.perAppMs["com.android.chrome"])
+        assertEquals(60 * m, result.totalScreenTimeMs)
+    }
+
+    @Test
+    fun staleSelfPackageCarryAtRangeEndIsStrictlyCapped() {
+        val m = 60_000L
+        val midnight = 1_701_000_000_000L
+        val now = midnight + 8 * 60 * m
+        val selfPkg = "com.smartfocusai.app"
+        val tracked = setOf(selfPkg)
+
+        // Smart Focus AI resumed right after midnight with dropped screen-off event; user opens at 08:00 AM.
+        val events = listOf(
+            RawUsageEvent(selfPkg, "MainActivity", DigitalWellbeingUsage.EVT_ACTIVITY_RESUMED, midnight + 5 * m)
+        )
+
+        val result = DigitalWellbeingUsage.computeAccurateUsageFromEvents(
+            events = events,
+            trackedPackages = tracked,
+            rangeStart = midnight,
+            rangeEnd = now,
+            carryOpenAtRangeEnd = true,
+            streamEndMs = now,
+            selfPackage = selfPkg
+        )
+        // Strictly capped to 30m orphan carry instead of 7h 55m phantom screen time!
+        assertEquals(30 * m, result.perAppMs[selfPkg])
         assertEquals(30 * m, result.totalScreenTimeMs)
     }
 }

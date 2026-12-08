@@ -103,7 +103,7 @@ object FocusOverlayLockManager {
         blockedPackage: String = ""
     ) {
         val appCtx = context.applicationContext
-        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+        if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
             hideAll(appCtx)
             return
         }
@@ -170,7 +170,7 @@ object FocusOverlayLockManager {
         snapshot: FocusSessionSnapshot = FocusSessionStore.getSnapshot(context)
     ) {
         val appCtx = context.applicationContext
-        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+        if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
             hideAll(appCtx)
             return
         }
@@ -253,7 +253,7 @@ object FocusOverlayLockManager {
                                 FocusSessionStore.clearAllowedExternalSession()
                                 FocusTimerService.bringFocusTimerToFront(appCtx, "Focus")
                                 val latest = FocusSessionStore.getSnapshot(appCtx)
-                                if (latest.isActive && latest.remainingMs > 0L) {
+                                if (latest.isActive && !latest.isPaused && latest.remainingMs > 0L) {
                                     showFullScreenLock(appCtx, latest)
                                 }
                             }
@@ -280,7 +280,7 @@ object FocusOverlayLockManager {
      */
     fun updateIfVisible(context: Context, snapshot: FocusSessionSnapshot) {
         val appCtx = context.applicationContext
-        if (!snapshot.isActive || snapshot.remainingMs <= 0L) {
+        if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
             if (isFullScreenShowing || isReturnPillShowing) {
                 hideAll(appCtx)
             }

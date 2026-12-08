@@ -888,10 +888,11 @@ internal fun AccessibilityPrivacyView(
             title = "What stays strictly on your device",
             accent = FocusPalette.Cyan,
             bullets = listOf(
-                "Window state package names are checked in memory only during active focus sessions.",
-                "Focus timer history, streaks, routine tasks, generated study diagrams, and usage summaries live locally.",
-                "Offline ML Kit OCR (English & Hindi Devanagari) runs 100% on-device with zero internet.",
-                "Android Cloud Backup is disabled (`allowBackup = false`) and all API keys are encrypted via Android Keystore (AES-256-GCM)."
+                "Window events (`typeWindowStateChanged | typeWindowsChanged`) check foreground package names in memory only during active focus sessions.",
+                "Optional Usage Access powers local screen-time charts (auto-pruned at 90 days) and acts as a local Focus fallback watchdog when needed.",
+                "Focus timer history, streaks, routine tasks, generated study diagrams, and installed launchable app lists stay locally on your phone.",
+                "Bundled ML Kit OCR (English & Hindi Devanagari) runs on-device with its `CctBackendFactory` telemetry transport explicitly disabled in `AndroidManifest.xml`.",
+                "Android Cloud Backup is disabled (`allowBackup = false`) and API keys are encrypted via Android Keystore (AES-256-GCM)."
             )
         )
 
@@ -901,8 +902,8 @@ internal fun AccessibilityPrivacyView(
             bullets = listOf(
                 "AI Tutor is strictly bring-your-own-key (BYOK) — zero hidden keyless relay servers, completely separate from App Shield.",
                 "Only prompts, images, or documents you explicitly send go over HTTPS directly to the provider you connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint).",
-                "Image generation is restricted to ≤720p study-only diagrams & math graphs; 16 core NCERT diagrams & exact math graphs render locally on Canvas.",
-                "Optional Web Search uses Tavily (if you enter a key) or DuckDuckGo Instant Answers."
+                "Image generation is restricted to ≤720p study-only diagrams & math graphs (16 NCERT diagrams & exact math graphs render locally; custom AI diagrams optionally use Cloudflare, Hugging Face, Gemini, OpenRouter, or Pollinations).",
+                "Optional Web/Media Search sends only your query to Tavily (if connected), DuckDuckGo, Wikipedia (EN/HI), Wikimedia Commons, Openverse, or Google News RSS. Every AI reply has a ⋮ → Report / Flag option."
             )
         )
 
