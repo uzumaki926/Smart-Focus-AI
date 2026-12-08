@@ -33,13 +33,16 @@ class FocusBlockActivity : ComponentActivity() {
         const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
     }
 
+    private val blockedPackageState = mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val blockedPkg = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
+        blockedPackageState.value =
+            intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
 
         setContent {
             FocusBlockScreen(
-                blockedPackage = blockedPkg,
+                blockedPackage = blockedPackageState.value,
                 onReturnToFocus = {
                     val returnIntent = Intent(this, MainActivity::class.java).apply {
                         addFlags(
@@ -54,6 +57,16 @@ class FocusBlockActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // The activity is launched with SINGLE_TOP | CLEAR_TOP from the
+        // accessibility service; without updating the state here the screen
+        // kept showing the previously blocked app's label.
+        setIntent(intent)
+        blockedPackageState.value =
+            intent.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
     }
 }
 

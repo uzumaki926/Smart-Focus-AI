@@ -33,31 +33,45 @@ fun saveGuruDocument(
         "document_${System.currentTimeMillis()}_$safeName"
     )
 
-    context.contentResolver.openInputStream(uri).use { input ->
-        if (input == null) {
-            throw Exception("Document खोला नहीं जा सका।")
-        }
+    try {
+        context.contentResolver.openInputStream(uri).use { input ->
+            if (input == null) {
+                throw Exception("Document खोला नहीं जा सका।")
+            }
 
-        file.outputStream().use { output ->
-            val buffer = ByteArray(8192)
-            var total = 0L
+            file.outputStream().use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0L
 
-            while (true) {
-                val count = input.read(buffer)
-                if (count == -1) break
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
 
-                total += count
+                    total += count
 
-                if (total > GURU_MAX_DOCUMENT_SIZE) {
-                    throw Exception("Document 15 MB से बड़ा है।")
+                    if (total > GURU_MAX_DOCUMENT_SIZE) {
+                        throw Exception("Document 15 MB से बड़ा है।")
+                    }
+
+                    output.write(buffer, 0, count)
                 }
-
-                output.write(buffer, 0, count)
             }
         }
+    } catch (e: Throwable) {
+        // Never leave a partial copy behind when copying fails midway
+        // (e.g. the size-limit error), otherwise guru_documents/ fills up.
+        try {
+            file.delete()
+        } catch (_: Exception) {
+        }
+        throw e
     }
 
     if (!file.exists() || file.length() == 0L) {
+        try {
+            file.delete()
+        } catch (_: Exception) {
+        }
         throw Exception("Document खाली है।")
     }
 

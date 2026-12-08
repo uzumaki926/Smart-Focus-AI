@@ -20,6 +20,7 @@ class FocusTimerService : Service() {
     companion object {
         const val ACTION_START = "com.smartfocusai.app.TIMER_START"
         const val ACTION_ADD_TIME = "com.smartfocusai.app.TIMER_ADD"
+        const val ACTION_PAUSE = "com.smartfocusai.app.TIMER_PAUSE"
         const val ACTION_EXIT = "com.smartfocusai.app.TIMER_EXIT"
 
         const val PREFS = "focus_timer_state"
@@ -73,6 +74,22 @@ class FocusTimerService : Service() {
             }
         }
 
+        /**
+         * Stops the countdown without recording the session as "Exited".
+         * Used by the Pause button so pausing no longer pollutes session stats.
+         */
+        fun pauseSession(context: Context) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_PAUSE
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
         private fun recordSession(
             context: Context,
             status: String,
@@ -95,15 +112,21 @@ class FocusTimerService : Service() {
             }
             historyArray.put(entry)
 
-            prefs.edit()
-                .putInt(COMPLETED_SESSIONS, currentCount + 1)
+            val editor = prefs.edit()
                 .putString(SESSION_HISTORY, historyArray.toString())
                 .putBoolean(RUNNING, false)
                 .putLong(END_TIME, 0L)
                 .remove(KEY_SESSION_START)
                 .remove(KEY_PLANNED_SECONDS)
                 .remove(KEY_ADDED_SECONDS)
-                .apply()
+
+            // Only genuinely finished sessions count as "completed";
+            // exited/paused sessions must not inflate the counter.
+            if (status.equals("Completed", ignoreCase = true)) {
+                editor.putInt(COMPLETED_SESSIONS, currentCount + 1)
+            }
+
+            editor.apply()
         }
 
         fun formatSessionLogsForCopy(context: Context): String {
@@ -154,6 +177,15 @@ class FocusTimerService : Service() {
                     minutes = totalMinutes
                 )
 
+                // Mark the accessibility-side session as completed so the Focus
+                // screen can show the completion banner, accrue "today" stats,
+                // and write the local session log. Without this the completion
+                // screen could never appear after a natural finish.
+                AccessibilityHelper.completeFocusSessionState(
+                    context = this@FocusTimerService,
+                    completedMinutes = totalMinutes
+                )
+
                 val manager = getSystemService(NOTIFICATION_SERVICE)
                     as NotificationManager
 
@@ -199,10 +231,25 @@ class FocusTimerService : Service() {
         startId: Int
     ): Int {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val request = intent ?: Intent()
+        val action = request.action
 
-        when (intent?.action) {
+        // startForegroundService() must always be paired with startForeground(),
+        // including for pause/stop actions. Skipping it (as the old code did for
+        // ACTION_EXIT and null intents) can crash Android 12+ devices with
+        // ForegroundServiceDidNotStartInTimeException when the service was not
+        // already running in the foreground.
+        val ongoing = action == ACTION_START || action == ACTION_ADD_TIME
+        val message = when (action) {
+            ACTION_EXIT -> "Stopping focus timer..."
+            ACTION_PAUSE -> "Focus timer paused"
+            else -> "Focus timer is running"
+        }
+        startForeground(NOTIFICATION_ID, buildNotification(message, ongoing))
+
+        when (action) {
             ACTION_START -> {
-                val seconds = intent.getIntExtra("seconds", 60)
+                val seconds = request.getIntExtra("seconds", 60)
                     .coerceAtLeast(1)
                 val now = System.currentTimeMillis()
 
@@ -217,7 +264,7 @@ class FocusTimerService : Service() {
 
             ACTION_ADD_TIME -> {
                 if (prefs.getBoolean(RUNNING, false)) {
-                    val extra = intent.getIntExtra("seconds", 600)
+                    val extra = request.getIntExtra("seconds", 600)
                     val oldEnd = prefs.getLong(END_TIME, 0L)
                     val oldAdded = prefs.getInt(KEY_ADDED_SECONDS, 0)
 
@@ -230,9 +277,27 @@ class FocusTimerService : Service() {
                         .putInt(KEY_ADDED_SECONDS, oldAdded + extra)
                         .apply()
                 } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
+            }
+
+            ACTION_PAUSE -> {
+                // Stop the countdown without recording an "Exited" session.
+                handler.removeCallbacks(timerRunnable)
+                prefs.edit()
+                    .putBoolean(RUNNING, false)
+                    .putLong(END_TIME, 0L)
+                    .apply()
+
+                val manager = getSystemService(NOTIFICATION_SERVICE)
+                    as NotificationManager
+                manager.cancel(NOTIFICATION_ID)
+
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
             }
 
             ACTION_EXIT -> {
@@ -261,15 +326,11 @@ class FocusTimerService : Service() {
             }
 
             else -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
-
-        startForeground(
-            NOTIFICATION_ID,
-            buildNotification("Focus timer is running", true)
-        )
 
         handler.removeCallbacks(timerRunnable)
         handler.post(timerRunnable)

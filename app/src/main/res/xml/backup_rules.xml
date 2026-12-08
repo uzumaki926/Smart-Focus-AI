@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 11 and lower (fullBackupContent).
+    The AI Tutor prefs file holds API keys and chat history, so it must never
+    leave the device through Android Auto Backup / device transfer.
+    Both the with-.xml and without-.xml path variants are listed so the rule
+    matches regardless of how the platform normalizes sharedpref paths.
+-->
+<full-backup-content>
+    <exclude
+        domain="sharedpref"
+        path="smart_focus_ai_tutor" />
+    <exclude
+        domain="sharedpref"
+        path="smart_focus_ai_tutor.xml" />
+</full-backup-content>

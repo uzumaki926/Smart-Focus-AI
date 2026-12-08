@@ -29,12 +29,15 @@ class TimerNotificationReceiver : BroadcastReceiver() {
             Context.NOTIFICATION_SERVICE
         ) as NotificationManager
 
-        val channelId = "focus_timer_channel"
+        // Dedicated reminder channel: sharing "focus_timer_channel" with the
+        // timer service (which creates it as IMPORTANCE_LOW) made the reminder
+        // priority depend on which code ran first on the device.
+        val channelId = "focus_reminder_channel"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "Focus Timer",
+                "Focus Reminder",
                 NotificationManager.IMPORTANCE_HIGH
             )
             manager.createNotificationChannel(channel)
