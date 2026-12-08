@@ -136,8 +136,7 @@ private fun normalizeTabName(raw: String?): String = when (raw) {
 private fun pageIndex(page: String): Int = when (page) {
     "Focus" -> 0
     "Routine" -> 1
-    "Usage" -> 2
-    "AI Tutor" -> 3
+    "AI Tutor" -> 2
     else -> 0
 }
 

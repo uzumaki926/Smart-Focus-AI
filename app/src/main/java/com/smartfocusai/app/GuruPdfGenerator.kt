@@ -50,10 +50,12 @@ object GuruPdfGenerator {
         remoteImages: List<GuruWebImage> = emptyList(),
         sources: List<GuruWebSource> = emptyList()
     ): Result<File> {
+        var partialFile: File? = null
         return try {
             val safeTitle = title.trim().ifBlank { "Smart Focus Study Notes" }.take(80)
-            val fileName = "${sanitizeExportFileName(safeTitle, "Study_Notes")}_${System.currentTimeMillis() % 100000}.pdf"
+            val fileName = "${sanitizeExportFileName(safeTitle, "Study_Notes")}_${java.util.UUID.randomUUID()}.pdf"
             val outFile = File(exportsDir(context), fileName)
+            partialFile = outFile
 
             val doc = PdfDocument()
             val writer = PdfPageWriter(doc, safeTitle)
@@ -112,6 +114,7 @@ object GuruPdfGenerator {
             }
             Result.success(outFile)
         } catch (e: Exception) {
+            partialFile?.let { runCatching { it.delete() } }
             Result.failure(Exception("PDF creation failed: ${e.message ?: "Unknown error"}"))
         }
     }

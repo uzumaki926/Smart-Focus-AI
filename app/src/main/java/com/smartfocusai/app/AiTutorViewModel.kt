@@ -126,9 +126,28 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         else deferredChatErrors[chatId] = message
     }
 
-    private fun launchGeneration(chatId: String, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+    private fun launchGeneration(
+        chatId: String,
+        block: suspend kotlinx.coroutines.CoroutineScope.(TutorGenerationArtifacts) -> Unit
+    ) {
+        val artifacts = TutorGenerationArtifacts()
         // LAZY registration prevents a synchronous completion from leaving a stale job behind.
-        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY, block = block)
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                block(this, artifacts)
+            } finally {
+                // A canceled dispatcher may discard its result after the file was written.
+                // Track inside the dispatcher, then remove only this job's unclaimed files.
+                val referenced = chats.flatMap { chat ->
+                    chat.messages.flatMap { msg ->
+                        msg.allImagePaths + listOfNotNull(msg.pdfFilePath, msg.slidesFilePath)
+                    }
+                }.toSet()
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    artifacts.deleteUnreferenced(referenced)
+                }
+            }
+        }
         generationJobs[chatId] = job
         job.start()
     }
@@ -1531,11 +1550,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val cancelFlag = beginGeneration(targetChatId, initialStage)
 
         if (graphOnly) {
-            launchGeneration(targetChatId) {
+            launchGeneration(targetChatId) { artifacts ->
                 try {
-                    var reply = buildLocalGraphReply(effectiveQuestion, baseMessages) { cancelFlag.get() }
+                    var reply = buildLocalGraphReply(effectiveQuestion, baseMessages, artifacts) { cancelFlag.get() }
                     if ((pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)) && reply.imagePath != null) {
-                        reply = attachGraphPdf(reply, chatTitleHint)
+                        reply = attachGraphPdf(reply, chatTitleHint, artifacts, cancelFlag)
                     }
                     if (cancelFlag.get()) return@launchGeneration
                     val latest = chats.firstOrNull { it.id == targetChatId } ?: return@launchGeneration
@@ -1559,7 +1578,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val dedCfAcc = savedImageCfAccountId
             val keysSnapshot = savedKeys.toMap()
             val chatCfAcc = savedCloudflareAccountId
-            launchGeneration(targetChatId) {
+            launchGeneration(targetChatId) { artifacts ->
                 try {
                     val imgRes = withContext(Dispatchers.IO) {
                         GuruApiImageGenerator.generate(
@@ -1576,7 +1595,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                                 }
                             },
                             isCancelled = { cancelFlag.get() }
-                        )
+                        ).also { result -> result.getOrNull()?.localPath?.let(artifacts::track) }
                     }
                     if (cancelFlag.get()) return@launchGeneration
                     val latestChat = chats.firstOrNull { it.id == targetChatId }
@@ -1631,7 +1650,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (isWholeChatPdf || isPrevAnswerPdf) {
             val snapshotForChat = chat.copy(messages = baseMessages)
             val prevMsg = lastAssistantMsg
-            launchGeneration(targetChatId) {
+            launchGeneration(targetChatId) { artifacts ->
                 try {
                     val pdfOut = withContext(Dispatchers.IO) {
                         val res = if (isWholeChatPdf || prevMsg == null) {
@@ -1653,6 +1672,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         }
                         if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
                         val file = res.getOrThrow()
+                        artifacts.track(file.absolutePath)
+                        if (cancelFlag.get()) return@withContext Result.failure<Pair<File, String>>(Exception("Generation stopped."))
                         val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
                             .getOrDefault("Downloads/SmartFocusAI/${file.name}")
                         Result.success(file to savedWhere)
@@ -1692,7 +1713,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             else -> emptyList()
         }
 
-        launchGeneration(targetChatId) {
+        launchGeneration(targetChatId) { artifacts ->
             try {
                 val outcome = executeEnrichedAiTurn(
                     chatId = targetChatId,
@@ -1715,6 +1736,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     extraWebContext = hiddenWebCtx,
                     activeImagePaths = activeImagePaths,
                     currentTurnHasImages = hasImages,
+                    artifacts = artifacts,
                     cancelFlag = cancelFlag
                 )
                 if (cancelFlag.get()) return@launchGeneration
@@ -2175,6 +2197,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun buildLocalGraphReply(
         question: String,
         history: List<GuruChatMessage>,
+        artifacts: TutorGenerationArtifacts,
         isCancelled: () -> Boolean = { false }
     ): GuruChatMessage {
         val equations = MathExprParser.extractEquationsWithHistory(question, history)
@@ -2188,6 +2211,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val sketch = Regex("""(?i)\b(sketch|hand\s*drawn)\b|स्केच""").containsMatchIn(question)
         val graph = withContext(Dispatchers.Default) {
             val rendered = GuruStudyDiagramRenderer.renderMathGraph(appCtx, equations, "Coordinate graph", sketchStyle = sketch)
+            rendered?.path?.let(artifacts::track)
             if (isCancelled()) {
                 rendered?.path?.let { runCatching { File(it).delete() } }
                 null
@@ -2205,17 +2229,24 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private suspend fun attachGraphPdf(reply: GuruChatMessage, title: String): GuruChatMessage {
+    private suspend fun attachGraphPdf(
+        reply: GuruChatMessage,
+        title: String,
+        artifacts: TutorGenerationArtifacts,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean
+    ): GuruChatMessage {
         val result = withContext(Dispatchers.IO) {
             GuruPdfGenerator.createNotesPdf(
                 context = appCtx,
                 title = title.ifBlank { "Graph" },
                 markdownBody = reply.text,
                 localImagePaths = reply.allImagePaths
-            )
+            ).also { it.getOrNull()?.absolutePath?.let(artifacts::track) }
         }
         val file = result.getOrNull() ?: return reply.copy(text = reply.text + "\n\nPDF could not be created.")
-        withContext(Dispatchers.IO) { GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf") }
+        if (!cancelFlag.get()) {
+            withContext(Dispatchers.IO) { GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf") }
+        }
         return reply.copy(pdfFilePath = file.absolutePath, pdfTitle = file.name)
     }
 
@@ -2240,6 +2271,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         extraWebContext: String = "",
         activeImagePaths: List<String> = emptyList(),
         currentTurnHasImages: Boolean = false,
+        artifacts: TutorGenerationArtifacts,
         cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
     ): Result<Pair<GuruChatMessage, String?>> {
         var webContext = extraWebContext
@@ -2328,7 +2360,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val graphReply = if (GuruIntentRouter.isGraphDrawRequest(userQuestion)) {
-            val candidate = buildLocalGraphReply(userQuestion, conversation.dropLast(1)) { cancelFlag.get() }
+            val candidate = buildLocalGraphReply(userQuestion, conversation.dropLast(1), artifacts) { cancelFlag.get() }
             candidate.takeIf { it.imagePath != null }
         } else null
 
@@ -2338,6 +2370,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 runCatching {
                     val doc = GuruSketchnoteParser.parse(cleanText, titleHint)
                     GuruSketchnoteRenderer.render(appCtx, doc, wantsMindMap) { cancelFlag.get() }
+                        .also(artifacts::trackAll)
                 }.getOrDefault(emptyList())
             }
         } else emptyList()
@@ -2356,13 +2389,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     localImagePaths = visualPaths,
                     remoteImages = finalImages.take(2),
                     sources = webSources
-                )
+                ).also { it.getOrNull()?.absolutePath?.let(artifacts::track) }
             }
             if (pdfRes.isSuccess) {
                 val f = pdfRes.getOrThrow()
                 pdfPath = f.absolutePath
                 pdfTitle = "$t.pdf"
-                withContext(Dispatchers.IO) {
+                if (!cancelFlag.get()) withContext(Dispatchers.IO) {
                     GuruPdfGenerator.saveFileToDownloads(appCtx, f, "application/pdf")
                 }
             }
@@ -2374,11 +2407,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val t = titleHint.ifBlank { "Study Slides" }
             val sRes = withContext(Dispatchers.IO) {
                 GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
+                    .also { it.getOrNull()?.absolutePath?.let(artifacts::track) }
             }
             if (sRes.isSuccess) {
                 val f = sRes.getOrThrow()
                 slidesPath = f.absolutePath
-                withContext(Dispatchers.IO) {
+                if (!cancelFlag.get()) withContext(Dispatchers.IO) {
                     GuruPdfGenerator.saveFileToDownloads(
                         appCtx,
                         f,
@@ -2609,10 +2643,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val cancelFlag = beginGeneration(targetId, initialStage)
 
         if (graphOnly) {
-            launchGeneration(targetId) {
+            launchGeneration(targetId) { artifacts ->
                 try {
-                    var reply = buildLocalGraphReply(lastQuestion, conversation.dropLast(1)) { cancelFlag.get() }
-                    if (wantsPdf && reply.imagePath != null) reply = attachGraphPdf(reply, targetChat.title)
+                    var reply = buildLocalGraphReply(lastQuestion, conversation.dropLast(1), artifacts) { cancelFlag.get() }
+                    if (wantsPdf && reply.imagePath != null) reply = attachGraphPdf(reply, targetChat.title, artifacts, cancelFlag)
                     if (cancelFlag.get()) return@launchGeneration
                     val latest = chats.firstOrNull { it.id == targetId } ?: return@launchGeneration
                     val updated = latest.copy(updatedAt = System.currentTimeMillis(), messages = latest.messages + reply)
@@ -2634,7 +2668,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val dedCfAcc = savedImageCfAccountId
             val keysSnapshot = savedKeys.toMap()
             val chatCfAcc = savedCloudflareAccountId
-            launchGeneration(targetId) {
+            launchGeneration(targetId) { artifacts ->
                 try {
                     val imgRes = withContext(Dispatchers.IO) {
                         GuruApiImageGenerator.generate(
@@ -2651,7 +2685,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                                 }
                             },
                             isCancelled = { cancelFlag.get() }
-                        )
+                        ).also { result -> result.getOrNull()?.localPath?.let(artifacts::track) }
                     }
                     if (cancelFlag.get()) return@launchGeneration
                     val latest = chats.firstOrNull { it.id == targetId }
@@ -2701,7 +2735,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        launchGeneration(targetId) {
+        launchGeneration(targetId) { artifacts ->
             try {
                 val outcome = executeEnrichedAiTurn(
                     chatId = targetId,
@@ -2723,6 +2757,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     wantsSlides = wantsSlides,
                     activeImagePaths = activeImagePaths,
                     currentTurnHasImages = hasImg,
+                    artifacts = artifacts,
                     cancelFlag = cancelFlag
                 )
                 if (cancelFlag.get()) return@launchGeneration

@@ -185,6 +185,26 @@ class StudyWorkflowRegressionTest {
     }
 
     @Test
+    fun cancelledGenerationCleansOnlyItsOwnUnclaimedFiles() {
+        val abandoned = java.io.File.createTempFile("guru_abandoned", ".png")
+        val referenced = java.io.File.createTempFile("guru_referenced", ".pdf")
+        val otherChat = java.io.File.createTempFile("guru_other", ".png")
+        try {
+            val owner = TutorGenerationArtifacts()
+            owner.track(abandoned.absolutePath)
+            owner.track(referenced.absolutePath)
+            owner.deleteUnreferenced(setOf(referenced.absolutePath))
+            assertFalse(abandoned.exists())
+            assertTrue(referenced.exists())
+            assertTrue(otherChat.exists())
+        } finally {
+            abandoned.delete()
+            referenced.delete()
+            otherChat.delete()
+        }
+    }
+
+    @Test
     fun generatedNotesPagesSurviveChatStorageRoundTrip() {
         val paths = (1..12).map { "/private/notes_$it.png" }
         val msg = GuruChatMessage("Visual revision", false, imagePath = paths.first(), imagePaths = paths,
