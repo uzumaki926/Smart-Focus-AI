@@ -1,20 +1,16 @@
 # Smart Focus AI — User Guide
 
-Welcome to **Smart Focus AI**! This guide covers setting up the **Focus Timer & App Shield**, connecting a **free AI API key**, switching between **Auto-Select** and **manual models**, generating **zero-typo study diagrams & math graphs**, and reading **photos/PDFs**.
+Welcome to **Smart Focus AI**! This guide covers setting up the **Focus Timer & Screen Lock**, connecting a **free AI API key**, switching between **Auto-Select** and **manual models**, generating **zero-typo study diagrams & math graphs**, and reading **photos/PDFs**.
 
 ---
 
-## 1. Focus Timer & App Shield
+## 1. Focus Timer & Screen Lock
 
-1. **Choose a Focus Duration:** Pick a preset or custom timer on the Focus Hub screen and choose distracting apps to block during study time.
-2. **Display Over Other Apps:** Granted once so Smart Focus AI can display the calm Focus Lock shield if you accidentally open a blocked app.
-3. **On-Demand Accessibility Shield:**
-   - Smart Focus AI does **not** ask for Accessibility on app launch.
-   - When you tap **Start** on a Focus Timer, if App Shield is off, the setup wizard guides you to enable it.
-   - **Android 13+ Sideloaded APK Tip:** If Android shows *"Restricted setting"*, go to *Android Settings → Apps → Smart Focus AI → ⋮ (top-right menu) → Allow restricted settings*, then return and toggle Accessibility ON.
-4. **Pause & Resume:** Pausing stops blocking immediately. Tapping **Resume** continues your timer directly without redirecting to permission setup.
-5. **Auto-Disable on Recents Swipe:** Swiping Smart Focus AI closed from Android's Recents switcher **automatically turns off** the Accessibility Service (`disableSelf()`) for your privacy and peace of mind. Next time you open the app and tap **Start**, it will ask again.
-6. **Always-Safe Apps:** Your Home screen, keyboard, Phone dialer, SMS, Emergency (`112`), and Android Settings are **never** blocked.
+1. **Choose a Focus Duration:** Pick a preset or custom timer on the Focus Hub screen and start your session.
+2. **Optional Focus Lock:** Allow Display Over Other Apps to show the focus overlay when you leave an active session. You can skip or revoke it in Android Settings.
+3. **Optional Screen Pinning:** Use the screen-pin control and follow Android's instructions to pin or unpin. System behavior and emergency access vary by device.
+4. **Pause & Resume:** Pausing an ordinary session hides the overlay. Strict mode restricts pausing.
+5. This version does not request Accessibility Service or Usage Access and does not track or block individual apps.
 
 ---
 
@@ -47,7 +43,7 @@ Smart Focus AI generates **educational/academic diagrams only** (non-study promp
 ### How to Generate
 Tap the **Study Diagram** chip in AI Tutor or simply type *"Draw a labeled diagram of..."* / *"Plot graph of..."*:
 
-1. **16 Instant Exact NCERT Vector Diagrams (`720×520`, 0% spelling errors — works with ANY connected API key!):**
+1. **16 Instant Exact NCERT Vector Diagrams (`720×520`, 0% spelling errors — uses a connected key when routed through diagram generation):**
    - **Biology:** Stomata (Open & Closed), Plant Cell, Animal Cell, Human Heart, Neuron (Nerve Cell), Nephron, Photosynthesis, Parts of a Flower, Human Respiratory System, Human Digestive System, DNA Double Helix
    - **Chemistry:** Bohr Atomic Structure (**dynamic Z = 1 to 20**, e.g. Hydrogen, Carbon, Oxygen, Sodium, Chlorine, Calcium!)
    - **Physics:** Simple Electric Circuit (with Ammeter & Voltmeter)
@@ -85,6 +81,6 @@ Tap the **Study Diagram** chip in AI Tutor or simply type *"Draw a labeled diagr
 | --- | --- |
 | **Gemini `HTTP 404` / model not found** | Ensure the model chip is set to **★ Auto (Best Free)** or pick `gemini-4-hydrogen` / `gemini-3.8-flash` / `gemini-3.5-flash-lite`. Older `gemini-2.5-flash` & `gemini-2.0-flash` keys return 404. |
 | **Rate limit (`HTTP 429`)** | Keep **Auto** ON so Smart Focus AI jumps to backup models automatically, or add a second free key (e.g. Gemini + OpenRouter + Groq). |
-| **Diagram says API key needed** | Add any free API key in Settings. For custom non-NCERT diagrams, **Cloudflare Workers AI** (`Account ID + Token`, 10K free Neurons/day) or **Gemini** works best. |
-| **Accessibility shows Restricted Setting (Android 13+)** | *Android Settings → Apps → Smart Focus AI → ⋮ → Allow restricted settings*, then re-enable App Shield. |
+| **Diagram says API key needed** | Math graphs can render locally without an AI key. For custom non-NCERT diagrams, **Cloudflare Workers AI** (`Account ID + Token`, 10K free Neurons/day) or **Gemini** works best. |
+| **Focus overlay not visible** | Check Display Over Other Apps in Android Settings; it is optional. |
 | **Want full Privacy Policy / Terms in-app?** | Open **Focus Hub → ⋮ menu → Privacy & Data Safety** or **AI Tutor → ⚙️ Settings → Privacy, Terms & Guide**. |

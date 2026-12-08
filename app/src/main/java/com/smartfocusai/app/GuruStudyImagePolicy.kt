@@ -1229,7 +1229,8 @@ internal sealed class ParsedMathEquation {
         override val displayLabel: String,
         val lhsExpr: String,
         val rhsExpr: String,
-        val suggestedSpan: Double = 8.0
+        val suggestedSpan: Double = 8.0,
+        val inequality: GraphInequality = GraphInequality.NONE
     ) : ParsedMathEquation()
 }
 
@@ -1409,8 +1410,13 @@ internal object MathExprParser {
         val direct = extractEquations(currentPrompt, maxEquations = maxEquations)
         if (direct.isNotEmpty()) return direct
         val backWindow = recentMessages.takeLast(6).asReversed()
-        // Prefer user message equations first (less chance of picking intermediate algebra lines),
-        // then check fenced ```graph blocks or concise equations in recent assistant replies.
+        // Prefer the most recent user equations, then inspect the assistant's graph blocks and text.
+        for (msg in backWindow) {
+            if (msg.isUser && msg.text.trim() != currentPrompt.trim()) {
+                val eqs = extractEquations(msg.text, maxEquations = maxEquations)
+                if (eqs.isNotEmpty()) return eqs
+            }
+        }
         for (msg in backWindow) {
             if (!msg.isUser) {
                 val graphFence = Regex("""```(?:graph|plot)\s*\n([\s\S]*?)```""", RegexOption.IGNORE_CASE)
@@ -1419,12 +1425,6 @@ internal object MathExprParser {
                     val blockEqs = parseGraphCodeBlock(graphFence).equations
                     if (blockEqs.isNotEmpty()) return blockEqs.take(maxEquations)
                 }
-            }
-        }
-        for (msg in backWindow) {
-            if (msg.isUser && msg.text.trim() != currentPrompt.trim()) {
-                val eqs = extractEquations(msg.text, maxEquations = maxEquations)
-                if (eqs.isNotEmpty()) return eqs
             }
         }
         for (msg in backWindow) {
@@ -1511,7 +1511,7 @@ internal object MathExprParser {
     private fun isMathTokenWord(word: String): Boolean {
         val clean = word.trimEnd('.', ',', ';', '?', '!')
         if (clean.isEmpty()) return false
-        if (clean.any { it !in '0'..'9' && it !in 'a'..'z' && it !in 'A'..'Z' && it !in "+-*/^()." }) return false
+        if (clean.any { it !in '0'..'9' && it !in 'a'..'z' && it !in 'A'..'Z' && it !in "+-*/^().±" }) return false
         val idents = Regex("""[a-zA-Z]+""").findAll(clean).map { it.value.lowercase(Locale.US) }.toList()
         if (idents.isEmpty()) return true
         return idents.all { id ->
@@ -1594,7 +1594,7 @@ internal object MathExprParser {
             }
             // Case 4: General implicit curve F(x, y) = 0 (circle, ellipse, hyperbola, etc.)
             val rHint = estimateImplicitSpan(lhs, rhs)
-            return ParsedMathEquation.ImplicitXY("${prettyLabel(lhs)} = ${prettyLabel(rhs)}", lhs, rhs, rHint)
+            return ParsedMathEquation.ImplicitXY("${prettyLabel(lhs)} $sym ${prettyLabel(rhs)}", lhs, rhs, rHint, inequality)
         }
         return null
     }

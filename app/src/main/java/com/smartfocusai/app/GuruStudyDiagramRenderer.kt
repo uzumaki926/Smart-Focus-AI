@@ -95,7 +95,11 @@ internal object GuruStudyDiagramRenderer {
     fun renderMathGraph(
         context: Context,
         equations: List<ParsedMathEquation>,
-        titleHint: String = ""
+        titleHint: String = "",
+        sketchStyle: Boolean = false,
+        xRange: Pair<Double, Double>? = null,
+        yRange: Pair<Double, Double>? = null,
+        cacheOnly: Boolean = false
     ): RenderedBitmapFile? {
         if (equations.isEmpty()) return null
         val w = 720
@@ -103,11 +107,12 @@ internal object GuruStudyDiagramRenderer {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bmp)
-            canvas.drawColor(Color.WHITE)
+            canvas.drawColor(if (sketchStyle) colorSketchPaper else Color.WHITE)
 
             val padL = 56f
             val padR = 26f
-            val padT = 66f
+            // Two legend columns; leave enough room for every equation, never silently drop one.
+            val padT = maxOf(66f, 35f + ((equations.size + 1) / 2) * 21f)
             val padB = 42f
             val plotRect = RectF(padL, padT, w - padR, h - padB)
             val plotW = plotRect.width().toDouble()
@@ -196,6 +201,14 @@ internal object GuruStudyDiagramRenderer {
                 yMax = ceil(yHigh + yPad).coerceAtMost(40.0)
             }
 
+            if (xRange != null && xRange.first.isFinite() && xRange.second.isFinite() &&
+                xRange.second - xRange.first > 1e-6 && xRange.second - xRange.first <= 10_000) {
+                xMin = xRange.first; xMax = xRange.second
+            }
+            if (yRange != null && yRange.first.isFinite() && yRange.second.isFinite() &&
+                yRange.second - yRange.first > 1e-6 && yRange.second - yRange.first <= 10_000) {
+                yMin = yRange.first; yMax = yRange.second
+            }
             fun toPx(x: Double): Float = (plotRect.left + (x - xMin) / (xMax - xMin) * plotW).toFloat()
             fun toPy(y: Double): Float = (plotRect.bottom - (y - yMin) / (yMax - yMin) * plotH).toFloat()
 
@@ -205,11 +218,13 @@ internal object GuruStudyDiagramRenderer {
                 w = w,
                 padT = padT,
                 items = equations.mapIndexed { i, e -> e.displayLabel to curvePalette[i % curvePalette.size] },
-                fallbackTitle = titleHint.ifBlank { "Coordinate Graph" }
+                fallbackTitle = titleHint.ifBlank { "Coordinate Graph" },
+                sketchStyle = sketchStyle
             )
 
             // Draw gridlines & axes with exact tick numbers
-            val xStep = if (usesTrig) PI / 2.0 else niceStep((xMax - xMin) / 10.0)
+            val usePiTicks = usesTrig && xMax - xMin <= 20.0 * PI
+            val xStep = if (usePiTicks) PI / 2.0 else niceStep((xMax - xMin) / 10.0)
             val yStep = niceStep((yMax - yMin) / 8.0)
             drawCartesianGridAndAxes(
                 canvas = canvas,
@@ -217,9 +232,10 @@ internal object GuruStudyDiagramRenderer {
                 xMin = xMin, xMax = xMax,
                 yMin = yMin, yMax = yMax,
                 xStep = xStep, yStep = yStep,
-                usesPiTicks = usesTrig,
+                usesPiTicks = usePiTicks,
                 xLabel = "X", yLabel = "Y",
-                showNumbers = true
+                showNumbers = true,
+                sketchStyle = sketchStyle
             )
 
             // Clip curves to plot area
@@ -231,13 +247,76 @@ internal object GuruStudyDiagramRenderer {
 
             equations.forEachIndexed { idx, eq ->
                 val color = curvePalette[idx % curvePalette.size]
+                val inequality = when (eq) {
+                    is ParsedMathEquation.ExplicitY -> eq.inequality
+                    is ParsedMathEquation.ExplicitX -> eq.inequality
+                    is ParsedMathEquation.ImplicitXY -> eq.inequality
+                }
                 val curvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.color = color
                     style = Paint.Style.STROKE
                     strokeWidth = 3.2f
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
+                    if (inequality.isStrict) pathEffect = DashPathEffect(floatArrayOf(9f, 6f), 0f)
                 }
+                if (inequality != GraphInequality.NONE) {
+                    val shade = Paint().apply { this.color = color; alpha = 28; style = Paint.Style.FILL }
+                    when (eq) {
+                        is ParsedMathEquation.ExplicitY -> {
+                            for (i in 0 until 320) {
+                                val x = xMin + (xMax - xMin) * (i + 0.5) / 320.0
+                                val boundary = MathExprParser.eval(eq.expr, x)
+                                if (!boundary.isFinite()) continue
+                                val py = toPy(boundary.coerceIn(yMin, yMax))
+                                val left = (plotRect.left + i * plotW / 320.0).toFloat()
+                                val right = (plotRect.left + (i + 1) * plotW / 320.0 + 1).toFloat()
+                                if (inequality == GraphInequality.GT || inequality == GraphInequality.GTE) {
+                                    if (boundary <= yMax) canvas.drawRect(left, plotRect.top, right, py, shade)
+                                } else if (boundary >= yMin) {
+                                    canvas.drawRect(left, py, right, plotRect.bottom, shade)
+                                }
+                            }
+                        }
+                        is ParsedMathEquation.ExplicitX -> {
+                            for (i in 0 until 240) {
+                                val y = yMin + (yMax - yMin) * (i + 0.5) / 240.0
+                                val boundary = MathExprParser.eval(eq.expr, 0.0, y)
+                                if (!boundary.isFinite()) continue
+                                val px = toPx(boundary.coerceIn(xMin, xMax))
+                                val top = (plotRect.bottom - (i + 1) * plotH / 240.0).toFloat()
+                                val bottom = (plotRect.bottom - i * plotH / 240.0 + 1).toFloat()
+                                if (inequality == GraphInequality.GT || inequality == GraphInequality.GTE) {
+                                    if (boundary <= xMax) canvas.drawRect(px, top, plotRect.right, bottom, shade)
+                                } else if (boundary >= xMin) {
+                                    canvas.drawRect(plotRect.left, top, px, bottom, shade)
+                                }
+                            }
+                        }
+                        is ParsedMathEquation.ImplicitXY -> {
+                            // Sample only for the fill; the boundary itself is rendered accurately below.
+                            val cols = 100; val rows = 70
+                            for (r in 0 until rows) for (c in 0 until cols) {
+                                val x = xMin + (xMax - xMin) * (c + 0.5) / cols
+                                val y = yMin + (yMax - yMin) * (r + 0.5) / rows
+                                val v = MathExprParser.eval(eq.lhsExpr, x, y) - MathExprParser.eval(eq.rhsExpr, x, y)
+                                if (!v.isFinite()) continue
+                                val inside = when (inequality) {
+                                    GraphInequality.GT, GraphInequality.GTE -> v >= 0.0
+                                    GraphInequality.LT, GraphInequality.LTE -> v <= 0.0
+                                    GraphInequality.NONE -> false
+                                }
+                                if (inside) canvas.drawRect(
+                                    (plotRect.left + c * plotW / cols).toFloat(),
+                                    (plotRect.bottom - (r + 1) * plotH / rows).toFloat(),
+                                    (plotRect.left + (c + 1) * plotW / cols + 1).toFloat(),
+                                    (plotRect.bottom - r * plotH / rows + 1).toFloat(), shade
+                                )
+                            }
+                        }
+                    }
+                }
+                val legendPrefix = GRAPH_CURVE_COLORS[idx % GRAPH_CURVE_COLORS.size].name
                 when (eq) {
                     is ParsedMathEquation.ExplicitY -> {
                         val samples = 640
@@ -290,9 +369,9 @@ internal object GuruStudyDiagramRenderer {
                             }
                         }
                         if (infoParts.isNotEmpty()) {
-                            summaryLines.add("- `${eq.displayLabel}` — ${infoParts.joinToString(" · ")}")
+                            summaryLines.add("- $legendPrefix: `${eq.displayLabel}` — ${infoParts.joinToString(" · ")}")
                         } else {
-                            summaryLines.add("- `${eq.displayLabel}`")
+                            summaryLines.add("- $legendPrefix: `${eq.displayLabel}`")
                         }
                     }
 
@@ -326,7 +405,7 @@ internal object GuruStudyDiagramRenderer {
                         if (xInt.isFinite() && xInt in xMin..xMax && 0.0 in yMin..yMax) {
                             keyPointsToDraw.add(Triple(MathExprParser.snapNearInt(xInt), 0.0, color))
                         }
-                        summaryLines.add("- `${eq.displayLabel}`")
+                        summaryLines.add("- $legendPrefix: `${eq.displayLabel}`")
                     }
 
                     is ParsedMathEquation.ImplicitXY -> {
@@ -383,27 +462,23 @@ internal object GuruStudyDiagramRenderer {
                         if (segPts.isNotEmpty()) {
                             canvas.drawLines(segPts.toFloatArray(), curvePaint)
                         }
-                        summaryLines.add("- `${eq.displayLabel}`")
+                        summaryLines.add("- $legendPrefix: `${eq.displayLabel}`")
                     }
                 }
             }
 
-            // Highlight intersections when 2 explicit curves exist
+            // Mark pairwise intersections of boundary curves; keep the identifying colors in the legend.
             val explicitList = equations.filterIsInstance<ParsedMathEquation.ExplicitY>()
-            if (explicitList.size >= 2 && !usesTrig) {
-                val hits = MathExprParser.findIntersections(explicitList[0].expr, explicitList[1].expr, xMin, xMax)
-                hits.forEach { (ix, iy) ->
-                    if (iy in yMin..yMax) {
-                        keyPointsToDraw.add(Triple(ix, iy, Color.parseColor("#B45309")))
-                    }
-                }
-                if (hits.isNotEmpty()) {
-                    summaryLines.add(
-                        "- Intersection: " + hits.joinToString(", ") {
-                            "`(${MathExprParser.formatNumber(it.first)}, ${MathExprParser.formatNumber(it.second)})`"
-                        }
-                    )
-                }
+            for (i in explicitList.indices) for (j in i + 1 until explicitList.size) {
+                if (explicitList[i].inequality != GraphInequality.NONE ||
+                    explicitList[j].inequality != GraphInequality.NONE) continue
+                val hits = MathExprParser.findIntersections(explicitList[i].expr, explicitList[j].expr, xMin, xMax)
+                    .filter { (_, y) -> y in yMin..yMax }
+                hits.forEach { (ix, iy) -> keyPointsToDraw.add(Triple(ix, iy, Color.parseColor("#B45309"))) }
+                if (hits.isNotEmpty()) summaryLines.add(
+                    "- Intersection (${explicitList[i].displayLabel}; ${explicitList[j].displayLabel}): " +
+                        hits.joinToString(", ") { "`(${MathExprParser.formatNumber(it.first)}, ${MathExprParser.formatNumber(it.second)})`" }
+                )
             }
 
             // Draw clean deduplicated numeric coordinate dots `(x, y)` (zero wordy labels!)
@@ -451,7 +526,11 @@ internal object GuruStudyDiagramRenderer {
             canvas.drawRect(plotRect, borderPaint)
             drawOuterPlateBorder(canvas, w, h)
 
-            val savedPath = savePng(context, bmp, "graph")
+            val savedPath = if (cacheOnly) {
+                val temp = File.createTempFile("graph_", ".png", context.cacheDir)
+                temp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                temp.absolutePath
+            } else savePng(context, bmp, "graph")
             return RenderedBitmapFile(
                 path = savedPath,
                 width = w,
@@ -475,7 +554,7 @@ internal object GuruStudyDiagramRenderer {
 
             val padL = 68f
             val padR = 28f
-            val padT = 66f
+            val padT = maxOf(66f, 35f + ((spec.curves.size + 1) / 2) * 21f)
             val padB = 50f
             val plotRect = RectF(padL, padT, w - padR, h - padB)
             val plotW = plotRect.width().toDouble()
@@ -573,47 +652,31 @@ internal object GuruStudyDiagramRenderer {
         w: Int,
         padT: Float,
         items: List<Pair<String, Int>>,
-        fallbackTitle: String
+        fallbackTitle: String,
+        sketchStyle: Boolean = false
     ) {
-        val hdrPaint = Paint().apply { color = colorHeaderBg; style = Paint.Style.FILL }
+        val hdrPaint = Paint().apply { color = if (sketchStyle) colorSketchHeader else colorHeaderBg; style = Paint.Style.FILL }
         canvas.drawRect(0f, 0f, w.toFloat(), padT - 10f, hdrPaint)
-        val lineP = Paint().apply { color = colorBorder; strokeWidth = 1.2f }
-        canvas.drawLine(0f, padT - 10f, w.toFloat(), padT - 10f, lineP)
-
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = colorInk
-            textSize = 16.5f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawLine(0f, padT - 10f, w.toFloat(), padT - 10f, Paint().apply { color = colorBorder; strokeWidth = 1.2f })
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 13.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val swatch = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 4f; strokeCap = Paint.Cap.ROUND }
-
-        if (items.size == 1) {
-            val (lbl, col) = items[0]
-            swatch.color = col
-            canvas.drawLine(20f, 29f, 40f, 29f, swatch)
-            canvas.drawText(truncateToWidth(lbl, titlePaint, w - 150f), 48f, 35f, titlePaint)
-        } else if (items.size > 1) {
-            var cx = 20f
-            for ((lbl, col) in items) {
-                val shortLbl = truncateToWidth(lbl, legendPaint, (w - 140f) / items.size)
-                val tw = legendPaint.measureText(shortLbl)
-                if (cx + tw + 30f > w - 100f) break
-                swatch.color = col
-                canvas.drawLine(cx, 29f, cx + 16f, 29f, swatch)
-                legendPaint.color = col
-                canvas.drawText(shortLbl, cx + 22f, 34f, legendPaint)
-                cx += tw + 38f
-            }
+        if (items.isEmpty()) {
+            textPaint.color = colorInk
+            canvas.drawText(truncateToWidth(fallbackTitle, textPaint, w - 40f), 20f, 31f, textPaint)
         } else {
-            canvas.drawText(truncateToWidth(fallbackTitle, titlePaint, w - 130f), 20f, 35f, titlePaint)
+            val colWidth = (w - 40f) / 2f
+            items.forEachIndexed { i, (label, color) ->
+                val x = 20f + (i % 2) * colWidth
+                val y = 27f + (i / 2) * 21f
+                swatch.color = color
+                canvas.drawLine(x, y - 4f, x + 16f, y - 4f, swatch)
+                textPaint.color = color
+                canvas.drawText(truncateToWidth(label, textPaint, colWidth - 32f), x + 23f, y, textPaint)
+            }
         }
-
-        // Subtle resolution badge
-        drawPillBadge(canvas, w - 20f, 28f, "GRAPH · 720×540", Color.parseColor("#E0E7FF"), Color.parseColor("#1E40AF"))
     }
 
     private fun drawCartesianGridAndAxes(
@@ -624,15 +687,16 @@ internal object GuruStudyDiagramRenderer {
         xStep: Double, yStep: Double,
         usesPiTicks: Boolean,
         xLabel: String, yLabel: String,
-        showNumbers: Boolean
+        showNumbers: Boolean,
+        sketchStyle: Boolean = false
     ) {
         val plotW = plotRect.width().toDouble()
         val plotH = plotRect.height().toDouble()
         fun toPx(x: Double): Float = (plotRect.left + (x - xMin) / (xMax - xMin) * plotW).toFloat()
         fun toPy(y: Double): Float = (plotRect.bottom - (y - yMin) / (yMax - yMin) * plotH).toFloat()
 
-        val minorP = Paint().apply { color = colorGridMinor; strokeWidth = 1f }
-        val majorP = Paint().apply { color = colorGridMajor; strokeWidth = 1.25f }
+        val minorP = Paint().apply { color = if (sketchStyle) colorSketchGridMinor else colorGridMinor; strokeWidth = 1f }
+        val majorP = Paint().apply { color = if (sketchStyle) colorSketchGridMajor else colorGridMajor; strokeWidth = 1.25f }
 
         // Minor vertical & horizontal gridlines (2x subdivision)
         val xHalf = xStep / 2.0

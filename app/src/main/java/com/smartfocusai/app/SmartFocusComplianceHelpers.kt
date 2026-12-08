@@ -160,6 +160,7 @@ internal object SmartFocusDataReset {
         "smart_focus_preferences",
         "smart_focus_theme_prefs",
         "smart_focus_a11y_lifecycle",
+        GuruMistakeNotebook.PREFS_NAME,
         AiContentFlagLog.PREFS_NAME
     )
 

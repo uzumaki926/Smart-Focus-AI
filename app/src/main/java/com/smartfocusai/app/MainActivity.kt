@@ -709,16 +709,12 @@ fun SmartFocusApp(
                 val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 val resolved = pm.queryIntentActivities(launcherIntent, 0)
                 val seen = HashSet<String>()
-                var restricted = 0
+                val restricted = 0
                 val allowedList = mutableListOf<InstalledApp>()
 
                 for (info in resolved) {
                     val pkg = info.activityInfo?.packageName ?: continue
                     if (pkg == context.packageName || !seen.add(pkg)) continue
-                    if (pkg in defaultRestrictedPackages) {
-                        restricted++
-                        continue
-                    }
                     val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
                     allowedList.add(InstalledApp(name = label, packageName = pkg))
                 }
@@ -1327,7 +1323,7 @@ private fun SplashWelcomeBranding() {
         )
         Spacer(Modifier.height(10.dp))
         StatusBadgePill(
-            label = "Deep Work · App Shield · AI Tutor",
+            label = "Deep Work · Focus Timer · AI Tutor",
             dotColor = FocusPalette.Coral,
             borderColor = FocusPalette.Border,
             backgroundColor = FocusPalette.CardSoft,

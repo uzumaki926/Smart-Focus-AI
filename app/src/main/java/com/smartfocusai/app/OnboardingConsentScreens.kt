@@ -115,8 +115,7 @@ object AppConsentPrefs {
     /**
      * Shows the first-launch Display Over Other Apps permission screen right after the Privacy
      * Policy gate whenever Overlay permission is missing and onboarding has not been dismissed.
-     * Accessibility permission is intentionally NOT requested at startup — it is asked only when
-     * the user taps Start on a Focus Timer (and auto-disables when swiped away from Recents).
+     * Accessibility permission is not requested; the retained legacy parameter is ignored.
      */
     fun shouldShowPermissionsOnboarding(
         prefs: SharedPreferences,
@@ -284,7 +283,7 @@ fun PrivacyPolicyConsentGateScreen(
                         icon = Icons.Default.Lock,
                         accent = FocusPalette.Emerald,
                         titleEn = "1. Local-First & Encrypted Storage",
-                        bodyEn = "Your focus sessions, daily routines, screen-time snapshots, and chat history stay locally on your device. Any API key you add is encrypted with Android Keystore (AES-256-GCM). We do not sell data or run ads.",
+                        bodyEn = "Your focus sessions, daily routines, saved study mistakes, and chat history stay locally on your device. Any API key you add is encrypted with Android Keystore (AES-256-GCM). We do not sell data or run ads.",
                         bodyHi = "आपका फोकस डेटा, रूटीन और चैट हिस्ट्री आपके फ़ोन में ही सुरक्षित रहती है। कोई भी API Key एन्क्रिप्टेड रहती है। हम आपका डेटा बेचते नहीं हैं और कोई विज्ञापन (ads) नहीं है।"
                     )
 
@@ -292,8 +291,8 @@ fun PrivacyPolicyConsentGateScreen(
                         icon = Icons.Default.Security,
                         accent = FocusPalette.Cyan,
                         titleEn = "2. Optional Focus Permissions",
-                        bodyEn = "Accessibility Service and Usage Access are optional. Accessibility detects distracting apps only during an active Focus Session so your study lock works reliably. You can disable it anytime in Android Settings.",
-                        bodyHi = "Accessibility और Usage Access वैकल्पिक हैं। इनका उपयोग केवल सक्रिय Focus Session के दौरान डिस्ट्रैक्टिंग ऐप्स को ब्लॉक करने और स्क्रीन-टाइम दिखाने के लिए होता है।"
+                        bodyEn = "The optional Display Over Other Apps permission can show a focus lock while a timer is active. Android screen pinning is separately controlled by you. The app does not request Accessibility Service or Usage Access and does not track or block individual apps.",
+                        bodyHi = "वैकल्पिक Overlay परमिशन सक्रिय टाइमर के दौरान फ़ोकस लॉक दिखा सकती है। Screen pinning आप स्वयं नियंत्रित करते हैं। ऐप Accessibility Service या Usage Access नहीं माँगता और अलग-अलग ऐप्स ट्रैक या ब्लॉक नहीं करता।"
                     )
 
                     ConsentInfoCard(
@@ -441,7 +440,7 @@ internal fun FullPrivacyPolicyDialog(
                 Column {
                     Text("Smart Focus AI · Info Center", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     Text(
-                        "Effective: December 5, 2026 · Local-First & API-Key-Only",
+                        "Effective: December 8, 2026 · Local-First & API-Key-Only",
                         color = FocusPalette.Cyan,
                         fontSize = 10.5.sp
                     )
@@ -483,7 +482,7 @@ internal fun FullPrivacyPolicyDialog(
                     0 -> {
                         PolicySection(
                             "1. Local-First Data Storage · डेटा आपके फ़ोन में",
-                            "Focus sessions, streaks, routines, screen-time snapshots (up to 90 days / max 270 entries if Usage Access is enabled), AI Tutor chats, redacted local AI content flags, exported PDFs/slides, and ≤720p study diagrams stay privately inside your device's sandboxed storage. Cloud backups are disabled (`allowBackup=false`)."
+                            "Focus sessions, streaks, routines, AI Tutor chats, saved quiz mistakes, redacted local AI content flags, exported PDFs/slides, and ≤720p study diagrams stay privately inside your device's sandboxed storage. Cloud backups are disabled (`allowBackup=false`)."
                         )
                         PolicySection(
                             "2. Encryption & Rare OEM Keystore Fallback",
@@ -499,7 +498,7 @@ internal fun FullPrivacyPolicyDialog(
                         )
                         PolicySection(
                             "5. Offline Photo OCR (ML Kit) & Study Diagrams",
-                            "Bundled Google ML Kit OCR (`16.0.1`, Latin & Hindi Devanagari) extracts text strictly on-device — photos and OCR text never leave your phone. Its Firebase/CCT diagnostic telemetry backend (`CctBackendFactory`) is explicitly disabled in `AndroidManifest.xml` so zero background diagnostic pings are transmitted. 16 NCERT vector diagrams, exact math graphs & physics ray diagrams render locally. For custom AI diagrams (via Cloudflare, Hugging Face, Gemini, OpenRouter, or Pollinations), a text-free 2D image is requested and (if a Vision key is connected) a ≤512px copy is analyzed solely for accurate textbook labels."
+                            "Bundled Google ML Kit OCR (`16.0.1`, Latin & Hindi Devanagari) extracts text on-device. When you send a photo question, the image and/or extracted text may be sent to your selected AI provider. Its Firebase/CCT diagnostic telemetry backend (`CctBackendFactory`) is explicitly disabled in `AndroidManifest.xml` so zero background diagnostic pings are transmitted. 16 NCERT vector diagrams, exact math graphs & physics ray diagrams render locally. For custom AI diagrams (via Cloudflare, Hugging Face, Gemini, OpenRouter, or Pollinations), a text-free 2D image is requested and (if a Vision key is connected) a ≤512px copy is analyzed solely for accurate textbook labels."
                         )
                         PolicySection(
                             "6. Optional Web, Media Search & External Links",
@@ -511,11 +510,11 @@ internal fun FullPrivacyPolicyDialog(
                         )
                         PolicySection(
                             "8. Installed Apps Inventory (Local Only)",
-                            "To build Focus allowlists and screen-time summaries, the app queries launchable app package names/icons (`ACTION_MAIN` / `CATEGORY_LAUNCHER` via `<queries>`). This list stays strictly in local memory/storage and is NEVER transmitted off your device."
+                            "To show available study-app shortcuts, the app queries launchable app package names/icons (`ACTION_MAIN` / `CATEGORY_LAUNCHER` via `<queries>`). This list stays strictly in local memory/storage and is NEVER transmitted off your device."
                         )
                         PolicySection(
                             "9. Data Retention & Manual Backups",
-                            "• Usage reports: auto-pruned after 90 days (max 270 entries).\n• Temp camera captures: auto-cleaned after ~2 hours.\n• Chats, diagrams, routines & keys: kept until you delete them or uninstall.\n• Manual JSON backup (`Export JSON`): excludes all API keys & OAuth tokens, but saved chat/routine text is NOT encrypted — keep exported files safe."
+                            "• Saved quiz mistakes: kept locally until deleted or reset.\n• Temp camera captures: auto-cleaned after ~2 hours.\n• Chats, diagrams, routines & keys: kept until you delete them or uninstall.\n• Manual JSON backup (`Export JSON`): excludes all API keys & OAuth tokens, but saved chat/routine text is NOT encrypted — keep exported files safe."
                         )
                         PolicySection(
                             "10. Children & Privacy Rights (India DPDP 2023/2025, GDPR, CCPA)",
@@ -572,17 +571,14 @@ internal fun FullPrivacyPolicyDialog(
                     }
                     else -> {
                         PolicySection(
-                            "• Accessibility Service (On-Demand + Auto-Off)",
-                            "NOT requested at app launch — asked ONLY when you tap Start on a Focus Timer. Configured with `typeWindowStateChanged | typeWindowsChanged` and `canRetrieveWindowContent = false`: checks ONLY the active foreground package name (zero keylogging, zero password or text reading). Automatically turns itself OFF (`disableSelf()`) when you swipe Smart Focus AI from Recents. Android 13+ sideload tip: App Info → ⋮ → Allow restricted settings."
+                            "• Accessibility & Usage Access (Not Requested)",
+                            "This version does not declare an Accessibility Service or request Usage Access. It does not monitor screen time or block individual apps."
                         )
                         PolicySection(
                             "• Display Over Other Apps (SYSTEM_ALERT_WINDOW)",
                             "Shows your calm Focus Lock Shield screen (or floating return capsule for allowed study apps) while a focus timer is actively running. Paused timers immediately hide all overlays. Never captures screenshots."
                         )
-                        PolicySection(
-                            "• Usage Access (PACKAGE_USAGE_STATS · Optional)",
-                            "Reads Android's local `UsageStatsManager` for TWO on-device features: (1) accurate Daily/Weekly/Monthly screen-time charts (auto-pruned at 90 days), and (2) an active Focus Timer fallback watchdog if the Accessibility Service is temporarily paused/unavailable. Never uploaded."
-                        )
+
                         PolicySection(
                             "• Notifications & Exact Alarms",
                             "`POST_NOTIFICATIONS` & `SCHEDULE_EXACT_ALARM` display the active focus countdown notification, session completion alert, and optional daily/per-task Routine reminders."
@@ -596,8 +592,8 @@ internal fun FullPrivacyPolicyDialog(
                             "Smart Focus AI does NOT request `CAMERA` or `RECORD_AUDIO` permissions directly. Photos, gallery images, and voice dictation use Android's standard system intents/pickers only when you explicitly tap those buttons."
                         )
                         PolicySection(
-                            "• Safe Apps Always Allowed",
-                            "Home screen, keyboard, Phone, SMS, Contacts, Emergency (112), and Android Settings are NEVER blocked."
+                            "• Screen Pinning",
+                            "Android screen pinning is optional and controlled by you. Follow the Android system instructions to unpin if needed; emergency access remains subject to your device settings."
                         )
                     }
                 }
@@ -623,11 +619,9 @@ private fun PolicySection(heading: String, body: String) {
  * Step 2 of 2 (App Launch Onboarding) — Shown immediately after the user accepts the Privacy
  * Policy screen. Requests:
  * 1. **Display over other apps** (`SYSTEM_ALERT_WINDOW`) for the live Focus Timer lock overlay.
- * 2. **Accessibility Service** (`AppBlockerService`) for blocking distracting apps during focus.
  *
  * Refreshes live permission states whenever the user returns from Android Settings (`ON_RESUME`)
- * and via a lightweight background poll while visible. Includes an Android 13+ sideload
- * Restricted Settings hint and a subtle skip option so no user is ever locked out.
+ * and via a lightweight background poll while visible. The overlay can be skipped.
  */
 @Composable
 fun AppPermissionsOnboardingScreen(
@@ -783,7 +777,7 @@ fun AppPermissionsOnboardingScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Allow Display Over Other Apps once. Accessibility permission is NOT asked here — it is only requested when you tap Start on a Focus Timer, and turns OFF automatically when you swipe the app from Recents.",
+                            text = "Display Over Other Apps is optional and shows the Focus Lock overlay during active sessions. You may skip it and change it later in Android Settings.",
                             color = FocusPalette.TextSecondary,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
@@ -792,15 +786,15 @@ fun AppPermissionsOnboardingScreen(
                         )
                     }
 
-                    // Permission 1: Display Over Other Apps (Accessibility is asked only on Timer Start!)
+                    // Optional display-over-other-apps permission
                     PermissionOnboardingCard(
                         stepNumber = "1",
                         icon = Icons.Default.Layers,
                         accent = FocusPalette.Cyan,
                         titleEn = "Display Over Other Apps",
                         titleHi = "अन्य ऐप्स के ऊपर दिखाएँ (Overlay)",
-                        bodyEn = "Keeps the live Focus Timer lock screen above Home, Back & Recents while a focus session is running so distracting apps cannot bypass your timer.",
-                        bodyHi = "फ़ोकस सेशन के दौरान टाइमर स्क्रीन को Home, Back और दूसरे ऐप्स के ऊपर लॉक रखने के लिए ज़रूरी है।",
+                        bodyEn = "Shows the Focus Lock overlay when you leave the timer during an active session. You can skip this permission and manage it later in Android Settings.",
+                        bodyHi = "सक्रिय फ़ोकस सेशन के दौरान टाइमर छोड़ने पर Focus Lock दिखाने के लिए वैकल्पिक अनुमति।",
                         buttonLabel = "Allow Display Over Other Apps",
                         isGranted = hasOverlay,
                         onGrantClick = { AccessibilityHelper.openOverlaySettings(context) }
@@ -824,7 +818,7 @@ fun AppPermissionsOnboardingScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Accessibility Shield is requested only when starting a Focus Timer and auto-disables when you close the app from Recents.\nएक्सेसिबिलिटी परमिशन केवल टाइमर शुरू करते समय माँगी जाएगी।",
+                            text = "No Accessibility Service or Usage Access is requested.\nAccessibility Service या Usage Access नहीं माँगा जाता।",
                             color = FocusPalette.TextMuted,
                             fontSize = 11.sp,
                             lineHeight = 15.5.sp

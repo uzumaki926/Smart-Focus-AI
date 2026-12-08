@@ -342,12 +342,6 @@ internal fun FocusHubPage(
     val presetDurations = listOf(5, 15, 25, 30, 45, 60, 90, 120)
 
     val selectedSlotPackages = slots.mapNotNull { it.firstOrNull() }.distinct()
-    val totalLauncherAppsCount = installedApps.size + restrictedInstalledCount
-    val blockedEstimatedCount = if (selectedBlockMode == FocusBlockMode.DEEP_LOCK) {
-        totalLauncherAppsCount
-    } else {
-        (totalLauncherAppsCount - selectedSlotPackages.size).coerceAtLeast(0)
-    }
 
     fun navigateTo(target: FocusSubScreen) {
         if (target != subScreen) {
@@ -356,7 +350,7 @@ internal fun FocusHubPage(
         }
     }
 
-    fun startFocusSession(withBlocking: Boolean = false) {
+    fun startFocusSession() {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         AccessibilityHelper.invalidateAllowlistCache()
         snapshot = FocusSessionStore.startSession(
@@ -366,7 +360,8 @@ internal fun FocusHubPage(
             blockMode = selectedBlockMode,
             strictMode = strictMode,
             blockingEnabled = false,
-            blockedAppsCount = 0
+            blockedAppsCount = 0,
+            screenLockEnabled = true
         )
         FocusTimerService.start(context)
         pendingStartAfterPermission = false
@@ -376,7 +371,7 @@ internal fun FocusHubPage(
 
     fun requestStartFocus() {
         // Accessibility Service & App Blocking removed: Screen Pinning + Lock Overlay lock navigation directly.
-        startFocusSession(withBlocking = false)
+        startFocusSession()
     }
 
     fun syncFromStore() {
@@ -462,7 +457,7 @@ internal fun FocusHubPage(
             val summary = completionSummary ?: FocusCompletionSummary(
                 minutes = selectedMinutes,
                 label = selectedLabel,
-                blockedAppsCount = blockedEstimatedCount,
+                blockedAppsCount = 0,
                 blockedAttempts = 0,
                 strictMode = strictMode,
                 todayFocusSeconds = snapshot.todayFocusSeconds,
@@ -526,7 +521,7 @@ internal fun FocusHubPage(
         .roundToInt()
         .coerceIn(0, 999)
 
-    val isDeepLock = selectedBlockMode == FocusBlockMode.DEEP_LOCK
+    val isDeepLock = false // Legacy block modes are not used by the current screen-lock flow.
 
     val lockPillLabel = if (overlayEnabled) "Screen Lock" else "Overlay Off"
     val lockPillColor = if (overlayEnabled) FocusPaper.Emerald else FocusPaper.Amber
@@ -667,7 +662,7 @@ internal fun FocusHubPage(
                     ) {
                         Icon(Icons.Default.Info, contentDescription = null, tint = FocusPaper.Amber, modifier = Modifier.size(16.dp))
                         Text(
-                            text = "Back is locked. Tap here (1 tap) to allow Screen Lock Overlay so Home & Recents stay blocked too.",
+                            text = "Tap here to allow the optional Focus Lock overlay when you leave the timer.",
                             color = FocusPalette.Amber,
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
@@ -719,7 +714,7 @@ internal fun FocusHubPage(
                     Text(
                         text = when {
                             isPaused -> "Tap Resume below whenever you’re ready to jump back in."
-                            isScreenPinned -> "Screen pinned · Back, Home & Recents are locked until 00:00."
+                            isScreenPinned -> "Screen pinned · use Android’s unpin gesture if needed."
                             overlayEnabled -> "Screen Lock active · Stay focused until the timer finishes."
                             else -> "Stay in the zone. Amazing things happen when you focus."
                         },
@@ -942,7 +937,7 @@ internal fun FocusHubPage(
                         } else {
                             Toast.makeText(
                                 context,
-                                "Screen Lock Overlay is active (Back, Home & Recents locked). Tap Pin Lock for hardware button pinning.",
+                                "Screen Lock Overlay is active. Tap Pin Lock for optional Android screen pinning.",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
@@ -1454,42 +1449,17 @@ internal fun FocusHubPage(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(FocusPaper.WhiteCard)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                FocusBlockMode.entries.forEach { mode ->
-                    val isSel = selectedBlockMode == mode
-                    val isModeDeep = mode == FocusBlockMode.DEEP_LOCK
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (isSel) (if (FocusPalette.isDarkMode) FocusPaper.Coral else FocusPaper.Ink) else Color.Transparent)
-                            .clickable {
-                                selectedBlockMode = mode
-                                FocusSessionStore.savePreferencesSelection(
-                                    context, selectedMinutes, selectedLabel, mode, strictMode
-                                )
-                            }
-                            .padding(vertical = 9.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isModeDeep) "Deep Lock · 0 apps" else "Study Slots · ${selectedSlotPackages.size}",
-                            color = if (isSel) Color.White else FocusPaper.TextSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            Text(
+                "Focus Lock & Strict Mode",
+                color = FocusPaper.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "App-specific blocking is not used. The optional overlay helps you stay on the timer.",
+                color = FocusPaper.TextMuted,
+                fontSize = 11.sp
+            )
 
             Row(
                 modifier = Modifier
@@ -1569,8 +1539,8 @@ internal fun FocusHubPage(
                 modifier = Modifier.weight(1f)
             )
             FocusStatMiniCard(
-                title = "Shielded",
-                value = "${snapshot.todayBlockedAttempts}",
+                title = "Today",
+                value = formatEditorialDuration(snapshot.todayFocusSeconds / 60),
                 accent = FocusPaper.Violet,
                 modifier = Modifier.weight(1f)
             )
@@ -2415,7 +2385,7 @@ private fun FocusAppsAndEssentialsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "ESSENTIALS · ALWAYS OPEN",
+                text = "ESSENTIAL SHORTCUTS",
                 color = FocusPaper.TextSecondary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -2489,7 +2459,7 @@ private fun FocusAppsAndEssentialsCard(
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "Allowed Study Slots ($selectedSlotCount/6)",
+                text = "Study Shortcuts ($selectedSlotCount/6)",
                 color = FocusPaper.TextPrimary,
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.ExtraBold
@@ -2872,7 +2842,7 @@ internal fun FocusAppPickerDialog(
         containerColor = FocusPaper.WhiteCard,
         title = {
             Text(
-                text = "Allowed App · Slot ${slotIndex + 1}",
+                text = "Study Shortcut · Slot ${slotIndex + 1}",
                 color = FocusPaper.TextPrimary,
                 fontWeight = FontWeight.ExtraBold
             )
@@ -2931,15 +2901,6 @@ internal fun FocusAppPickerDialog(
                         cursorColor = FocusPaper.Coral
                     )
                 )
-
-                if (restrictedInstalledCount > 0) {
-                    Text(
-                        text = "$restrictedInstalledCount social/video app${if (restrictedInstalledCount == 1) "" else "s"} (e.g. YouTube, Instagram, Facebook, TikTok, Snapchat, X) stay shielded during focus and are omitted here.",
-                        color = FocusPaper.TextMuted,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp
-                    )
-                }
 
                 if (installedApps.isEmpty()) {
                     Text("Loading installed apps...", color = FocusPaper.TextSecondary, fontSize = 13.sp)
@@ -3067,12 +3028,6 @@ private fun FocusCompletionView(
             ) {
                 CompletionStatRow("Completed Duration", "${summary.minutes} min", FocusPaper.Coral)
                 CompletionStatRow("Subject", summary.label, FocusPaper.TextPrimary)
-                CompletionStatRow(
-                    "Distractions Shielded",
-                    "${summary.blockedAttempts} attempt${if (summary.blockedAttempts == 1) "" else "s"}",
-                    FocusPaper.Emerald
-                )
-                CompletionStatRow("Apps Kept Blocked", "${summary.blockedAppsCount} apps", FocusPaper.TextSecondary)
                 HorizontalDivider(color = FocusPaper.SandDeep)
                 CompletionStatRow(
                     "Today’s Total Focus",
@@ -3242,7 +3197,7 @@ private fun FocusHistoryView(
         ) {
             FocusStatMiniCard("Best Streak", "${snapshot.bestStreakDays}d", FocusPaper.Coral, Modifier.weight(1f))
             FocusStatMiniCard("Completed", "${snapshot.totalCompletedSessions}", FocusPaper.TextPrimary, Modifier.weight(1f))
-            FocusStatMiniCard("Shielded", "${snapshot.totalBlockedAttempts}", FocusPaper.Violet, Modifier.weight(1f))
+            FocusStatMiniCard("Today", formatEditorialDuration(snapshot.todayFocusSeconds / 60), FocusPaper.Violet, Modifier.weight(1f))
         }
 
         WeeklyStudyReportCard(
@@ -3272,7 +3227,7 @@ private fun FocusHistoryView(
                 }
                 Text("No sessions logged yet", color = FocusPaper.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(
-                    text = "Finish a focus block to track your streak, weekly chart, and shielded distractions.",
+                    text = "Finish a focus session to track your streak and weekly chart.",
                     color = FocusPaper.TextMuted,
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center
@@ -3322,7 +3277,6 @@ private fun FocusHistoryView(
                             Text(
                                 text = buildString {
                                     append(rec.status)
-                                    if (rec.blockedAttempts > 0) append(" · ${rec.blockedAttempts} shielded")
                                     append(" · ${formatRelativeTimestamp(rec.timestamp)}")
                                 },
                                 color = FocusPaper.TextMuted,

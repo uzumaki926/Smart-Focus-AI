@@ -9,8 +9,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -52,8 +50,6 @@ class FocusTimerService : Service() {
         var isServiceRunning: Boolean = false
             private set
 
-        @Volatile
-        private var watchdogResetNonce: Long = 0L
 
         /**
          * Wipes stale cached foreground-package state (e.g. Home launcher or a previously blocked
@@ -62,7 +58,6 @@ class FocusTimerService : Service() {
          * the target app is cold-starting.
          */
         fun notifyAllowedAppLaunching(packageName: String? = null) {
-            watchdogResetNonce = System.nanoTime()
             if (!packageName.isNullOrBlank()) {
                 AccessibilityHelper.invalidateAllowlistCache()
             }
@@ -385,13 +380,7 @@ class FocusTimerService : Service() {
     @Volatile
     private var isDestroyed = false
     private var inForeground = false
-    private var lastWatchdogPkg: String? = null
-    private var lastWatchdogActionRt: Long = 0L
-    private var lastKnownForegroundPkg: String = ""
-    private var lastKnownForegroundCls: String = ""
-    private var lastUsageScanWallMs: Long = 0L
     private var lastWidgetMinuteBucket: Int = -1
-    private var lastHandledWatchdogResetNonce: Long = 0L
 
     private fun runOnMain(action: () -> Unit) {
         if (isDestroyed) return
@@ -411,9 +400,10 @@ class FocusTimerService : Service() {
         true
     }
 
-    /** Runs on [watchdogThread] so [UsageStatsManager.queryEvents] binder IPC never stalls the main thread. */
+    /** Runs the optional screen-lock overlay guard on the watchdog thread. */
     private fun enforceForegroundWatchdog(snapshot: FocusSessionSnapshot) {
-        if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
+        if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L ||
+            !FocusSessionStore.isFocusScreenLocked(this)) {
             runOnMain { FocusOverlayLockManager.hideAll(this) }
             return
         }
@@ -544,8 +534,6 @@ class FocusTimerService : Service() {
                 scheduleCompletionAlarm(this, snapshot.remainingMs)
                 lastWidgetMinuteBucket = ((snapshot.remainingMs + 59_999L) / 60_000L).toInt()
                 SmartFocusWidgetProvider.refreshAll(this)
-                lastUsageScanWallMs = 0L
-                lastWatchdogPkg = null
                 handler.removeCallbacks(timerRunnable)
                 cancelWatchdog()
                 handler.postDelayed(timerRunnable, 1000L)

@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -359,12 +360,16 @@ internal fun InteractiveStudyDeckDialog(
     sourceMarkdown: String,
     topicHint: String,
     onDismiss: () -> Unit,
-    onAskAiForQuiz: (String) -> Unit
+    onAskAiForQuiz: (String) -> Unit,
+    initialTab: String? = null
 ) {
+    val context = LocalContext.current
+    val notebookPrefs = remember(context) { GuruMistakeNotebook.prefs(context) }
+    var mistakes by remember { mutableStateOf(GuruMistakeNotebook.load(notebookPrefs)) }
     val mcqs = remember(sourceMarkdown) { GuruStudyDeckParser.parseMcqs(sourceMarkdown) }
     val cards = remember(sourceMarkdown) { GuruStudyDeckParser.parseFlashcards(sourceMarkdown) }
     var activeTab by remember(mcqs, cards) {
-        mutableStateOf(if (mcqs.isNotEmpty()) "quiz" else "cards")
+        mutableStateOf(initialTab ?: if (mcqs.isNotEmpty()) "quiz" else "cards")
     }
 
     Dialog(
@@ -430,10 +435,16 @@ internal fun InteractiveStudyDeckDialog(
                         onClick = { activeTab = "cards" }
                     )
                     StudyDeckTabPill(
-                        label = "MCQ Quiz (${mcqs.size})",
+                        label = "MCQ (${mcqs.size})",
                         selected = activeTab == "quiz",
                         modifier = Modifier.weight(1f),
                         onClick = { activeTab = "quiz" }
+                    )
+                    StudyDeckTabPill(
+                        label = "Mistakes (${mistakes.size})",
+                        selected = activeTab == "mistakes",
+                        modifier = Modifier.weight(1f),
+                        onClick = { mistakes = GuruMistakeNotebook.load(notebookPrefs); activeTab = "mistakes" }
                     )
                 }
 
@@ -456,6 +467,19 @@ internal fun InteractiveStudyDeckDialog(
                         } else {
                             FlashcardDeckBody(cards = cards)
                         }
+                    } else if (activeTab == "mistakes") {
+                        MistakeNotebookBody(
+                            entries = mistakes,
+                            onReview = { id -> GuruMistakeNotebook.markReviewed(notebookPrefs, id); mistakes = GuruMistakeNotebook.load(notebookPrefs) },
+                            onMaster = { id, mastered -> GuruMistakeNotebook.setMastered(notebookPrefs, id, mastered); mistakes = GuruMistakeNotebook.load(notebookPrefs) },
+                            onDelete = { id -> GuruMistakeNotebook.delete(notebookPrefs, id); mistakes = GuruMistakeNotebook.load(notebookPrefs) },
+                            onIncorrect = { mistake, picked ->
+                                GuruMistakeNotebook.recordWrong(
+                                    notebookPrefs, mistake.topic,
+                                    GuruMcqItem(mistake.question, mistake.options, mistake.correctIndex, mistake.explanation), picked
+                                )
+                            }
+                        )
                     } else {
                         if (mcqs.isEmpty()) {
                             EmptyDeckNotice(
@@ -467,7 +491,10 @@ internal fun InteractiveStudyDeckDialog(
                                 }
                             )
                         } else {
-                            McqQuizBody(mcqs = mcqs)
+                            McqQuizBody(mcqs = mcqs, onIncorrect = { _, item, picked ->
+                                GuruMistakeNotebook.recordWrong(notebookPrefs, topicHint, item, picked)
+                                mistakes = GuruMistakeNotebook.load(notebookPrefs)
+                            })
                         }
                     }
                 }
@@ -544,12 +571,15 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
     var index by remember(cards) { mutableIntStateOf(0) }
     var flipped by remember(cards) { mutableStateOf(false) }
     val mastered = remember(cards) { mutableStateMapOf<Int, Boolean>() }
-    val safeIdx = index.coerceIn(0, cards.lastIndex)
-    val card = cards[safeIdx]
+    var retryQueue by remember(cards) { mutableStateOf<List<Int>?>(null) }
+    val order = retryQueue ?: cards.indices.toList()
+    val safeIdx = index.coerceIn(0, order.lastIndex)
+    val originalIdx = order[safeIdx]
+    val card = cards[originalIdx]
     val masteredCount = mastered.values.count { it }
 
     LinearProgressIndicator(
-        progress = { (safeIdx + 1).toFloat() / cards.size.toFloat() },
+        progress = { (safeIdx + 1).toFloat() / order.size.toFloat() },
         color = FocusPalette.Coral,
         trackColor = FocusPalette.Surface,
         modifier = Modifier
@@ -562,7 +592,7 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text("Card ${safeIdx + 1} of ${cards.size}", color = FocusPalette.TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+        Text("${if (retryQueue != null) "Retry" else "Card"} ${safeIdx + 1} of ${order.size}", color = FocusPalette.TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         Text("Mastered: $masteredCount / ${cards.size}", color = FocusPalette.Emerald, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
     }
 
@@ -612,20 +642,20 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
     ) {
         OutlinedButton(
             onClick = {
-                mastered[safeIdx] = false
+                mastered[originalIdx] = false
                 flipped = false
-                index = (safeIdx + 1) % cards.size
+                index = (safeIdx + 1) % order.size
             },
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Text("Review Again", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = FocusPalette.TextSecondary)
+            Text("Missed It", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = FocusPalette.TextSecondary)
         }
         Button(
             onClick = {
-                mastered[safeIdx] = true
+                mastered[originalIdx] = true
                 flipped = false
-                index = (safeIdx + 1) % cards.size
+                index = (safeIdx + 1) % order.size
             },
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = FocusPalette.Coral, contentColor = Color.White),
@@ -633,7 +663,19 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
         ) {
             Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Got It!", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Got It ✓", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+
+    val missedIndices = mastered.filterValues { !it }.keys.sorted()
+    if (missedIndices.isNotEmpty() || retryQueue != null) {
+        OutlinedButton(onClick = {
+            retryQueue = if (retryQueue == null) missedIndices else null
+            index = 0
+            flipped = false
+        }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (retryQueue == null) "Retry Missed (${missedIndices.size})" else "All Cards",
+                color = FocusPalette.Coral, fontSize = 12.sp)
         }
     }
 
@@ -644,7 +686,7 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
         OutlinedButton(
             onClick = {
                 flipped = false
-                index = if (safeIdx > 0) safeIdx - 1 else cards.lastIndex
+                index = if (safeIdx > 0) safeIdx - 1 else order.lastIndex
             },
             shape = RoundedCornerShape(10.dp)
         ) {
@@ -653,7 +695,7 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
         OutlinedButton(
             onClick = {
                 flipped = false
-                index = (safeIdx + 1) % cards.size
+                index = (safeIdx + 1) % order.size
             },
             shape = RoundedCornerShape(10.dp)
         ) {
@@ -663,7 +705,7 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
 }
 
 @Composable
-private fun McqQuizBody(mcqs: List<GuruMcqItem>) {
+private fun McqQuizBody(mcqs: List<GuruMcqItem>, onIncorrect: (Int, GuruMcqItem, Int) -> Unit = { _, _, _ -> }) {
     val selected = remember(mcqs) { mutableStateMapOf<Int, Int>() }
     val gradableCount = mcqs.count { it.correctIndex >= 0 }
     val score = mcqs.indices.count { i ->
@@ -750,7 +792,10 @@ private fun McqQuizBody(mcqs: List<GuruMcqItem>) {
                         border = BorderStroke(1.dp, border),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = picked == null) { selected[qIdx] = oIdx }
+                            .clickable(enabled = picked == null) {
+                                selected[qIdx] = oIdx
+                                if (item.correctIndex in item.options.indices && oIdx != item.correctIndex) onIncorrect(qIdx, item, oIdx)
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -781,6 +826,57 @@ private fun McqQuizBody(mcqs: List<GuruMcqItem>) {
                         lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 2.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun MistakeNotebookBody(
+    entries: List<GuruMistake>,
+    onReview: (String) -> Unit,
+    onMaster: (String, Boolean) -> Unit,
+    onDelete: (String) -> Unit,
+    onIncorrect: (GuruMistake, Int) -> Unit
+) {
+    var practicing by remember { mutableStateOf(false) }
+    if (entries.isEmpty()) {
+        Text("Wrong MCQ answers will appear here on this device. Nothing is uploaded by the notebook.",
+            color = FocusPalette.TextMuted, fontSize = 13.sp, lineHeight = 19.sp)
+        return
+    }
+    val unmastered = entries.filterNot { it.mastered }
+    OutlinedButton(onClick = { practicing = !practicing }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (practicing) "Back to notebook" else "Practice unmastered (${unmastered.size})", color = FocusPalette.Coral)
+    }
+    if (practicing) {
+        if (unmastered.isEmpty()) Text("No unmastered mistakes yet.", color = FocusPalette.TextMuted, fontSize = 12.sp)
+        else McqQuizBody(
+            unmastered.map { GuruMcqItem(it.question, it.options, it.correctIndex, it.explanation) },
+            onIncorrect = { index, _, picked -> onIncorrect(unmastered[index], picked) }
+        )
+        return
+    }
+    val now = System.currentTimeMillis()
+    entries.forEach { item ->
+        Surface(color = FocusPalette.Surface, shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, FocusPalette.Border), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(item.question, color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                if (item.topic.isNotBlank()) Text(item.topic, color = FocusPalette.TextMuted, fontSize = 10.5.sp, maxLines = 1)
+                Text("Answer: ${item.options[item.correctIndex]}", color = FocusPalette.Emerald, fontSize = 12.sp)
+                if (item.explanation.isNotBlank()) Text(item.explanation, color = FocusPalette.TextSecondary, fontSize = 12.sp)
+                val due = if (item.mastered) "Mastered" else if (item.nextReviewAt <= now) "Due for review" else "Review scheduled"
+                Text("$due · missed ${item.missedCount} time(s)", color = FocusPalette.TextMuted, fontSize = 10.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("Reviewed", color = FocusPalette.Coral, fontSize = 11.sp,
+                        modifier = Modifier.clickable { onReview(item.id) }.padding(5.dp))
+                    Text(if (item.mastered) "Unmark" else "Mastered", color = FocusPalette.Emerald, fontSize = 11.sp,
+                        modifier = Modifier.clickable { onMaster(item.id, !item.mastered) }.padding(5.dp))
+                    Text("Delete", color = FocusPalette.Rose, fontSize = 11.sp,
+                        modifier = Modifier.clickable { onDelete(item.id) }.padding(5.dp))
                 }
             }
         }

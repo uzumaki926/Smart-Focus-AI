@@ -64,7 +64,7 @@ object GuruPdfGenerator {
                 writer.drawBlocks(blocks)
 
                 // Embed any local attached images
-                localImagePaths.take(3).forEach { path ->
+                localImagePaths.take(12).forEach { path ->
                     val bmp = AiTutorStorage.decodeThumbnail(path, 1000)
                     if (bmp != null) {
                         try {
@@ -132,7 +132,7 @@ object GuruPdfGenerator {
             }
             sb.append(msg.text.trim())
             msg.allImagePaths.forEach { p ->
-                if (localImgs.size < 6) localImgs.add(p)
+                if (localImgs.size < 12) localImgs.add(p)
             }
             msg.webImages.forEach { if (webImgs.size < 2) webImgs.add(it) }
             msg.webSources.forEach { if (seenSrc.add(it.url)) allSources.add(it) }
