@@ -857,6 +857,7 @@ fun AiTutorPage(
                     onClick = {
                         wiping = true
                         uiScope.launch {
+                            vm.prepareForDataReset()
                             withContext(Dispatchers.IO) {
                                 SmartFocusDataReset.wipeAllLocalData(context)
                             }

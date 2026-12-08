@@ -101,6 +101,14 @@ internal object GuruSketchnoteRenderer {
         return lines
     }
 
+    private fun ellipsize(line: String, paint: Paint, maxWidth: Float): String {
+        var result = line
+        while (result.isNotEmpty() && paint.measureText("$result…") > maxWidth) {
+            result = result.dropLast(if (result.length > 1 && Character.isLowSurrogate(result.last())) 2 else 1)
+        }
+        return "$result…"
+    }
+
     private fun save(context: Context, bitmap: Bitmap): String {
         val dir = File(context.filesDir, "guru_ai_images").apply { mkdirs() }
         val file = File(dir, "notes_${UUID.randomUUID()}.png")
@@ -114,12 +122,28 @@ internal object GuruSketchnoteRenderer {
     }
 
     /** Return up to 12 pages; original full text remains visible/exportable in the chat. */
-    fun render(context: Context, document: SketchNoteDocument, mindMap: Boolean): List<String> {
+    fun render(
+        context: Context,
+        document: SketchNoteDocument,
+        mindMap: Boolean,
+        isCancelled: () -> Boolean = { false }
+    ): List<String> {
         if (document.sections.isEmpty()) return emptyList()
-        return if (mindMap) renderMindMaps(context, document) else renderNotes(context, document)
+        val saved = mutableListOf<String>()
+        return try {
+            val paths = if (mindMap) renderMindMaps(context, document, saved, isCancelled)
+                else renderNotes(context, document, saved, isCancelled)
+            if (isCancelled()) throw java.util.concurrent.CancellationException()
+            paths
+        } catch (e: Exception) {
+            saved.forEach { runCatching { File(it).delete() } }
+            if (e is java.util.concurrent.CancellationException) emptyList() else throw e
+        }
     }
 
-    private fun renderNotes(context: Context, doc: SketchNoteDocument): List<String> {
+    private fun renderNotes(
+        context: Context, doc: SketchNoteDocument, saved: MutableList<String>, isCancelled: () -> Boolean
+    ): List<String> {
         val body = text(17f, Color.rgb(31, 41, 55))
         val cards = mutableListOf<Card>()
         for (section in doc.sections) {
@@ -130,12 +154,15 @@ internal object GuruSketchnoteRenderer {
         }
         val pages = cards.chunked(4).take(12)
         return pages.mapIndexed { pageIndex, page ->
+            if (isCancelled()) throw java.util.concurrent.CancellationException()
             val bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             try {
                 val c = Canvas(bmp)
                 c.drawColor(Color.rgb(255, 253, 247))
                 val header = text(26f, Color.rgb(25, 39, 56), bold = true)
-                c.drawText(wrap(doc.title, header, 610f).firstOrNull().orEmpty(), 30f, 44f, header)
+                val titleLines = wrap(doc.title, header, 610f)
+                val title = titleLines.firstOrNull().orEmpty()
+                c.drawText(if (titleLines.size > 1) ellipsize(title, header, 610f) else title, 30f, 44f, header)
                 c.drawText("SKETCH NOTES  •  ${pageIndex + 1}/${pages.size}", 31f, 68f, text(13f, Color.rgb(100, 116, 139), true))
                 page.forEachIndexed { i, card ->
                     val x = 28f + (i % 2) * 340f
@@ -148,21 +175,29 @@ internal object GuruSketchnoteRenderer {
                     val heading = text(18f, col, true)
                     val headingLines = wrap(card.title, heading, 275f)
                     headingLines.take(2).forEachIndexed { lineIndex, line ->
-                        val shown = if (lineIndex == 1 && headingLines.size > 2) "$line…" else line
+                        val shown = if (lineIndex == 1 && headingLines.size > 2) ellipsize(line, heading, 275f) else line
                         c.drawText(shown, x + 28f, y + 31f + lineIndex * 20f, heading)
                     }
                     card.lines.forEachIndexed { lineIndex, line ->
                         c.drawText(line, x + 19f, y + 76f + lineIndex * 23f, body)
                     }
                 }
-                save(context, bmp)
+                save(context, bmp).also { saved.add(it) }
             } finally { bmp.recycle() }
         }
     }
 
-    private fun renderMindMaps(context: Context, doc: SketchNoteDocument): List<String> {
-        val pages = doc.sections.chunked(6).take(12)
+    private fun renderMindMaps(
+        context: Context, doc: SketchNoteDocument, saved: MutableList<String>, isCancelled: () -> Boolean
+    ): List<String> {
+        // If the answer has no headings, the actual ideas become branches rather than a
+        // single generic "Key ideas" node. Otherwise include one brief point per branch.
+        val nodes = if (doc.sections.size == 1 && doc.sections[0].title == "Key ideas") {
+            doc.sections[0].points.map { SketchNoteSection(it, emptyList()) }
+        } else doc.sections
+        val pages = nodes.chunked(6).take(12)
         return pages.mapIndexed { pageIndex, nodes ->
+            if (isCancelled()) throw java.util.concurrent.CancellationException()
             val bmp = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             try {
                 val c = Canvas(bmp)
@@ -179,8 +214,10 @@ internal object GuruSketchnoteRenderer {
                 }
                 c.drawCircle(centerX, centerY, 83f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(230, 239, 254) })
                 val centerText = text(19f, Color.rgb(29, 78, 150), true).apply { textAlign = Paint.Align.CENTER }
-                wrap(doc.title, centerText, 145f).take(4).forEachIndexed { i, line ->
-                    c.drawText(line, centerX, centerY - 27f + i * 22f, centerText)
+                val centerLines = wrap(doc.title, centerText, 145f)
+                centerLines.take(4).forEachIndexed { i, line ->
+                    val shown = if (i == 3 && centerLines.size > 4) ellipsize(line, centerText, 145f) else line
+                    c.drawText(shown, centerX, centerY - 27f + i * 22f, centerText)
                 }
                 nodes.forEachIndexed { i, section ->
                     val angle = Math.PI * 2.0 * i / nodes.size - Math.PI / 2.0
@@ -191,14 +228,15 @@ internal object GuruSketchnoteRenderer {
                     c.drawRoundRect(rect, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
                     c.drawRoundRect(rect, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col; style = Paint.Style.STROKE; strokeWidth = 2.5f })
                     val labelPaint = text(16f, col, true).apply { textAlign = Paint.Align.CENTER }
-                    val wrapped = wrap(section.title, labelPaint, 174f)
+                    val label = if (section.points.isNotEmpty()) "${section.title}: ${section.points.first()}" else section.title
+                    val wrapped = wrap(label, labelPaint, 174f)
                     wrapped.take(3).forEachIndexed { lineIndex, line ->
-                        val shown = if (lineIndex == 2 && wrapped.size > 3) "$line…" else line
+                        val shown = if (lineIndex == 2 && wrapped.size > 3) ellipsize(line, labelPaint, 174f) else line
                         c.drawText(shown, x, y - 15f + lineIndex * 20f, labelPaint)
                     }
                 }
                 c.drawText("MIND MAP OVERVIEW  •  ${pageIndex + 1}/${pages.size}", 26f, 694f, text(13f, Color.rgb(100, 116, 139), true))
-                save(context, bmp)
+                save(context, bmp).also { saved.add(it) }
             } finally { bmp.recycle() }
         }
     }

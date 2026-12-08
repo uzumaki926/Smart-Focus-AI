@@ -99,6 +99,7 @@ internal object AiTutorStorage {
                 if (isPathInsideDir(file, userImagesDir) || isPathInsideDir(file, generatedDiagramsDir)) {
                     file.delete()
                     GuruImageOcr.invalidateCache(path)
+                    invalidateUploadCache(path)
                 }
             }
         }
@@ -375,12 +376,35 @@ internal object AiTutorStorage {
 
     private data class CachedUploadBytes(val mtime: Long, val bytes: ByteArray)
     private val uploadCacheLock = Any()
+    private var uploadCacheVersion = 0L
     private val uploadBytesCache = object : LinkedHashMap<String, CachedUploadBytes>(12, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedUploadBytes>?): Boolean =
             size > 8
     }
 
-    /** Decodes a saved photo downscaled to [maxDimPx] for fast, sharp background ML Kit OCR. */
+    fun clearUploadCache() {
+        synchronized(uploadCacheLock) {
+            uploadCacheVersion++
+            uploadBytesCache.clear()
+        }
+    }
+
+    private fun invalidateUploadCache(path: String) {
+        synchronized(uploadCacheLock) {
+            uploadCacheVersion++
+            uploadBytesCache.keys.removeAll { it.startsWith("$path|") }
+        }
+    }
+
+    private fun cacheUploadIfCurrent(key: String, file: File, mtime: Long, version: Long, bytes: ByteArray) {
+        synchronized(uploadCacheLock) {
+            if (version == uploadCacheVersion && file.isFile && file.lastModified() == mtime) {
+                uploadBytesCache[key] = CachedUploadBytes(mtime, bytes)
+            }
+        }
+    }
+
+    /** Decodes a saved photo downscaled to [maxDimPx] for background ML Kit OCR. */
     internal fun decodeBoundedForOcr(imagePath: String, maxDimPx: Int = 1920): Bitmap? {
         val sampled = runCatching { decodeSampledBitmapFile(imagePath, maxDimPx) }.getOrNull() ?: return null
         val longSide = maxOf(sampled.width, sampled.height)
@@ -399,8 +423,7 @@ internal object AiTutorStorage {
     /**
      * Fast Vision upload encoder with in-memory LRU cache: keeps the crisp original saved on disk
      * for zoom/crop, while downscaling oversized 12–48 MP camera shots to a sharp [maxDimPx] JPEG
-     * within [maxBytes] (~280–480 KB) for 3×–5× faster mobile upload & multimodal tokenization.
-     * Fallback retries hit RAM cache in 0 ms without re-decoding disk bitmaps.
+     * within [maxBytes]. Fallback retries can reuse cached bytes instead of re-decoding bitmaps.
      */
     fun readImageBytesWithinBudget(
         imagePath: String,
@@ -413,8 +436,9 @@ internal object AiTutorStorage {
         if (len <= 0L) return null
         val mtime = file.lastModified()
         val cacheKey = "$imagePath|$maxBytes|$maxDimPx"
-        synchronized(uploadCacheLock) {
+        val version = synchronized(uploadCacheLock) {
             uploadBytesCache[cacheKey]?.takeIf { it.mtime == mtime }?.let { return it.bytes }
+            uploadCacheVersion
         }
 
         // Fast pass-through when file is already compact AND within requested pixel dimension
@@ -426,7 +450,7 @@ internal object AiTutorStorage {
             }.getOrDefault(false)
             if (!gotBounds || maxOf(bounds.outWidth, bounds.outHeight) <= maxDimPx) {
                 val raw = file.readBytes()
-                synchronized(uploadCacheLock) { uploadBytesCache[cacheKey] = CachedUploadBytes(mtime, raw) }
+                cacheUploadIfCurrent(cacheKey, file, mtime, version, raw)
                 return raw
             }
         }
@@ -454,9 +478,7 @@ internal object AiTutorStorage {
                     current.compress(Bitmap.CompressFormat.JPEG, q, baos)
                     val bytes = baos.toByteArray()
                     if (bytes.size <= maxBytes) {
-                        synchronized(uploadCacheLock) {
-                            uploadBytesCache[cacheKey] = CachedUploadBytes(mtime, bytes)
-                        }
+                        cacheUploadIfCurrent(cacheKey, file, mtime, version, bytes)
                         return bytes
                     }
                 }

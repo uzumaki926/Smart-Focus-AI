@@ -44,14 +44,28 @@ internal object GuruImageOcr {
     }
 
     private val cacheLock = Any()
+    private var cacheVersion = 0L
     private val cache = object : LinkedHashMap<String, CachedOcr>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedOcr>?): Boolean {
             return size > MAX_CACHE_ENTRIES
         }
     }
 
+    private fun rememberIfCurrent(path: String, file: File, entry: CachedOcr, version: Long) {
+        synchronized(cacheLock) {
+            if (version == cacheVersion && file.isFile && file.lastModified() == entry.lastModified) cache[path] = entry
+        }
+    }
+
+    fun clearCache() {
+        synchronized(cacheLock) {
+            cacheVersion++
+            cache.clear()
+        }
+    }
+
     /**
-     * Instant **0 ms non-blocking** cache lookup for images that already finished background OCR.
+     * Non-blocking cache lookup for images that already finished background OCR.
      * Used on the fast Vision path so sending a photo never stalls waiting for ML Kit.
      */
     fun getCachedTextOnly(
@@ -94,11 +108,12 @@ internal object GuruImageOcr {
 
     /**
      * Asynchronously pre-warms the ML Kit OCR cache in the background right after a photo is attached
-     * or cropped — photo attachment returns **immediately** without blocking the UI spinner.
+     * or cropped, so attachment does not wait for OCR.
      */
     fun preWarmCacheAsync(context: Context, savedFilePath: String) {
         if (savedFilePath.isBlank()) return
         val appCtx = context.applicationContext
+        val version = synchronized(cacheLock) { cacheVersion }
         runCatching {
             prewarmExecutor.execute {
                 runCatching {
@@ -113,13 +128,13 @@ internal object GuruImageOcr {
                     if (bmp != null) {
                         try {
                             val entry = runOcrOnInputImage(InputImage.fromBitmap(bmp, 0), mtime)
-                            synchronized(cacheLock) { cache[savedFilePath] = entry }
+                            rememberIfCurrent(savedFilePath, file, entry, version)
                         } finally {
                             bmp.recycle()
                         }
                     } else {
                         runOcrOnSingleFile(appCtx, file, mtime)?.let { fresh ->
-                            synchronized(cacheLock) { cache[savedFilePath] = fresh }
+                            rememberIfCurrent(savedFilePath, file, fresh, version)
                         }
                     }
                 }
@@ -142,6 +157,7 @@ internal object GuruImageOcr {
         val sections = mutableListOf<String>()
         var withText = 0
         var anyHindi = false
+        val version = synchronized(cacheLock) { cacheVersion }
 
         for ((index, path) in validPaths.withIndex()) {
             if (isCancelled?.invoke() == true || Thread.currentThread().isInterrupted) break
@@ -154,7 +170,7 @@ internal object GuruImageOcr {
             }
             val entry = cached ?: runOcrOnSingleFile(context.applicationContext, file, mtime).also { fresh ->
                 if (fresh != null) {
-                    synchronized(cacheLock) { cache[path] = fresh }
+                    rememberIfCurrent(path, file, fresh, version)
                 }
             }
 
@@ -181,7 +197,10 @@ internal object GuruImageOcr {
     /** Clears any cached OCR text for a deleted or replaced image path. */
     fun invalidateCache(path: String) {
         if (path.isBlank()) return
-        synchronized(cacheLock) { cache.remove(path) }
+        synchronized(cacheLock) {
+            cacheVersion++
+            cache.remove(path)
+        }
     }
 
     /**
@@ -197,9 +216,10 @@ internal object GuruImageOcr {
             val file = File(savedFilePath)
             if (!file.exists()) return
             val mtime = file.lastModified()
+            val version = synchronized(cacheLock) { cacheVersion }
             val inputImage = InputImage.fromBitmap(uprightBitmap, 0)
             val entry = runOcrOnInputImage(inputImage, mtime)
-            synchronized(cacheLock) { cache[savedFilePath] = entry }
+            rememberIfCurrent(savedFilePath, file, entry, version)
         }
     }
 

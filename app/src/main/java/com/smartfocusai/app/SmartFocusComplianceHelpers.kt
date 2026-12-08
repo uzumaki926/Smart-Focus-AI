@@ -228,6 +228,8 @@ internal object SmartFocusDataReset {
         }
 
         // 6. Reset in-memory caches & home-screen widget.
+        runCatching { GuruImageOcr.clearCache() }
+        runCatching { AiTutorStorage.clearUploadCache() }
         runCatching { AccessibilityHelper.invalidateAllowlistCache() }
         runCatching { SmartFocusWidgetProvider.refreshAll(appCtx) }
     }

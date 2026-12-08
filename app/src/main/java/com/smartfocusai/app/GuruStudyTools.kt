@@ -478,6 +478,7 @@ internal fun InteractiveStudyDeckDialog(
                                     notebookPrefs, mistake.topic,
                                     GuruMcqItem(mistake.question, mistake.options, mistake.correctIndex, mistake.explanation), picked
                                 )
+                                mistakes = GuruMistakeNotebook.load(notebookPrefs)
                             }
                         )
                     } else {
@@ -842,20 +843,24 @@ private fun MistakeNotebookBody(
     onIncorrect: (GuruMistake, Int) -> Unit
 ) {
     var practicing by remember { mutableStateOf(false) }
+    var practiceEntries by remember { mutableStateOf<List<GuruMistake>>(emptyList()) }
     if (entries.isEmpty()) {
         Text("Wrong MCQ answers will appear here on this device. Nothing is uploaded by the notebook.",
             color = FocusPalette.TextMuted, fontSize = 13.sp, lineHeight = 19.sp)
         return
     }
     val unmastered = entries.filterNot { it.mastered }
-    OutlinedButton(onClick = { practicing = !practicing }, modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(onClick = {
+        if (!practicing) practiceEntries = unmastered
+        practicing = !practicing
+    }, modifier = Modifier.fillMaxWidth()) {
         Text(if (practicing) "Back to notebook" else "Practice unmastered (${unmastered.size})", color = FocusPalette.Coral)
     }
     if (practicing) {
-        if (unmastered.isEmpty()) Text("No unmastered mistakes yet.", color = FocusPalette.TextMuted, fontSize = 12.sp)
+        if (practiceEntries.isEmpty()) Text("No unmastered mistakes yet.", color = FocusPalette.TextMuted, fontSize = 12.sp)
         else McqQuizBody(
-            unmastered.map { GuruMcqItem(it.question, it.options, it.correctIndex, it.explanation) },
-            onIncorrect = { index, _, picked -> onIncorrect(unmastered[index], picked) }
+            practiceEntries.map { GuruMcqItem(it.question, it.options, it.correctIndex, it.explanation) },
+            onIncorrect = { index, _, picked -> onIncorrect(practiceEntries[index], picked) }
         )
         return
     }

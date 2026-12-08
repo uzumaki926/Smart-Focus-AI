@@ -413,7 +413,7 @@ internal fun renderPdfPagesToVisionImages(
                 outFile.outputStream().use { fos ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
                 }
-                GuruImageOcr.preWarmCacheFromBitmap(outFile.absolutePath, bmp)
+                GuruImageOcr.preWarmCacheAsync(context, outFile.absolutePath)
                 results.add(outFile.absolutePath to "image/jpeg")
             } finally {
                 bmp?.recycle()
