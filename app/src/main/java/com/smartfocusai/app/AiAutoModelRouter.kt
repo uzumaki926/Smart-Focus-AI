@@ -34,8 +34,8 @@ internal data class AutoModelResolution(
 internal object AiAutoModelRouter {
 
     private const val LIVE_CACHE_TTL_MS = 30L * 60L * 1000L // 30 minutes
-    private const val LIVE_FETCH_CONNECT_TIMEOUT_MS = 5_500
-    private const val LIVE_FETCH_READ_TIMEOUT_MS = 7_500
+    private const val LIVE_FETCH_CONNECT_TIMEOUT_MS = 3_200
+    private const val LIVE_FETCH_READ_TIMEOUT_MS = 4_200
 
     /** Exact untouched default strings from earlier app versions (eligible for one-time migration to "auto"). */
     internal val LEGACY_STATIC_DEFAULT_MODELS: Map<String, Set<String>> = mapOf(

@@ -129,7 +129,6 @@ object FocusSchedulePrefs {
 private fun normalizeTabName(raw: String?): String = when (raw) {
     "Focus Timer", "Focus" -> "Focus"
     "Daily Routine", "Routine" -> "Routine"
-    "Usage" -> "Usage"
     "AI Tutor" -> "AI Tutor"
     else -> "Focus"
 }
@@ -366,7 +365,6 @@ class MainActivity : ComponentActivity() {
         cancelPauseLock()
         cancelSnapBacks()
         FocusSessionStore.clearAllowedExternalSession()
-        AppBlockerService.notifyMainActivityForeground(applicationContext)
         // Wait briefly for our Compose frame to draw before lifting the overlay — zero flash!
         FocusOverlayLockManager.hideAfterActivityDrawn(applicationContext, delayMs = 110L)
 
@@ -624,12 +622,11 @@ fun SmartFocusApp(
     var privacyAccepted by remember { mutableStateOf(AppConsentPrefs.isPrivacyPolicyAccepted(prefs)) }
     var permissionsOnboardingDone by remember {
         val initialOverlay = AccessibilityHelper.hasOverlayPermission(context)
-        val initialAccessibility = AccessibilityHelper.isEnabled(context)
         mutableStateOf(
             !AppConsentPrefs.shouldShowPermissionsOnboarding(
                 prefs = prefs,
                 hasOverlayPermission = initialOverlay,
-                hasAccessibilityPermission = initialAccessibility
+                hasAccessibilityPermission = true
             )
         )
     }
@@ -1092,8 +1089,6 @@ fun SmartFocusApp(
                                     }
                                 )
 
-                                "Usage" -> AppUsagePage(accent = FocusPalette.Cyan)
-
                                 else -> AiTutorPage(accent = FocusPalette.Violet)
                             }
                         }
@@ -1101,7 +1096,7 @@ fun SmartFocusApp(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock
+                    // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock (Focus · Routine · AI Tutor)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1136,22 +1131,6 @@ fun SmartFocusApp(
                                     Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
                                 } else {
                                     selectedPage = "Routine"
-                                }
-                            }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.Analytics,
-                            label = if (isFocusLocked) "Locked" else "Usage",
-                            selected = selectedPage == "Usage",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (isFocusLocked) {
-                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    selectedPage = "Usage"
                                 }
                             }
                         )

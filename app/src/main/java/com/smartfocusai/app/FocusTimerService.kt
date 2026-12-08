@@ -413,7 +413,7 @@ class FocusTimerService : Service() {
 
     /** Runs on [watchdogThread] so [UsageStatsManager.queryEvents] binder IPC never stalls the main thread. */
     private fun enforceForegroundWatchdog(snapshot: FocusSessionSnapshot) {
-        if (!snapshot.isActive || snapshot.isPaused || !snapshot.blockingEnabled || snapshot.remainingMs <= 0L) {
+        if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
             runOnMain { FocusOverlayLockManager.hideAll(this) }
             return
         }
@@ -421,158 +421,15 @@ class FocusTimerService : Service() {
 
         // While MainActivity or FocusBlockActivity is genuinely in front, never cover it.
         if (MainActivity.isForeground || FocusBlockActivity.isForeground) {
-            lastWatchdogPkg = null
-            lastKnownForegroundPkg = packageName
-            lastKnownForegroundCls = ""
             if (FocusOverlayLockManager.isFullScreenShowing || FocusOverlayLockManager.isReturnPillShowing) {
                 runOnMain { FocusOverlayLockManager.hideAfterActivityDrawn(this, delayMs = 90L) }
             }
             return
         }
 
+        // Accessibility Service & Usage Access app blocking are removed: Screen Pinning (button lock)
+        // plus optional Display Over Other Apps lock overlay keep the user focused cleanly.
         val hasOverlay = AccessibilityHelper.hasOverlayPermission(this)
-        val hasUsage = DigitalWellbeingUsage.hasUsageAccess(this)
-        val inLaunchGrace = FocusSessionStore.isAllowedLaunchInGraceWindow(windowMs = 4_000L)
-        val resetNonce = watchdogResetNonce
-        if (resetNonce != lastHandledWatchdogResetNonce) {
-            lastHandledWatchdogResetNonce = resetNonce
-            lastKnownForegroundPkg = ""
-            lastKnownForegroundCls = ""
-            lastWatchdogPkg = null
-            lastUsageScanWallMs = FocusSessionStore.getAllowedLaunchWallMs()
-        }
-
-        // Case 1: Usage Access is granted — incrementally track exact foreground package forever.
-        if (hasUsage) {
-            try {
-                val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-                if (usm != null) {
-                    val now = System.currentTimeMillis()
-                    val launchFloorMs = if (inLaunchGrace) {
-                        (FocusSessionStore.getAllowedLaunchWallMs() - 150L).coerceAtLeast(0L)
-                    } else {
-                        0L
-                    }
-                    val startMs = if (inLaunchGrace && launchFloorMs > 0L) {
-                        launchFloorMs
-                    } else if (lastUsageScanWallMs > 0L) {
-                        (lastUsageScanWallMs - 1_500L).coerceAtLeast(now - 120_000L)
-                    } else {
-                        now - 30_000L
-                    }
-                    val events = usm.queryEvents(startMs, now)
-                    val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        UsageEvents.Event.ACTIVITY_RESUMED
-                    } else {
-                        @Suppress("DEPRECATION")
-                        UsageEvents.Event.MOVE_TO_FOREGROUND
-                    }
-                    val event = UsageEvents.Event()
-                    var latestTs = launchFloorMs
-                    var foundPkg: String? = null
-                    var foundCls = ""
-                    while (events != null && events.hasNextEvent()) {
-                        events.getNextEvent(event)
-                        if (event.eventType == resumedType && event.timeStamp >= latestTs) {
-                            latestTs = event.timeStamp
-                            foundPkg = event.packageName
-                            foundCls = event.className.orEmpty()
-                        }
-                    }
-                    lastUsageScanWallMs = now
-                    if (!foundPkg.isNullOrBlank()) {
-                        lastKnownForegroundPkg = foundPkg.trim()
-                        lastKnownForegroundCls = foundCls
-                    }
-                }
-            } catch (_: Exception) {
-            }
-
-            val pkg = lastKnownForegroundPkg
-            if (pkg.isNotEmpty()) {
-                if (FocusSessionStore.isPermissionSetupInProgress() &&
-                    PackageAllowlistPolicy.isOfficialSettingsPackage(pkg)
-                ) {
-                    return
-                }
-                val action = AccessibilityHelper.evaluatePackageDuringFocus(
-                    context = this,
-                    packageName = pkg,
-                    className = lastKnownForegroundCls,
-                    blockMode = snapshot.blockMode
-                )
-                val nowRt = SystemClock.elapsedRealtime()
-                when (action) {
-                    PackageLockAction.ALLOW -> {
-                        lastWatchdogPkg = null
-                        if (pkg != packageName && !AccessibilityHelper.isSystemChromeOrIme(this, pkg)) {
-                            FocusSessionStore.markAllowedExternalAppArrived()
-                            if (hasOverlay) {
-                                runOnMain { FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot) }
-                            }
-                        }
-                    }
-                    PackageLockAction.RETURN_TO_TIMER -> {
-                        // Ignore transient underneath-launcher frames while the tapped Phone/SMS/Contacts/Slot app opens
-                        if (inLaunchGrace) {
-                            if (hasOverlay) {
-                                runOnMain { FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot) }
-                            }
-                            return
-                        }
-                        FocusSessionStore.clearAllowedExternalSession()
-                        if (hasOverlay) {
-                            // Overlay covers Home/Recents instantaneously with zero activity flicker
-                            runOnMain {
-                                if (!FocusOverlayLockManager.isFullScreenShowing) {
-                                    FocusOverlayLockManager.showFullScreenLock(this, snapshot)
-                                }
-                            }
-                        } else if (nowRt - lastWatchdogActionRt >= 1_800L) {
-                            lastWatchdogActionRt = nowRt
-                            lastWatchdogPkg = pkg
-                            runOnMain { bringFocusTimerToFront(this, "Focus") }
-                        }
-                    }
-                    PackageLockAction.BLOCK_WITH_SHIELD -> {
-                        // Do not re-lock over a previously-blocked app still closing while allowed app opens
-                        if (inLaunchGrace) {
-                            if (hasOverlay) {
-                                runOnMain { FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot) }
-                            }
-                            return
-                        }
-                        FocusSessionStore.clearAllowedExternalSession()
-                        if (lastWatchdogPkg != pkg || (nowRt - lastWatchdogActionRt) >= 1_800L) {
-                            val isNewAttempt = lastWatchdogPkg != pkg
-                            lastWatchdogActionRt = nowRt
-                            lastWatchdogPkg = pkg
-                            val attempts = if (isNewAttempt) {
-                                FocusSessionStore.recordBlockedAttempt(this, pkg)
-                            } else {
-                                snapshot.sessionBlockedAttempts.coerceAtLeast(1)
-                            }
-                            val fresh = FocusSessionStore.getSnapshot(this)
-                            if (hasOverlay) {
-                                runOnMain {
-                                    FocusOverlayLockManager.showFullScreenLock(this, fresh, blockedPackage = pkg)
-                                }
-                            } else {
-                                runOnMain { launchBlockShield(this, pkg, attempts) }
-                            }
-                        } else if (hasOverlay && !FocusOverlayLockManager.isFullScreenShowing) {
-                            runOnMain {
-                                FocusOverlayLockManager.showFullScreenLock(this, snapshot, blockedPackage = pkg)
-                            }
-                        }
-                    }
-                }
-                return
-            }
-        }
-
-        // Case 2: Overlay granted even WITHOUT Usage Access or Accessibility — keep full-screen lock up
-        // whenever user is outside Smart Focus AI and did NOT intentionally launch an allowed app.
         if (hasOverlay) {
             if (FocusSessionStore.isPermissionSetupInProgress()) return
             if (FocusSessionStore.hasActiveAllowedExternalSession()) {
@@ -587,14 +444,12 @@ class FocusTimerService : Service() {
         override fun run() {
             if (isDestroyed) return
             val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
-            if (!snapshot.isActive || snapshot.isPaused || !snapshot.blockingEnabled || snapshot.remainingMs <= 0L) {
+            if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
                 runOnMain { FocusOverlayLockManager.hideAll(this@FocusTimerService) }
                 return
             }
             enforceForegroundWatchdog(snapshot)
-            // Poll lightly when AccessibilityService is live-connected (instant push events);
-            // switch to 350ms fallback automatically if Accessibility is disconnected.
-            val intervalMs = if (AppBlockerService.isLiveConnected) 1_200L else 350L
+            val intervalMs = if (AccessibilityHelper.hasOverlayPermission(this@FocusTimerService)) 550L else 2_000L
             if (!isDestroyed) {
                 watchdogHandler?.postDelayed(this, intervalMs)
             }
@@ -694,8 +549,8 @@ class FocusTimerService : Service() {
                 handler.removeCallbacks(timerRunnable)
                 cancelWatchdog()
                 handler.postDelayed(timerRunnable, 1000L)
-                if (snapshot.blockingEnabled) {
-                    scheduleWatchdog(350L)
+                if (AccessibilityHelper.hasOverlayPermission(this)) {
+                    scheduleWatchdog(450L)
                 } else {
                     FocusOverlayLockManager.hideAll(this)
                 }
@@ -734,8 +589,8 @@ class FocusTimerService : Service() {
                 if (!snapshot.isActive || snapshot.isPaused) {
                     stopForegroundAndSelf(keepOverlayIfLocked = false)
                 } else {
-                    if (snapshot.blockingEnabled) {
-                        scheduleWatchdog(350L)
+                    if (AccessibilityHelper.hasOverlayPermission(this)) {
+                        scheduleWatchdog(450L)
                     } else {
                         cancelWatchdog()
                         FocusOverlayLockManager.hideAll(this)
@@ -811,10 +666,9 @@ class FocusTimerService : Service() {
 
         val formatted = formatCountdownClock(snapshot.remainingSeconds)
         val shieldStatus = when {
-            !snapshot.blockingEnabled -> "Timer only"
-            snapshot.sessionBlockedAttempts > 0 -> "${snapshot.sessionBlockedAttempts} blocked"
-            snapshot.blockMode == FocusBlockMode.DEEP_LOCK -> "Deep Lock active"
-            else -> "App Shield active"
+            AccessibilityHelper.hasOverlayPermission(this) -> "Screen Lock active"
+            snapshot.strictMode -> "Strict Focus active"
+            else -> "Focus Timer active"
         }
 
         val title = "${snapshot.label} · $formatted"
@@ -862,10 +716,7 @@ class FocusTimerService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        // Automatically disable Accessibility Shield when the user swipes the app away from Recents
-        // (privacy contract). Display Over Other Apps stays untouched; if a blocking session is still
-        // running, the background Usage watchdog automatically falls back to 350ms polling.
-        AppBlockerService.requestDisableSelf(applicationContext)
+        // Accessibility Service has been removed; nothing extra to disable here.
     }
 
     override fun onDestroy() {

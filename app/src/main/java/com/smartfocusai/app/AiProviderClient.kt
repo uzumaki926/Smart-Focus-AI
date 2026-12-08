@@ -482,6 +482,10 @@ internal fun requestAiProvider(
     videoSearchContext: String = "",
     ocrPhotoContext: String = "",
     includeImages: Boolean = true,
+    highResVision: Boolean = false,
+    studyModeInstruction: String = "",
+    connectTimeoutMs: Int = 15_000,
+    readTimeoutMs: Int = 110_000,
     systemPromptOverride: String? = null,
     onPartialText: ((String) -> Unit)? = null,
     isCancelled: (() -> Boolean)? = null
@@ -520,8 +524,8 @@ internal fun requestAiProvider(
         connection = opened as? HttpURLConnection
             ?: throw Exception("Endpoint must be a valid HTTPS URL.")
         connection.requestMethod = "POST"
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 120_000
+        connection.connectTimeout = connectTimeoutMs.coerceIn(5_000, 30_000)
+        connection.readTimeout = readTimeoutMs.coerceIn(15_000, 150_000)
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         if (wantsStream) {
@@ -552,7 +556,11 @@ internal fun requestAiProvider(
         } else ""
 
         val ocrBlock = if (ocrPhotoContext.isNotBlank()) {
-            "\n\n" + ocrPhotoContext.take(10_000)
+            "\n\n" + ocrPhotoContext.take(6_000)
+        } else ""
+
+        val studyModeBlock = if (studyModeInstruction.isNotBlank()) {
+            "\n\nACTIVE STUDY MODE INSTRUCTION (follow carefully):\n" + studyModeInstruction.trim()
         } else ""
 
         val personaIntro =
@@ -578,15 +586,17 @@ internal fun requestAiProvider(
                 "- For math, physics, and chemistry formulas: write clean readable notation (×, ÷, ±, √, π, θ, Δ, α, β, ≤, ≥, ≠, ≈, →, °, superscripts like x², 10⁻³, subscripts like H₂O, CO₂). " +
                 "Avoid noisy raw LaTeX text clutter inside normal sentences; for important standalone formulas, place them on their own `$$ ... $$` line so they display inside a clean Formula Card.\n" +
                 "- For numerical problems, follow a crisp flow: **Given** → **Formula** → **Step-by-step calculation** → **Final Answer**.\n" +
-                "- Real Web Study Images & API Image Generation: For visual teaching, the app fetches REAL educational photos & diagrams from the web. Append `[WEB_IMAGE: concise English diagram query]` ONLY when the user asks to see a real photo/image/diagram/map OR asks about a visual textbook concept (like human heart anatomy, photosynthesis diagram, total internal reflection ray diagram, solar system, water cycle, cell structure, circuit diagram, map of a country). Do NOT emit `[WEB_IMAGE: ...]` for casual chat, greetings, coding, math calculations, essays, emails, or normal text answers. Direct AI image generation also runs strictly through the user's connected API key for **educational study diagrams, physics ray diagrams, timelines, flowcharts, and math graphs (≤720p only)** when requested via the Study Diagram button or prompts like `stomata ki image generate karo`, `ray diagram banao`, `graph banao y = x^2 - 4x + 3`, or `/diagram ...` (non-study entertainment/wallpaper image generation is disabled).\n" +
+                "- Inline Multi-Color Math Graphs: Whenever a question involves plotting/sketching equations, lines, parabolas, circles, inequalities, or trig functions, NEVER draw ugly broken ASCII text art graphs (`| / \\ ---`). Instead, include a clean fenced ```graph code block with optional `title:` and one equation per line, e.g.:\n```graph\ntitle: System of Linear Equations\ny = 2x + 1\ny = -x + 4\n```\nThe app automatically renders every equation inside ```graph as a crisp high-resolution interactive graph with a distinct color per line, color legend, intercepts, and intersections!\n" +
+                "- Real Web Study Images & Study Diagrams: Append `[WEB_IMAGE: concise English diagram query]` ONLY for real-world photos or concrete visual textbook anatomy/geography concepts (like human heart anatomy, photosynthesis diagram, solar system, water cycle, map of India). NEVER emit `[WEB_IMAGE: ...]` for math equations, graphs, plots, curves, sketches, notes, casual chat, coding, essays, or emails. The app also has built-in crisp vector **Multi-Color Math Graph Plotter**, **Visual Sketch Notes**, **Mind Map**, **Physics Ray Diagrams**, **Timelines**, and **Flowcharts**.\n" +
                 "- Study Videos & One-Shot Lectures: Whenever verified video links are provided below, include clickable `[Video Title](URL)` Markdown links AND explicitly tell the user **where each video is hosted** (platform & channel name, e.g., YouTube • Physics Wallah, Khan Academy, NPTEL, MIT OCW). NEVER fabricate or alter any URL.\n" +
-                "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when the user asks for a PDF, and into a 16:9 Google Slides (.pptx) deck when they ask for slides. So NEVER say you cannot create/generate a PDF or Slides — directly write crisp, well-structured `##` heading notes ready for the file.\n" +
+                "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when asked for a PDF, a 16:9 Google Slides (.pptx) deck when asked for slides, and colorful **Visual Sketch Notes / Mind Map** PNG sheets when asked for sketch notes or mind maps. So write crisp `##` heading sections, bold key terms, key formulas, mnemonics, and short bullet points.\n" +
                 "- PHOTO / WORKSHEET / EXAM QUESTION PRECISION: Whenever a photo is attached (and/or a full-resolution on-device OCR transcript is supplied below), inspect EVERY question number and sub-part carefully from top to bottom. " +
                 "Understand Indian student shorthand accurately: e.g. '3 ka 1' / '3 ka first' = Question 3 part (i)/(a)/(1); '1 ka 3' / '1 ka third' = Question 1 part (iii)/(c)/(3); 'प्रश्न 3 का (i)' = Q3(i). " +
                 "If BOTH a photo AND a full-resolution OCR transcript are provided, combine them: trust the photo for fractions, powers/exponents, roots, signs, geometry figures & layout, and use the OCR text to verify tiny printed digits/sub-parts. " +
                 "Do NOT prematurely refuse by saying 'resolution is too low' when the question can be read by combining the image and OCR text — ALWAYS quote/transcribe the exact requested question verbatim first (double-checking +, -, ×, ÷, powers & fractions) and solve ONLY the requested parts cleanly step-by-step. " +
                 "Only flag a specific digit or symbol as unclear if it is genuinely impossible to read in BOTH the photo and OCR transcript (and still note the closest reading clearly so the student can verify).\n" +
                 "- If a document (PDF/DOCX/TXT) is attached, ground your answer strictly in the document text." +
+                studyModeBlock +
                 ocrBlock +
                 videoBlock +
                 webBlock
@@ -608,18 +618,31 @@ internal fun requestAiProvider(
             else -> 4_096
         }
 
-        val effectiveMaxImgBytes = when (providerId) {
-            "groq" -> 3L * 1024L * 1024L // Groq base64 request payload limit is ~4 MB
-            else -> MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
+        // Fast adaptive vision upload: keep single/multi-photo payloads crisp (~1440px, <=460KB/photo)
+        // for 3x-5x faster upload & tokenization; escalate to high-res only on explicit HD retry.
+        val latestUserHasNewImages = recentMessages.lastOrNull { it.isUser }?.allImagePaths?.isNotEmpty() == true
+        val effectiveMaxImgDim = if (highResVision) 2048 else 1440
+        val effectiveMaxImgBytes = when {
+            providerId == "groq" && highResVision -> 2_600_000L
+            providerId == "groq" -> 1_100_000L
+            highResVision -> 3_600_000L
+            else -> 1_400_000L
         }
-        val useHighDetailImages = providerId == "openai" || providerId == "openrouter"
+        val effectiveMaxPerImgBytes = if (highResVision) 1_400_000L else 460_000L
+        val effectiveImageTurns = if (latestUserHasNewImages) 1 else MAX_RECENT_IMAGE_TURNS_INLINED
+        val useHighDetailImages = highResVision && (providerId == "openai" || providerId == "openrouter")
         val requestJson = if (isGemini) {
             buildGeminiRequest(
                 systemPrompt = systemPrompt,
                 recentMessages = recentMessages,
                 docBudgets = docBudgets,
                 maxOutputTokens = maxTokens,
-                includeImages = includeImages
+                includeImages = includeImages,
+                maxTotalImageBytes = effectiveMaxImgBytes,
+                maxPerImageBytes = effectiveMaxPerImgBytes,
+                maxImageDimPx = effectiveMaxImgDim,
+                maxImageTurns = effectiveImageTurns,
+                highResVision = highResVision
             )
         } else {
             buildOpenAiRequest(
@@ -631,6 +654,9 @@ internal fun requestAiProvider(
                 includeImages = includeImages,
                 highDetailImages = useHighDetailImages,
                 maxTotalImageBytes = effectiveMaxImgBytes,
+                maxPerImageBytes = effectiveMaxPerImgBytes,
+                maxImageDimPx = effectiveMaxImgDim,
+                maxImageTurns = effectiveImageTurns,
                 useMaxCompletionTokens = usesOpenAiMaxCompletionTokens(providerId, customApiUrl)
             ).apply {
                 if (wantsStream) put("stream", true)
@@ -690,6 +716,10 @@ internal fun requestAiProvider(
                 videoSearchContext = videoSearchContext,
                 ocrPhotoContext = ocrPhotoContext,
                 includeImages = includeImages,
+                highResVision = highResVision,
+                studyModeInstruction = studyModeInstruction,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
                 systemPromptOverride = systemPromptOverride,
                 onPartialText = null,
                 isCancelled = isCancelled
@@ -724,6 +754,10 @@ internal fun requestAiProvider(
                 videoSearchContext = videoSearchContext,
                 ocrPhotoContext = ocrPhotoContext,
                 includeImages = includeImages,
+                highResVision = highResVision,
+                studyModeInstruction = studyModeInstruction,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
                 systemPromptOverride = systemPromptOverride,
                 onPartialText = null,
                 isCancelled = isCancelled
@@ -757,16 +791,16 @@ internal fun requestAiProvider(
 
 private const val MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG = 16L * 1024L * 1024L
 
-private fun readBoundedImageBase64(imagePath: String, maxBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong()): Pair<String, Long>? {
+private fun readBoundedImageBase64(
+    imagePath: String,
+    maxBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong(),
+    maxDimPx: Int = 2560
+): Pair<String, Long>? {
     val file = File(imagePath)
     if (!file.exists() || !file.isFile) return null
     val len = file.length()
     if (len <= 0L || len > MAX_INLINE_IMAGE_BYTES) return null
-    val bytes = if (len <= maxBytes) {
-        file.readBytes()
-    } else {
-        AiTutorStorage.readImageBytesWithinBudget(imagePath, maxBytes) ?: return null
-    }
+    val bytes = AiTutorStorage.readImageBytesWithinBudget(imagePath, maxBytes, maxDimPx) ?: return null
     val encoded = Base64.getEncoder().encodeToString(bytes)
     return encoded to bytes.size.toLong()
 }
@@ -775,17 +809,22 @@ private const val MAX_RECENT_IMAGE_TURNS_INLINED = 2
 
 private fun readMultipleImagesBase64(
     paths: List<String>,
-    maxTotalBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
+    maxTotalBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG,
+    maxPerImageBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong(),
+    maxDimPx: Int = 2560
 ): List<String> {
     if (paths.isEmpty()) return emptyList()
     val result = mutableListOf<String>()
     var totalBytes = 0L
-    val perImgTarget = (maxTotalBytes / paths.size.coerceAtLeast(1)).coerceAtLeast(350_000L)
+    val perImgTarget = minOf(
+        maxPerImageBytes,
+        (maxTotalBytes / paths.size.coerceAtLeast(1)).coerceAtLeast(220_000L)
+    )
     for (p in paths) {
         val remaining = maxTotalBytes - totalBytes
         if (remaining <= 64_000L) break
-        val budget = minOf(remaining, maxOf(perImgTarget, remaining / 2))
-        val pair = readBoundedImageBase64(p, maxBytes = budget) ?: continue
+        val budget = minOf(remaining, perImgTarget)
+        val pair = readBoundedImageBase64(p, maxBytes = budget, maxDimPx = maxDimPx) ?: continue
         if (totalBytes + pair.second > maxTotalBytes) break
         totalBytes += pair.second
         result.add(pair.first)
@@ -799,13 +838,17 @@ internal fun buildGeminiRequest(
     docBudgets: Map<Int, Int>,
     maxOutputTokens: Int = 16_384,
     includeImages: Boolean = true,
-    maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG
+    maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG,
+    maxPerImageBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong(),
+    maxImageDimPx: Int = 2560,
+    maxImageTurns: Int = MAX_RECENT_IMAGE_TURNS_INLINED,
+    highResVision: Boolean = true
 ): JSONObject {
     val contents = JSONArray()
     val inlinedImageTurnIndices = if (includeImages) {
         recentMessages.indices
             .filter { recentMessages[it].isUser && recentMessages[it].allImagePaths.isNotEmpty() }
-            .takeLast(MAX_RECENT_IMAGE_TURNS_INLINED)
+            .takeLast(maxImageTurns.coerceAtLeast(1))
             .toSet()
     } else {
         emptySet()
@@ -831,7 +874,12 @@ internal fun buildGeminiRequest(
         }
 
         if (shouldInlineThisTurn) {
-            val encodedImages = readMultipleImagesBase64(attachedPaths, maxTotalBytes = maxTotalImageBytes)
+            val encodedImages = readMultipleImagesBase64(
+                attachedPaths,
+                maxTotalBytes = maxTotalImageBytes,
+                maxPerImageBytes = maxPerImageBytes,
+                maxDimPx = maxImageDimPx
+            )
             if (encodedImages.isNotEmpty()) {
                 hasAnyInlineImage = true
                 val mime = message.imageMimeType ?: "image/jpeg"
@@ -869,7 +917,7 @@ internal fun buildGeminiRequest(
 
     val genConfig = JSONObject().put("maxOutputTokens", maxOutputTokens.coerceIn(512, 16_384))
     if (hasAnyInlineImage) {
-        genConfig.put("mediaResolution", "MEDIA_RESOLUTION_HIGH")
+        genConfig.put("mediaResolution", if (highResVision) "MEDIA_RESOLUTION_HIGH" else "MEDIA_RESOLUTION_MEDIUM")
     }
 
     return JSONObject()
@@ -893,6 +941,9 @@ internal fun buildOpenAiRequest(
     includeImages: Boolean = true,
     highDetailImages: Boolean = false,
     maxTotalImageBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG,
+    maxPerImageBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong(),
+    maxImageDimPx: Int = 2560,
+    maxImageTurns: Int = MAX_RECENT_IMAGE_TURNS_INLINED,
     useMaxCompletionTokens: Boolean = false
 ): JSONObject {
     val apiMessages = JSONArray()
@@ -903,7 +954,7 @@ internal fun buildOpenAiRequest(
     val inlinedImageTurnIndices = if (includeImages) {
         recentMessages.indices
             .filter { recentMessages[it].isUser && recentMessages[it].allImagePaths.isNotEmpty() }
-            .takeLast(MAX_RECENT_IMAGE_TURNS_INLINED)
+            .takeLast(maxImageTurns.coerceAtLeast(1))
             .toSet()
     } else {
         emptySet()
@@ -919,7 +970,12 @@ internal fun buildOpenAiRequest(
 
         val attachedPaths = if (message.isUser) message.allImagePaths else emptyList()
         if (attachedPaths.isNotEmpty() && idx in inlinedImageTurnIndices) {
-            val encodedImages = readMultipleImagesBase64(attachedPaths, maxTotalBytes = maxTotalImageBytes)
+            val encodedImages = readMultipleImagesBase64(
+                attachedPaths,
+                maxTotalBytes = maxTotalImageBytes,
+                maxPerImageBytes = maxPerImageBytes,
+                maxDimPx = maxImageDimPx
+            )
             if (encodedImages.isNotEmpty()) {
                 val mime = message.imageMimeType ?: "image/jpeg"
                 val parts = JSONArray()

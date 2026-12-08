@@ -1712,7 +1712,8 @@ fun AiTutorPage(
                                 onOpen = { vm.openExistingChat(chat.id) },
                                 onDelete = { chatToDelete = chat },
                                 onTogglePin = { vm.togglePinChat(chat.id) },
-                                onEditMeta = { renameTagTarget = chat }
+                                onEditMeta = { renameTagTarget = chat },
+                                isGenerating = vm.isChatGenerating(chat.id)
                             )
                         }
                     }
@@ -2126,7 +2127,8 @@ fun AiTutorPage(
                                 onOpen = { vm.openExistingChat(chat.id) },
                                 onDelete = { chatToDelete = chat },
                                 onTogglePin = { vm.togglePinChat(chat.id) },
-                                onEditMeta = { renameTagTarget = chat }
+                                onEditMeta = { renameTagTarget = chat },
+                                isGenerating = vm.isChatGenerating(chat.id)
                             )
                         }
                     }
@@ -4069,8 +4071,6 @@ fun AiTutorPage(
                             }
                         } else if (isLoadingThisChat) {
                             item { LoadingPill(vm.loadingStage, accent) }
-                        } else if (vm.loading && vm.activeGenerationChatId.isNotEmpty()) {
-                            item { LoadingPill("Replying in another chat…", FocusPalette.TextMuted) }
                         }
                     }
 
@@ -4631,6 +4631,16 @@ fun AiTutorPage(
                                     )
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+ier.size(18.dp))
                             }
                         }
                     }

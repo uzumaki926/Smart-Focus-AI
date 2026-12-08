@@ -1170,20 +1170,58 @@ Rules:
 // PURE KOTLIN MATH EXPRESSION PARSER & EQUATION EXTRACTOR (100% JVM unit-testable)
 // =================================================================================================
 
+internal enum class GraphInequality(val symbol: String, val isStrict: Boolean) {
+    NONE("=", false),
+    GT(">", true),
+    GTE("≥", false),
+    LT("<", true),
+    LTE("≤", false)
+}
+
+internal data class GraphCurveColor(
+    val argb: Long,
+    val name: String,
+    val dot: String
+)
+
+/** 8 vivid, distinct, high-contrast colorblind-friendly colors so every equation line stands out. */
+internal val GRAPH_CURVE_COLORS: List<GraphCurveColor> = listOf(
+    GraphCurveColor(0xFF1D4ED8L, "Blue", "🔵"),
+    GraphCurveColor(0xFFDC2626L, "Red", "🔴"),
+    GraphCurveColor(0xFF059669L, "Green", "🟢"),
+    GraphCurveColor(0xFF7C3AEDL, "Violet", "🟣"),
+    GraphCurveColor(0xFFD97706L, "Orange", "🟠"),
+    GraphCurveColor(0xFF0891B2L, "Teal", "🔷"),
+    GraphCurveColor(0xFFDB2777L, "Magenta", "🩷"),
+    GraphCurveColor(0xFF4338CAL, "Indigo", "🟦")
+)
+
+internal data class ParsedGraphBlock(
+    val title: String,
+    val equations: List<ParsedMathEquation>,
+    val sketchStyle: Boolean = false,
+    val xMin: Double? = null,
+    val xMax: Double? = null,
+    val yMin: Double? = null,
+    val yMax: Double? = null
+)
+
 internal sealed class ParsedMathEquation {
     abstract val displayLabel: String
 
-    /** Explicit function y = f(x). */
+    /** Explicit function y = f(x) (or inequality y ≥ f(x), y < f(x), ...). */
     data class ExplicitY(
         override val displayLabel: String,
         val expr: String,
-        val usesTrig: Boolean = false
+        val usesTrig: Boolean = false,
+        val inequality: GraphInequality = GraphInequality.NONE
     ) : ParsedMathEquation()
 
-    /** Explicit vertical relation x = f(y) (e.g. `x = 3`, `x = y^2`). */
+    /** Explicit vertical relation x = f(y) (e.g. `x = 3`, `x = y^2`, `x >= 2`). */
     data class ExplicitX(
         override val displayLabel: String,
-        val expr: String
+        val expr: String,
+        val inequality: GraphInequality = GraphInequality.NONE
     ) : ParsedMathEquation()
 
     /** Implicit 2D curve F(x, y) = 0 (e.g. circle `x^2 + y^2 = 25`, ellipse, hyperbola). */
@@ -1197,22 +1235,59 @@ internal sealed class ParsedMathEquation {
 
 internal object MathExprParser {
 
-    /** Normalizes Unicode math symbols (`²`, `³`, `√`, `−`, `×`, `÷`, `π`) into ASCII parser form. */
+    /** Normalizes Unicode & common LaTeX math symbols (`²`, `√`, `−`, `\frac{a}{b}`, `\sin`, `π`) into ASCII parser form. */
     fun normalizeMathText(raw: String): String {
         var s = raw
+            .replace("$$", " ")
+            .replace("$", " ")
+            .replace("\\(", " ")
+            .replace("\\)", " ")
+            .replace("\\[", " ")
+            .replace("\\]", " ")
+            .replace("\\left", "")
+            .replace("\\right", "")
+            .replace("\\cdot", "*")
+            .replace("\\times", "*")
+            .replace("\\div", "/")
+            .replace("\\pi", "pi")
+            .replace("\\leq", "<=")
+            .replace("\\le", "<=")
+            .replace("\\geq", ">=")
+            .replace("\\ge", ">=")
+            .replace("\\pm", "±")
             .replace('−', '-')
             .replace('–', '-')
             .replace('—', '-')
             .replace('×', '*')
             .replace('·', '*')
             .replace('÷', '/')
+            .replace("≤", "<=")
+            .replace("≥", ">=")
+            .replace("⁰", "^0")
+            .replace("¹", "^1")
             .replace("²", "^2")
             .replace("³", "^3")
             .replace("⁴", "^4")
             .replace("⁵", "^5")
+            .replace("⁶", "^6")
+            .replace("⁷", "^7")
+            .replace("⁸", "^8")
+            .replace("⁹", "^9")
             .replace("π", "pi")
             .replace("√(", "sqrt(")
             .replace(Regex("""√([a-zA-Z0-9.]+)"""), "sqrt($1)")
+            .replace(Regex("""\\(sin|cos|tan|csc|sec|cot|log|ln|exp|sqrt|cbrt|abs)\b"""), "$1")
+        // Convert simple LaTeX \frac{a}{b} -> ((a)/(b))
+        var fracGuard = 0
+        val fracRegex = Regex("""\\d?frac\s*\{([^{}]+)}\s*\{([^{}]+)}""")
+        while (fracRegex.containsMatchIn(s) && fracGuard++ < 8) {
+            s = fracRegex.replace(s) { m -> "((${m.groupValues[1]})/(${m.groupValues[2]}))" }
+        }
+        // Convert \sqrt{a} or sqrt{a} -> sqrt(a) and ^{a} -> ^(a)
+        s = s.replace(Regex("""sqrt\s*\{([^{}]+)}"""), "sqrt($1)")
+            .replace(Regex("""\^\s*\{([^{}]+)}"""), "^($1)")
+            .replace("{", "(")
+            .replace("}", ")")
         // Replace simple paired absolute value bars |expr| → abs(expr)
         var guard = 0
         while (s.contains('|') && guard < 8) {
@@ -1235,59 +1310,166 @@ internal object MathExprParser {
         return v
     }
 
-    /** Extracts 1 to 3 plottable equations from a natural English / Hinglish / Hindi prompt. */
-    fun extractEquations(rawPrompt: String): List<ParsedMathEquation> {
+    /** Extracts 1 to 6 plottable equations / inequalities from a natural English / Hinglish / Hindi prompt. */
+    fun extractEquations(rawPrompt: String, maxEquations: Int = 6): List<ParsedMathEquation> {
+        val limit = maxEquations.coerceIn(1, 8)
         val norm = normalizeMathText(rawPrompt)
-        // Quick guard: skip prompts without any '=' or explicit trig/polynomial function of x
-        val eqCandidates = mutableListOf<String>()
+        val eqCandidates = mutableListOf<Triple<String, String, GraphInequality>>()
 
-        // Match segments around '=' containing valid math characters
-        val mathCharClass = """[0-9a-zA-Z_+\-*/^().,\s]"""
-        val eqRegex = Regex("""($mathCharClass{1,40})=($mathCharClass{1,60})""")
-        // Split around common English/Hinglish/Hindi conjunctions/punctuation first
-        val chunks = norm.split(
-            Regex("""[;,\n]|\b(and|aur|or|vs|versus|tatha|evam|with|for|ka\s+graph|ki\s+graph|graph\s+of|graph\s+banao|plot|draw|banao|bana\s*do)\b|और|का\s*ग्राफ|बनाओ|बना\s*दो""", RegexOption.IGNORE_CASE)
+        // Strip common equation numbering prefixes like "(1)", "Eq 1:", "1.", "•", "-"
+        val cleanedNorm = norm
+            .replace(Regex("""(?m)^\s*(?:[-*•]|(?:\(\d+\)|eq\.?\s*\d+|\d+[).:])\s*)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\(\s*[1-6]\s*\)\s*(?=[a-zA-Z0-9(+-])"""), " ; ")
+            .replace(Regex("""\beq(?:uation)?\.?\s*[1-6]\s*[:\-]\s*""", RegexOption.IGNORE_CASE), " ; ")
+
+        val mathCharClass = """[0-9a-zA-Z_+\-*/^().,±\s]"""
+        val relRegex = Regex("""($mathCharClass{1,45})(<=|>=|!=|=|<|>)($mathCharClass{1,70})""")
+
+        val chunks = cleanedNorm.split(
+            Regex("""[;,\n&]|\b(and|aur|or|vs|versus|tatha|evam|with|for|ka\s+graph|ki\s+graph|graph\s+of|graph\s+banao|graph\s+ka\s+sketch|sketch\s+of|sketch\s+banao|plot|draw|sketch|banao|bana\s*do|solve|then|also|bhi|dono)\b|और|तथा|का\s*ग्राफ|बनाओ|बना\s*दो""", RegexOption.IGNORE_CASE)
         )
         for (chunk in chunks) {
             val trimmed = chunk.trim()
-            if (!trimmed.contains('=')) continue
-            val m = eqRegex.find(trimmed) ?: continue
+            if (trimmed.isEmpty()) continue
+            val m = relRegex.find(trimmed) ?: continue
+            val opStr = m.groupValues[2]
+            if (opStr == "!=") continue
+            val ineq = when (opStr) {
+                ">=" -> GraphInequality.GTE
+                "<=" -> GraphInequality.LTE
+                ">" -> GraphInequality.GT
+                "<" -> GraphInequality.LT
+                else -> GraphInequality.NONE
+            }
             val lhsRaw = stripLeadingProse(m.groupValues[1])
-            val rhsRaw = stripTrailingProse(m.groupValues[2])
+            val rhsRaw = stripTrailingProse(m.groupValues[3])
             if (lhsRaw.isNotBlank() && rhsRaw.isNotBlank()) {
-                eqCandidates.add("$lhsRaw = $rhsRaw")
+                if (rhsRaw.contains('±')) {
+                    eqCandidates.add(Triple(lhsRaw, rhsRaw.replace("±", "+"), ineq))
+                    eqCandidates.add(Triple(lhsRaw, rhsRaw.replace("±", "-"), ineq))
+                } else {
+                    eqCandidates.add(Triple(lhsRaw, rhsRaw, ineq))
+                }
             }
         }
 
         val results = mutableListOf<ParsedMathEquation>()
-        for (cand in eqCandidates.take(3)) {
-            parseSingleEquation(cand)?.let { eq ->
-                if (results.none { it.displayLabel.equals(eq.displayLabel, ignoreCase = true) }) {
-                    results.add(eq)
-                }
+        fun addUnique(eq: ParsedMathEquation?) {
+            if (eq == null || results.size >= limit) return
+            val key = eq.displayLabel.replace(" ", "").lowercase(Locale.US)
+            if (results.none { it.displayLabel.replace(" ", "").lowercase(Locale.US) == key }) {
+                results.add(eq)
             }
         }
 
-        // Also handle shorthand without '=' like "graph of sin(x)", "plot x^2 - 4x + 3", "graph of cos(x)"
+        for ((lhs, rhs, ineq) in eqCandidates) {
+            if (results.size >= limit) break
+            addUnique(parseSingleEquation(lhs, rhs, ineq))
+        }
+
+        // Also handle shorthand without '=' like "graph of sin(x) and cos(x)", "plot x^2 - 4x + 3 and 2x + 1"
         if (results.isEmpty()) {
-            val bare = Regex(
-                """\b((?:\d*\s*)?(?:sin|cos|tan|log|ln|sqrt|exp|abs)\s*\(\s*[0-9x+\-*/^.\spi]+\s*\)(?:\s*[+\-*/^]\s*[0-9x.+\-()a-zA-Z]+)*)""",
+            val funcRegex = Regex(
+                """\b((?:[+\-]?\s*\d*\.?\d*\s*\*?\s*)?(?:sin|cos|tan|csc|sec|cot|log|ln|sqrt|cbrt|exp|abs)\s*\(\s*[0-9x+\-*/^.\spi]+\s*\)(?:\s*[+\-*/^]\s*[0-9x.+\-()a-zA-Z]+)*)""",
                 RegexOption.IGNORE_CASE
-            ).find(norm)?.groupValues?.get(1)?.trim()
-            if (!bare.isNullOrBlank() && bare.contains('x', ignoreCase = true) && isValidExprOfX(bare)) {
-                val trig = containsTrig(bare)
-                results.add(ParsedMathEquation.ExplicitY("y = ${prettyLabel(bare)}", bare, trig))
-            } else {
+            )
+            for (chunk in chunks) {
+                if (results.size >= limit) break
+                val bare = funcRegex.find(chunk)?.groupValues?.get(1)?.trim()
+                if (!bare.isNullOrBlank() && bare.contains('x', ignoreCase = true) && isValidExprOfX(bare)) {
+                    val trig = containsTrig(bare)
+                    addUnique(ParsedMathEquation.ExplicitY("y = ${prettyLabel(bare)}", bare, trig))
+                    continue
+                }
                 val poly = Regex("""((?:[+\-]?\s*\d*\.?\d*\s*\*?\s*(?<![a-zA-Z])x(?![a-zA-Z])\s*(?:\^\s*\d+)?)(?:\s*[+\-]\s*(?:\d*\.?\d*\s*\*?\s*(?<![a-zA-Z])x(?![a-zA-Z])(?:\s*\^\s*\d+)?|\d+\.?\d*))*)""")
-                    .findAll(norm)
+                    .findAll(chunk)
                     .map { it.value.trim() }
-                    .firstOrNull { it.contains('^') || (Regex("""(?<![a-zA-Z])x(?![a-zA-Z])""").containsMatchIn(it) && (it.contains('+') || it.contains('-'))) }
+                    .firstOrNull {
+                        it.contains('^') ||
+                            (Regex("""(?<![a-zA-Z])x(?![a-zA-Z])""").containsMatchIn(it) && (it.contains('+') || it.contains('-')))
+                    }
                 if (!poly.isNullOrBlank() && isValidExprOfX(poly)) {
-                    results.add(ParsedMathEquation.ExplicitY("y = ${prettyLabel(poly)}", poly, false))
+                    addUnique(ParsedMathEquation.ExplicitY("y = ${prettyLabel(poly)}", poly, false))
                 }
             }
         }
         return results
+    }
+
+    /**
+     * Extracts equations from [currentPrompt] first; if none are present (e.g. follow-up like
+     * `"iska graph ka sketch banao"` or `"dono equation plot karo"`), scans the most recent
+     * chat messages so follow-up graph requests always plot the ACTUAL equations from the thread!
+     */
+    fun extractEquationsWithHistory(
+        currentPrompt: String,
+        recentMessages: List<GuruChatMessage>,
+        maxEquations: Int = 6
+    ): List<ParsedMathEquation> {
+        val direct = extractEquations(currentPrompt, maxEquations = maxEquations)
+        if (direct.isNotEmpty()) return direct
+        val backWindow = recentMessages.takeLast(6).asReversed()
+        // Prefer user message equations first (less chance of picking intermediate algebra lines),
+        // then check fenced ```graph blocks or concise equations in recent assistant replies.
+        for (msg in backWindow) {
+            if (!msg.isUser) {
+                val graphFence = Regex("""```(?:graph|plot)\s*\n([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+                    .find(msg.text)?.groupValues?.get(1)
+                if (!graphFence.isNullOrBlank()) {
+                    val blockEqs = parseGraphCodeBlock(graphFence).equations
+                    if (blockEqs.isNotEmpty()) return blockEqs.take(maxEquations)
+                }
+            }
+        }
+        for (msg in backWindow) {
+            if (msg.isUser && msg.text.trim() != currentPrompt.trim()) {
+                val eqs = extractEquations(msg.text, maxEquations = maxEquations)
+                if (eqs.isNotEmpty()) return eqs
+            }
+        }
+        for (msg in backWindow) {
+            if (!msg.isUser) {
+                val eqs = extractEquations(msg.text, maxEquations = minOf(maxEquations, 4))
+                if (eqs.isNotEmpty()) return eqs
+            }
+        }
+        return emptyList()
+    }
+
+    /** Parses a fenced ```graph or ```plot Markdown block emitted by the AI Tutor. */
+    fun parseGraphCodeBlock(rawBlock: String): ParsedGraphBlock {
+        var title = ""
+        var sketch = false
+        var xMin: Double? = null
+        var xMax: Double? = null
+        var yMin: Double? = null
+        var yMax: Double? = null
+        val eqLines = mutableListOf<String>()
+
+        for (rawLine in rawBlock.replace("\r\n", "\n").lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
+            val lower = line.lowercase(Locale.US)
+            when {
+                lower.startsWith("title:") -> title = line.substringAfter(':').trim()
+                lower.startsWith("style:") -> sketch = lower.contains("sketch") || lower.contains("notebook")
+                lower.startsWith("xmin:") -> xMin = line.substringAfter(':').trim().toDoubleOrNull()
+                lower.startsWith("xmax:") -> xMax = line.substringAfter(':').trim().toDoubleOrNull()
+                lower.startsWith("ymin:") -> yMin = line.substringAfter(':').trim().toDoubleOrNull()
+                lower.startsWith("ymax:") -> yMax = line.substringAfter(':').trim().toDoubleOrNull()
+                else -> eqLines.add(line)
+            }
+        }
+        val equations = extractEquations(eqLines.joinToString("\n"), maxEquations = 6)
+        return ParsedGraphBlock(
+            title = title,
+            equations = equations,
+            sketchStyle = sketch,
+            xMin = xMin,
+            xMax = xMax,
+            yMin = yMin,
+            yMax = yMax
+        )
     }
 
     private fun stripLeadingProse(raw: String): String {
@@ -1339,16 +1521,27 @@ internal object MathExprParser {
         }
     }
 
-    private fun parseSingleEquation(cand: String): ParsedMathEquation? {
-        val parts = cand.split('=')
-        if (parts.size != 2) return null
-        val lhs = parts[0].trim()
-        val rhs = parts[1].trim()
+    private fun flipInequality(ineq: GraphInequality): GraphInequality = when (ineq) {
+        GraphInequality.GT -> GraphInequality.LT
+        GraphInequality.GTE -> GraphInequality.LTE
+        GraphInequality.LT -> GraphInequality.GT
+        GraphInequality.LTE -> GraphInequality.GTE
+        GraphInequality.NONE -> GraphInequality.NONE
+    }
+
+    private fun parseSingleEquation(
+        rawLhs: String,
+        rawRhs: String,
+        inequality: GraphInequality = GraphInequality.NONE
+    ): ParsedMathEquation? {
+        val lhs = rawLhs.trim()
+        val rhs = rawRhs.trim()
         if (lhs.isEmpty() || rhs.isEmpty()) return null
         val lhsLower = lhs.replace(" ", "").lowercase(Locale.US)
         val rhsLower = rhs.replace(" ", "").lowercase(Locale.US)
+        val sym = inequality.symbol
 
-        // Skip trivial non-equation text
+        // Skip trivial non-equation text or pure constant identities like "x = 2" in word solutions? Keep "x = 2" vertical line!
         if (!lhsLower.contains('x') && !lhsLower.contains('y') && !rhsLower.contains('x') && !rhsLower.contains('y')) {
             return null
         }
@@ -1357,20 +1550,22 @@ internal object MathExprParser {
         if (lhsLower == "y" || lhsLower == "f(x)" || lhsLower == "g(x)" || lhsLower == "h(x)") {
             if (!rhsLower.contains('y') && isValidExprOfX(rhs)) {
                 val prefix = if (lhsLower == "y") "y" else lhsLower
-                return ParsedMathEquation.ExplicitY("$prefix = ${prettyLabel(rhs)}", rhs, containsTrig(rhs))
+                return ParsedMathEquation.ExplicitY("$prefix $sym ${prettyLabel(rhs)}", rhs, containsTrig(rhs), inequality)
             }
         }
         // Reversed: f(x) = y
         if (rhsLower == "y" && !lhsLower.contains('y') && isValidExprOfX(lhs)) {
-            return ParsedMathEquation.ExplicitY("y = ${prettyLabel(lhs)}", lhs, containsTrig(lhs))
+            val flipped = flipInequality(inequality)
+            return ParsedMathEquation.ExplicitY("y ${flipped.symbol} ${prettyLabel(lhs)}", lhs, containsTrig(lhs), flipped)
         }
 
         // Case 2: x = constant or x = f(y)
         if (lhsLower == "x" && !rhsLower.contains('x') && isValidExprOfY(rhs)) {
-            return ParsedMathEquation.ExplicitX("x = ${prettyLabel(rhs)}", rhs)
+            return ParsedMathEquation.ExplicitX("x $sym ${prettyLabel(rhs)}", rhs, inequality)
         }
         if (rhsLower == "x" && !lhsLower.contains('x') && isValidExprOfY(lhs)) {
-            return ParsedMathEquation.ExplicitX("x = ${prettyLabel(lhs)}", lhs)
+            val flipped = flipInequality(inequality)
+            return ParsedMathEquation.ExplicitX("x ${flipped.symbol} ${prettyLabel(lhs)}", lhs, flipped)
         }
 
         // Case 3: Linear in y → solve explicitly `a*x + b*y + c = 0` → `y = (-a*x - c) / b`
@@ -1388,11 +1583,13 @@ internal object MathExprParser {
                     abs((a * -2 + b * 2 + c) - fneg) < 1e-6
                 if (isLinear && abs(b) > 1e-9) {
                     val expr = "((${-a})*x + (${-c})) / ($b)"
-                    return ParsedMathEquation.ExplicitY("${prettyLabel(lhs)} = ${prettyLabel(rhs)}", expr, false)
+                    val solvedIneq = if (b < 0.0) flipInequality(inequality) else inequality
+                    return ParsedMathEquation.ExplicitY("${prettyLabel(lhs)} $sym ${prettyLabel(rhs)}", expr, false, solvedIneq)
                 }
                 if (isLinear && abs(a) > 1e-9) {
                     val xVal = -c / a
-                    return ParsedMathEquation.ExplicitX("${prettyLabel(lhs)} = ${prettyLabel(rhs)}", xVal.toString())
+                    val solvedIneq = if (a < 0.0) flipInequality(inequality) else inequality
+                    return ParsedMathEquation.ExplicitX("${prettyLabel(lhs)} $sym ${prettyLabel(rhs)}", xVal.toString(), solvedIneq)
                 }
             }
             // Case 4: General implicit curve F(x, y) = 0 (circle, ellipse, hyperbola, etc.)

@@ -43,12 +43,7 @@ internal data class RenderedBitmapFile(
  */
 internal object GuruStudyDiagramRenderer {
 
-    private val curvePalette = intArrayOf(
-        Color.parseColor("#1D4ED8"), // Vivid Royal Blue
-        Color.parseColor("#DC2626"), // Crimson Red
-        Color.parseColor("#047857"), // Emerald Green
-        Color.parseColor("#7C3AED")  // Deep Violet
-    )
+    private val curvePalette: IntArray = GRAPH_CURVE_COLORS.map { it.argb.toInt() }.toIntArray()
 
     private val colorInk = Color.parseColor("#111827")
     private val colorSlate = Color.parseColor("#475569")
@@ -57,6 +52,10 @@ internal object GuruStudyDiagramRenderer {
     private val colorHeaderBg = Color.parseColor("#F8FAFC")
     private val colorGridMinor = Color.parseColor("#EEF2F7")
     private val colorGridMajor = Color.parseColor("#D5DFEC")
+    private val colorSketchPaper = Color.parseColor("#FFFDF5")
+    private val colorSketchHeader = Color.parseColor("#FAF5E6")
+    private val colorSketchGridMinor = Color.parseColor("#EAE7D9")
+    private val colorSketchGridMajor = Color.parseColor("#CFD8DC")
 
     private fun studyImagesDir(context: Context): File =
         File(context.filesDir, "guru_ai_images").apply { if (!exists()) mkdirs() }

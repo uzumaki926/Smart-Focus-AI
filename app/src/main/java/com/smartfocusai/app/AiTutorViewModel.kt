@@ -67,16 +67,61 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var screen by mutableStateOf("dashboard")
 
     var messageInput by mutableStateOf("")
-    var loading by mutableStateOf(false)
-        private set
-    var loadingStage by mutableStateOf("Thinking...")
-        private set
-    var streamingReplyText by mutableStateOf("")
-        private set
-    private var activeGenerationJob: kotlinx.coroutines.Job? = null
-    private var activeCancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-    var activeGenerationChatId by mutableStateOf("")
-        private set
+    // Each chat owns its generation, stream and cancellation token. Switching chats never
+    // transfers a stream to a different conversation or blocks a new request there.
+    private data class ChatGenerationState(
+        val cancelFlag: java.util.concurrent.atomic.AtomicBoolean,
+        val stage: String,
+        val partial: String = ""
+    )
+    private val activeChatGenerations = mutableStateMapOf<String, ChatGenerationState>()
+    private val generationJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    fun isChatGenerating(chatId: String): Boolean = activeChatGenerations.containsKey(chatId)
+    val loading: Boolean get() = isChatGenerating(currentChatId)
+    val loadingStage: String get() = activeChatGenerations[currentChatId]?.stage ?: "Thinking..."
+    val streamingReplyText: String get() = activeChatGenerations[currentChatId]?.partial.orEmpty()
+
+    private fun beginGeneration(chatId: String, stage: String): java.util.concurrent.atomic.AtomicBoolean {
+        check(!isChatGenerating(chatId))
+        return java.util.concurrent.atomic.AtomicBoolean(false).also {
+            activeChatGenerations[chatId] = ChatGenerationState(it, stage)
+        }
+    }
+
+    private fun updateGenerationStage(chatId: String, flag: java.util.concurrent.atomic.AtomicBoolean, stage: String) {
+        val current = activeChatGenerations[chatId]
+        if (current != null && current.cancelFlag === flag && !flag.get()) {
+            activeChatGenerations[chatId] = current.copy(stage = stage)
+        }
+    }
+
+    private fun updateGenerationPartial(chatId: String, flag: java.util.concurrent.atomic.AtomicBoolean, partial: String) {
+        val current = activeChatGenerations[chatId]
+        if (current != null && current.cancelFlag === flag && !flag.get()) {
+            activeChatGenerations[chatId] = current.copy(partial = partial)
+        }
+    }
+
+    private fun finishGeneration(chatId: String, flag: java.util.concurrent.atomic.AtomicBoolean) {
+        if (activeChatGenerations[chatId]?.cancelFlag === flag) {
+            activeChatGenerations.remove(chatId)
+            generationJobs.remove(chatId)
+        }
+    }
+
+    private fun cancelGeneration(chatId: String): String {
+        val state = activeChatGenerations.remove(chatId) ?: return ""
+        state.cancelFlag.set(true)
+        generationJobs.remove(chatId)?.cancel()
+        return state.partial.trim()
+    }
+
+    private fun launchGeneration(chatId: String, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        // LAZY registration prevents a synchronous completion from leaving a stale job behind.
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY, block = block)
+        generationJobs[chatId] = job
+        job.start()
+    }
 
     var savedCloudflareAccountId by mutableStateOf("")
         private set
@@ -155,8 +200,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     private val pendingPersistChats = java.util.concurrent.atomic.AtomicReference<List<GuruChat>?>(null)
 
     override fun onCleared() {
-        activeCancelFlag.set(true)
-        activeGenerationJob?.cancel()
+        activeChatGenerations.values.forEach { it.cancelFlag.set(true) }
+        generationJobs.values.forEach { it.cancel() }
+        activeChatGenerations.clear()
+        generationJobs.clear()
         webSearchJob?.cancel()
         super.onCleared()
     }
@@ -994,15 +1041,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteChat(chatId: String) {
-        if (loading && activeGenerationChatId == chatId) {
-            activeCancelFlag.set(true)
-            activeGenerationJob?.cancel()
-            activeGenerationJob = null
-            streamingReplyText = ""
-            activeGenerationChatId = ""
-            loading = false
-            loadingStage = "Thinking..."
-        }
+        cancelGeneration(chatId)
         val removed = chats.firstOrNull { it.id == chatId }
         val remaining = chats.filterNot { it.id == chatId }
         updateAndPersistChats(remaining)
@@ -1017,7 +1056,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteMessageFromChat(chatId: String, messageIndex: Int) {
-        if (loading && activeGenerationChatId == chatId) return
+        if (isChatGenerating(chatId)) return
         val target = chats.firstOrNull { it.id == chatId } ?: return
         if (messageIndex !in target.messages.indices) return
         val removedMsg = target.messages[messageIndex]
@@ -1078,32 +1117,20 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         updateAndPersistChats(updated)
     }
 
-    fun stopGenerating() {
-        if (!loading) return
-        activeCancelFlag.set(true)
-        activeGenerationJob?.cancel()
-        activeGenerationJob = null
-        val partial = streamingReplyText.trim()
-        val chatId = activeGenerationChatId
-        if (partial.isNotEmpty() && chatId.isNotEmpty()) {
+    fun stopGenerating(chatId: String = currentChatId) {
+        if (!isChatGenerating(chatId)) return
+        val partial = cancelGeneration(chatId)
+        if (partial.isNotEmpty()) {
             val latest = chats.firstOrNull { it.id == chatId }
             if (latest != null) {
-                val stoppedMsg = GuruChatMessage(
-                    text = "$partial\n\n*(Stopped)*",
-                    isUser = false
-                )
-                val finalChat = latest.copy(
-                    updatedAt = System.currentTimeMillis(),
-                    messages = latest.messages + stoppedMsg
-                )
+                val stoppedMsg = GuruChatMessage(text = "$partial\n\n*(Stopped)*", isUser = false)
+                val finalChat = latest.copy(updatedAt = System.currentTimeMillis(), messages = latest.messages + stoppedMsg)
                 updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == chatId })
             }
         }
-        streamingReplyText = ""
-        activeGenerationChatId = ""
-        loading = false
-        loadingStage = "Thinking..."
-        setInfoNotice(if (partial.isNotEmpty()) "Stopped — partial reply kept." else "Generation stopped.")
+        if (chatId == currentChatId) {
+            setInfoNotice(if (partial.isNotEmpty()) "Stopped — partial reply kept." else "Generation stopped.")
+        }
     }
 
     fun cancelWebSearch() {
@@ -1419,8 +1446,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         editingMessageIndex = null
         createPdfMode = false
         createImageMode = false
-        loading = true
         clearStatusNotice()
+        val initialStage = when {
+            wantsImageGen -> "Preparing study diagram (≤720p)..."
+            isWholeChatPdf || isPrevAnswerPdf -> "Creating PDF..."
+            hasImages -> "${effectiveProvider.name} · reading photo..."
+            wantsVideos -> "Finding verified study videos..."
+            shouldAutoWeb -> "${effectiveProvider.name} · searching web..."
+            else -> "${effectiveProvider.name} is thinking..."
+        }
+        val cancelFlag = beginGeneration(targetChatId, initialStage)
 
         if (wantsImageGen) {
             val cleanImgPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
@@ -1429,12 +1464,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val dedCfAcc = savedImageCfAccountId
             val keysSnapshot = savedKeys.toMap()
             val chatCfAcc = savedCloudflareAccountId
-            val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-            activeCancelFlag = cancelFlag
-            activeGenerationChatId = targetChatId
-            streamingReplyText = ""
-            loadingStage = "Preparing study diagram (≤720p)..."
-            activeGenerationJob = viewModelScope.launch {
+            launchGeneration(targetChatId) {
                 try {
                     val imgRes = withContext(Dispatchers.IO) {
                         GuruApiImageGenerator.generate(
@@ -1447,13 +1477,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             savedChatCfAccountId = chatCfAcc,
                             onStageUpdate = { stage ->
                                 viewModelScope.launch {
-                                    if (!cancelFlag.get()) loadingStage = stage
+                                    updateGenerationStage(targetChatId, cancelFlag, stage)
                                 }
                             },
                             isCancelled = { cancelFlag.get() }
                         )
                     }
-                    if (cancelFlag.get()) return@launch
+                    if (cancelFlag.get()) return@launchGeneration
                     val latestChat = chats.firstOrNull { it.id == targetChatId }
                     if (imgRes.isSuccess && latestChat != null) {
                         val gen = imgRes.getOrThrow()
@@ -1497,24 +1527,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         setErrorNotice("Diagram generation failed: ${e.message ?: "Unknown error"}")
                     }
                 } finally {
-                    if (!cancelFlag.get()) {
-                        streamingReplyText = ""
-                        activeGenerationChatId = ""
-                        activeGenerationJob = null
-                        loading = false
-                        loadingStage = "Thinking..."
-                    }
+                    finishGeneration(targetChatId, cancelFlag)
                 }
             }
             return
         }
 
         if (isWholeChatPdf || isPrevAnswerPdf) {
-            loadingStage = "Creating PDF..."
-            activeGenerationChatId = targetChatId
             val snapshotForChat = chat.copy(messages = baseMessages)
             val prevMsg = lastAssistantMsg
-            viewModelScope.launch {
+            launchGeneration(targetChatId) {
                 try {
                     val pdfOut = withContext(Dispatchers.IO) {
                         val res = if (isWholeChatPdf || prevMsg == null) {
@@ -1540,6 +1562,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             .getOrDefault("Downloads/SmartFocusAI/${file.name}")
                         Result.success(file to savedWhere)
                     }
+                    if (cancelFlag.get()) return@launchGeneration
                     val latestChat = chats.firstOrNull { it.id == targetChatId }
                     if (pdfOut.isSuccess && latestChat != null) {
                         val (file, savedWhere) = pdfOut.getOrThrow()
@@ -1558,31 +1581,22 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         setErrorNotice("PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}")
                     }
                 } catch (e: Exception) {
-                    setErrorNotice("PDF failed: ${e.message ?: "Unknown error"}")
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice("PDF failed: ${e.message ?: "Unknown error"}")
+                    }
                 } finally {
-                    activeGenerationChatId = ""
-                    loading = false
-                    loadingStage = "Thinking..."
+                    finishGeneration(targetChatId, cancelFlag)
                 }
             }
             return
         }
 
-        val activeImagePaths = collectRecentActiveImagePaths(updatedMessages, windowSize = 6)
+        val activeImagePaths = if (hasImages) imagePaths else collectRecentActiveImagePaths(updatedMessages, windowSize = 6)
 
-        loadingStage = when {
-            hasImages -> "${effectiveProvider.name} · reading photo..."
-            wantsVideos -> "Finding verified study videos..."
-            shouldAutoWeb -> "${effectiveProvider.name} · searching web..."
-            else -> "${effectiveProvider.name} is thinking..."
-        }
-        val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-        activeCancelFlag = cancelFlag
-        activeGenerationChatId = targetChatId
-        streamingReplyText = ""
-        activeGenerationJob = viewModelScope.launch {
+        launchGeneration(targetChatId) {
             try {
                 val outcome = executeEnrichedAiTurn(
+                    chatId = targetChatId,
                     providerId = effectiveProvider.id,
                     apiKey = apiKey,
                     model = model,
@@ -1601,7 +1615,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     currentTurnHasImages = hasImages,
                     cancelFlag = cancelFlag
                 )
-                if (cancelFlag.get()) return@launch
+                if (cancelFlag.get()) return@launchGeneration
                 val latestChat = chats.firstOrNull { it.id == targetChatId }
                 if (outcome.isSuccess && latestChat != null) {
                     val (baseMsg, routingNotice) = outcome.getOrThrow()
@@ -1626,13 +1640,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     setErrorNotice("Failed to get response: $errMsg")
                 }
             } finally {
-                if (!cancelFlag.get()) {
-                    streamingReplyText = ""
-                    activeGenerationChatId = ""
-                    activeGenerationJob = null
-                    loading = false
-                    loadingStage = "Thinking..."
-                }
+                finishGeneration(targetChatId, cancelFlag)
             }
         }
     }
@@ -1703,6 +1711,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
      * 6. Poisoned-history guard (`includeImages = false` whenever calling a text-only model)
      */
     private suspend fun executeSmartApiRequest(
+        chatId: String,
         primaryProviderId: String,
         primaryApiKey: String,
         configuredModel: String,
@@ -1722,11 +1731,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val isAutoPrimary = AiAutoModelRouter.isAutoModelSelection(primaryProviderId, configuredModel)
         if (isAutoPrimary && (primaryProviderId == "openrouter" || primaryProviderId == "groq")) {
-            loadingStage = when (taskKind) {
+            updateGenerationStage(chatId, cancelFlag, when (taskKind) {
                 AiTaskKind.VISION -> "$primaryName · finding best free vision model..."
                 AiTaskKind.DOCUMENT -> "$primaryName · finding best doc reader..."
                 else -> "$primaryName · selecting best model..."
-            }
+            })
         }
 
         val resolution = withContext(Dispatchers.IO) {
@@ -1748,22 +1757,26 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         var hybridVisionOcrHint = ""
         var fallbackLowResReply: Pair<String, String?>? = null
 
-        // Pre-fetch cached full-res on-device OCR text to send ALONGSIDE the photo as a hybrid
-        // reading aid (0 ms cache hit for newly attached photos; prevents Gemma 4 / VL models from
-        // complaining "resolution is too low" on dense A4 question papers!).
+        // Never wait for OCR on the normal vision path. Attachment import warms it in the
+        // background; text-only models or an unreadable-photo retry can explicitly wait for it.
         if (hasVisionInput && !cancelFlag.get()) {
-            val ocr = withContext(Dispatchers.IO) {
+            cachedOcrResult = GuruImageOcr.getCachedTextOnly(activeImagePaths)
+            if (cachedOcrResult?.hasReadableText == true) {
+                hybridVisionOcrHint = GuruImageOcr.formatHybridVisionOcrHint(cachedOcrResult!!)
+            }
+        }
+
+        suspend fun loadOcrForFallback(): OcrExtractionResult {
+            val result = withContext(Dispatchers.IO) {
                 GuruImageOcr.extractTextFromImages(
                     context = appCtx,
                     imagePaths = activeImagePaths,
                     isCancelled = { cancelFlag.get() }
                 )
             }
-            if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
-            cachedOcrResult = ocr
-            if (ocr.hasReadableText) {
-                hybridVisionOcrHint = GuruImageOcr.formatHybridVisionOcrHint(ocr)
-            }
+            cachedOcrResult = result
+            if (result.hasReadableText) hybridVisionOcrHint = GuruImageOcr.formatHybridVisionOcrHint(result)
+            return result
         }
 
         suspend fun runCandidateCall(
@@ -1772,9 +1785,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             pEndpoint: String,
             candidateModel: String,
             includeImgs: Boolean,
-            ocrCtx: String = ""
+            ocrCtx: String = "",
+            highRes: Boolean = false,
+            isBackup: Boolean = false
         ): Result<String> {
-            streamingReplyText = ""
+            updateGenerationPartial(chatId, cancelFlag, "")
             return withContext(Dispatchers.IO) {
                 requestAiProvider(
                     providerId = pId,
@@ -1786,12 +1801,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     videoSearchContext = videoContext,
                     ocrPhotoContext = ocrCtx,
                     includeImages = includeImgs,
+                    highResVision = highRes,
+                    connectTimeoutMs = 12_000,
+                    readTimeoutMs = if (isBackup) 55_000 else 110_000,
                     onPartialText = { partial ->
                         if (!cancelFlag.get()) {
                             viewModelScope.launch(Dispatchers.Main) {
-                                if (!cancelFlag.get() && loading) {
-                                    streamingReplyText = partial
-                                }
+                                updateGenerationPartial(chatId, cancelFlag, partial)
                             }
                         }
                     },
@@ -1804,7 +1820,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         for ((idx, candidateModel) in resolution.candidates.withIndex()) {
             if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
             val shortName = AiAutoModelRouter.shortModelName(candidateModel)
-            loadingStage = when {
+            updateGenerationStage(chatId, cancelFlag, when {
                 fallbackLowResReply != null -> "$primaryName · retrying sharper model ($shortName)..."
                 idx > 0 -> "$primaryName · trying backup ($shortName)..."
                 taskKind == AiTaskKind.VISION -> "$primaryName · reading photo ($shortName)..."
@@ -1812,13 +1828,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 isAutoPrimary -> "$primaryName · $shortName..."
                 GuruIntentRouter.wantsLongDetailedAnswer(userQuestion) -> "Writing detailed explanation..."
                 else -> "$primaryName is thinking..."
-            }
+            })
             val allowBinaryImages = hasVisionInput &&
                 !AiAutoModelRouter.isKnownTextOnlyModel(primaryProviderId, candidateModel)
+            if (hasVisionInput && !allowBinaryImages) {
+                updateGenerationStage(chatId, cancelFlag, "Reading photo text offline (OCR)...")
+                loadOcrForFallback()
+                if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+            }
             val tier1OcrCtx = when {
                 allowBinaryImages -> hybridVisionOcrHint
                 hasVisionInput && cachedOcrResult?.hasReadableText == true ->
-                    GuruImageOcr.formatOcrContextForPrompt(cachedOcrResult)
+                    GuruImageOcr.formatOcrContextForPrompt(cachedOcrResult!!)
                 else -> ""
             }
 
@@ -1828,22 +1849,35 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 pEndpoint = primaryCustomEndpoint,
                 candidateModel = candidateModel,
                 includeImgs = allowBinaryImages,
-                ocrCtx = tier1OcrCtx
+                ocrCtx = tier1OcrCtx,
+                isBackup = idx > 0
             )
             if (res.isSuccess) {
-                val replyText = res.getOrThrow()
+                var replyText = res.getOrThrow()
                 val isFreeTag = if (candidateModel.endsWith(":free")) " (free)" else ""
-                val hasMoreToTry = idx < resolution.candidates.lastIndex ||
-                    AiAutoModelRouter.VISION_PROVIDER_FALLBACK_ORDER.any { it != primaryProviderId && isProviderSavedConnected(it) } ||
-                    (cachedOcrResult?.hasReadableText == true)
-                // If this vision model refused claiming "resolution kam hai / blurry", auto-retry next sharper vision model!
-                if (hasVisionInput && hasMoreToTry && AiAutoModelRouter.isLowResolutionRefusalReply(replyText)) {
-                    streamingReplyText = ""
-                    if (fallbackLowResReply == null) {
-                        fallbackLowResReply = replyText to "Tip: Poore page ke bajay photo ke Crop icon se sirf zaroori question zoom-crop karke bhejein."
+                // If the fast upload was not legible, retry this same model once with a sharper
+                // image and OCR before switching models. This also works with a single candidate.
+                if (hasVisionInput && allowBinaryImages && AiAutoModelRouter.isLowResolutionRefusalReply(replyText)) {
+                    fallbackLowResReply = replyText to "Tip: Photo ke Crop icon se zaroori question zoom-crop karke bhejein."
+                    updateGenerationStage(chatId, cancelFlag, "$primaryName · retrying clearer photo...")
+                    val ocr = loadOcrForFallback()
+                    if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+                    val retry = runCandidateCall(
+                        pId = primaryProviderId,
+                        pKey = primaryApiKey,
+                        pEndpoint = primaryCustomEndpoint,
+                        candidateModel = candidateModel,
+                        includeImgs = true,
+                        ocrCtx = if (ocr.hasReadableText) GuruImageOcr.formatHybridVisionOcrHint(ocr) else "",
+                        highRes = true,
+                        isBackup = true
+                    )
+                    if (retry.isSuccess && !AiAutoModelRouter.isLowResolutionRefusalReply(retry.getOrThrow())) {
+                        replyText = retry.getOrThrow()
+                    } else {
+                        lastError = retry.exceptionOrNull()?.message ?: "Photo unclear for $shortName."
+                        continue
                     }
-                    lastError = "Low-resolution refusal from $shortName — trying next vision model."
-                    continue
                 }
                 val usedHybridTag = if (allowBinaryImages && hybridVisionOcrHint.isNotEmpty()) " + HD OCR" else ""
                 val notice = when {
@@ -1899,14 +1933,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 for (bModel in bRes.candidates) {
                     if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
                     val bShort = AiAutoModelRouter.shortModelName(bModel)
-                    loadingStage = "Reading photo via $bName ($bShort)..."
+                    updateGenerationStage(chatId, cancelFlag, "Reading photo via $bName ($bShort)...")
                     val attempt = runCandidateCall(
                         pId = backupId,
                         pKey = bKey,
                         pEndpoint = bEndpoint,
                         candidateModel = bModel,
                         includeImgs = true,
-                        ocrCtx = hybridVisionOcrHint
+                        ocrCtx = hybridVisionOcrHint,
+                        highRes = fallbackLowResReply != null,
+                        isBackup = true
                     )
                     if (attempt.isSuccess) {
                         val bReply = attempt.getOrThrow()
@@ -1927,14 +1963,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         // Tier 3 (Vision fallback on text-only / busy / low-res-refusing vision providers): Offline ML Kit OCR + fast text model
         if (hasVisionInput && !primaryHadAuthError && !cancelFlag.get()) {
-            loadingStage = "Reading photo text offline (OCR)..."
-            val ocr = cachedOcrResult ?: withContext(Dispatchers.IO) {
-                GuruImageOcr.extractTextFromImages(
-                    context = appCtx,
-                    imagePaths = activeImagePaths,
-                    isCancelled = { cancelFlag.get() }
-                )
-            }
+            updateGenerationStage(chatId, cancelFlag, "Reading photo text offline (OCR)...")
+            val ocr = loadOcrForFallback()
             if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
             if (ocr.hasReadableText) {
                 val ocrPrompt = GuruImageOcr.formatOcrContextForPrompt(ocr)
@@ -1952,7 +1982,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 for (tModel in textPool.candidates) {
                     if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
                     val tShort = AiAutoModelRouter.shortModelName(tModel)
-                    loadingStage = "$primaryName · solving from photo ($tShort)..."
+                    updateGenerationStage(chatId, cancelFlag, "$primaryName · solving from photo ($tShort)...")
                     val attempt = runCandidateCall(
                         pId = primaryProviderId,
                         pKey = primaryApiKey,
@@ -1989,7 +2019,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 for (tModel in textPool.candidates) {
                     if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
                     val tShort = AiAutoModelRouter.shortModelName(tModel)
-                    loadingStage = "$primaryName · $tShort..."
+                    updateGenerationStage(chatId, cancelFlag, "$primaryName · $tShort...")
                     val attempt = runCandidateCall(
                         pId = primaryProviderId,
                         pKey = primaryApiKey,
@@ -2024,6 +2054,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun executeEnrichedAiTurn(
+        chatId: String,
         providerId: String,
         apiKey: String,
         model: String,
@@ -2048,7 +2079,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         var fetchedVideos = emptyList<GuruVideoResult>()
 
         if (wantsVideos) {
-            loadingStage = "Searching study videos..."
+            updateGenerationStage(chatId, cancelFlag, "Searching study videos...")
             val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
             fetchedVideos = withContext(Dispatchers.IO) {
                 runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
@@ -2057,7 +2088,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (runAutoWeb) {
-            loadingStage = "Searching the web..."
+            updateGenerationStage(chatId, cancelFlag, "Searching the web...")
             val includeInitialImgs = fetchRealImages && GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
             val searchRes = withContext(Dispatchers.IO) {
                 runCatching {
@@ -2082,6 +2113,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         val videoContext = buildVideoPromptContext(fetchedVideos)
         val aiRes = executeSmartApiRequest(
+            chatId = chatId,
             primaryProviderId = providerId,
             primaryApiKey = apiKey,
             configuredModel = model,
@@ -2106,7 +2138,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val wantsStudyImage = fetchRealImages &&
             GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)
         if (wantsStudyImage) {
-            loadingStage = "Fetching web study images..."
+            updateGenerationStage(chatId, cancelFlag, "Fetching web study images...")
             val queries = if (imageTagQueries.isNotEmpty()) {
                 imageTagQueries
             } else {
@@ -2128,7 +2160,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         var pdfPath: String? = null
         var pdfTitle: String? = null
         if (wantsPdf) {
-            loadingStage = "Creating PDF..."
+            updateGenerationStage(chatId, cancelFlag, "Creating PDF...")
             val t = titleHint.ifBlank { "Study Notes" }
             val pdfRes = withContext(Dispatchers.IO) {
                 GuruPdfGenerator.createNotesPdf(
@@ -2152,7 +2184,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         var slidesPath: String? = null
         if (wantsSlides) {
-            loadingStage = "Creating Google Slides deck..."
+            updateGenerationStage(chatId, cancelFlag, "Creating Google Slides deck...")
             val t = titleHint.ifBlank { "Study Slides" }
             val sRes = withContext(Dispatchers.IO) {
                 GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
@@ -2288,7 +2320,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun regenerateLastResponse(targetChat: GuruChat) {
-        if (loading || readingDocument || processingImage) return
+        if (isChatGenerating(targetChat.id) || readingDocument || processingImage) return
         val lastUserIdx = targetChat.messages.indexOfLast { it.isUser }
         if (lastUserIdx < 0) return
 
@@ -2302,7 +2334,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             (prevReplyWasGeneratedImg || GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion))
 
         val conversation = targetChat.messages.take(lastUserIdx + 1)
-        val activeImagePaths = collectRecentActiveImagePaths(conversation, windowSize = 6)
+        val activeImagePaths = if (hasImg) conversation[lastUserIdx].allImagePaths
+            else collectRecentActiveImagePaths(conversation, windowSize = 6)
 
         val canRegenImg = hasAnyImageGenApiKey() ||
             (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(lastQuestion))
@@ -2350,8 +2383,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         )
         updateAndPersistChats(listOf(trimmedChat) + chats.filterNot { it.id == targetChat.id })
 
-        loading = true
-        loadingStage = when {
+        val initialStage = when {
             wantsImageGen -> "Regenerating study diagram (≤720p)..."
             hasImg -> "${effectiveProvider.name} · reading photo..."
             wantsVideos -> "Finding verified study videos..."
@@ -2360,10 +2392,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         clearStatusNotice()
         val targetId = targetChat.id
-        val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-        activeCancelFlag = cancelFlag
-        activeGenerationChatId = targetId
-        streamingReplyText = ""
+        val cancelFlag = beginGeneration(targetId, initialStage)
 
         if (wantsImageGen) {
             val cleanImgPrompt = GuruIntentRouter.extractImageGenerationPrompt(lastQuestion)
@@ -2372,7 +2401,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val dedCfAcc = savedImageCfAccountId
             val keysSnapshot = savedKeys.toMap()
             val chatCfAcc = savedCloudflareAccountId
-            activeGenerationJob = viewModelScope.launch {
+            launchGeneration(targetId) {
                 try {
                     val imgRes = withContext(Dispatchers.IO) {
                         GuruApiImageGenerator.generate(
@@ -2385,13 +2414,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             savedChatCfAccountId = chatCfAcc,
                             onStageUpdate = { stage ->
                                 viewModelScope.launch {
-                                    if (!cancelFlag.get()) loadingStage = stage
+                                    updateGenerationStage(targetId, cancelFlag, stage)
                                 }
                             },
                             isCancelled = { cancelFlag.get() }
                         )
                     }
-                    if (cancelFlag.get()) return@launch
+                    if (cancelFlag.get()) return@launchGeneration
                     val latest = chats.firstOrNull { it.id == targetId }
                     if (imgRes.isSuccess && latest != null) {
                         val gen = imgRes.getOrThrow()
@@ -2433,21 +2462,16 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         setErrorNotice("Regenerate diagram failed: ${e.message ?: "Unknown error"}")
                     }
                 } finally {
-                    if (!cancelFlag.get()) {
-                        streamingReplyText = ""
-                        activeGenerationChatId = ""
-                        activeGenerationJob = null
-                        loading = false
-                        loadingStage = "Thinking..."
-                    }
+                    finishGeneration(targetId, cancelFlag)
                 }
             }
             return
         }
 
-        activeGenerationJob = viewModelScope.launch {
+        launchGeneration(targetId) {
             try {
                 val outcome = executeEnrichedAiTurn(
+                    chatId = targetId,
                     providerId = effectiveProvider.id,
                     apiKey = apiKey,
                     model = model,
@@ -2465,7 +2489,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     currentTurnHasImages = hasImg,
                     cancelFlag = cancelFlag
                 )
-                if (cancelFlag.get()) return@launch
+                if (cancelFlag.get()) return@launchGeneration
                 val latestChat = chats.firstOrNull { it.id == targetId }
                 if (outcome.isSuccess && latestChat != null) {
                     val (replyMsg, routingNotice) = outcome.getOrThrow()
@@ -2480,13 +2504,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     setErrorNotice("Regenerate failed: $errMsg")
                 }
             } finally {
-                if (!cancelFlag.get()) {
-                    streamingReplyText = ""
-                    activeGenerationChatId = ""
-                    activeGenerationJob = null
-                    loading = false
-                    loadingStage = "Thinking..."
-                }
+                finishGeneration(targetId, cancelFlag)
             }
         }
     }

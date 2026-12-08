@@ -565,7 +565,8 @@ internal fun ChatSummaryRow(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
-    onEditMeta: (() -> Unit)? = null
+    onEditMeta: (() -> Unit)? = null,
+    isGenerating: Boolean = false
 ) {
     Surface(
         color = FocusPalette.Card,

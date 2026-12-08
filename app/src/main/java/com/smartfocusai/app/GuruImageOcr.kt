@@ -33,12 +33,97 @@ internal object GuruImageOcr {
     private data class CachedOcr(val text: String, val hasHindi: Boolean, val lastModified: Long)
 
     private const val MAX_CACHE_ENTRIES = 24
-    private const val OCR_TIMEOUT_SECONDS = 14L
+    private const val OCR_TIMEOUT_SECONDS = 6L
+    private const val OCR_PREWARM_MAX_DIM_PX = 1920
+
+    private val ocrExecutor = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "guru-mlkit-ocr").apply { isDaemon = true }
+    }
+    private val prewarmExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "guru-ocr-prewarm").apply { isDaemon = true }
+    }
 
     private val cacheLock = Any()
     private val cache = object : LinkedHashMap<String, CachedOcr>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedOcr>?): Boolean {
             return size > MAX_CACHE_ENTRIES
+        }
+    }
+
+    /**
+     * Instant **0 ms non-blocking** cache lookup for images that already finished background OCR.
+     * Used on the fast Vision path so sending a photo never stalls waiting for ML Kit.
+     */
+    fun getCachedTextOnly(
+        imagePaths: List<String>,
+        maxCharsPerImage: Int = 3_500
+    ): OcrExtractionResult? {
+        val validPaths = imagePaths.distinct().filter { it.isNotBlank() }
+        if (validPaths.isEmpty()) return null
+        val sections = mutableListOf<String>()
+        var withText = 0
+        var anyHindi = false
+        var allCached = true
+        for ((index, path) in validPaths.withIndex()) {
+            val file = File(path)
+            if (!file.exists() || !file.isFile || file.length() <= 0L) continue
+            val mtime = file.lastModified()
+            val cached = synchronized(cacheLock) {
+                cache[path]?.takeIf { it.lastModified == mtime }
+            }
+            if (cached == null) {
+                allCached = false
+                continue
+            }
+            val clean = cached.text.trim().take(maxCharsPerImage)
+            if (clean.isNotEmpty()) {
+                withText++
+                if (cached.hasHindi) anyHindi = true
+                if (validPaths.size > 1) sections.add("--- Photo ${index + 1} ---\n$clean")
+                else sections.add(clean)
+            }
+        }
+        if (sections.isEmpty() && !allCached) return null
+        return OcrExtractionResult(
+            combinedText = sections.joinToString("\n\n").trim(),
+            imagesWithText = withText,
+            totalImages = validPaths.size,
+            detectedHindi = anyHindi
+        )
+    }
+
+    /**
+     * Asynchronously pre-warms the ML Kit OCR cache in the background right after a photo is attached
+     * or cropped — photo attachment returns **immediately** without blocking the UI spinner.
+     */
+    fun preWarmCacheAsync(context: Context, savedFilePath: String) {
+        if (savedFilePath.isBlank()) return
+        val appCtx = context.applicationContext
+        runCatching {
+            prewarmExecutor.execute {
+                runCatching {
+                    val file = File(savedFilePath)
+                    if (!file.exists() || !file.isFile || file.length() <= 0L) return@execute
+                    val mtime = file.lastModified()
+                    val alreadyCached = synchronized(cacheLock) {
+                        cache[savedFilePath]?.lastModified == mtime
+                    }
+                    if (alreadyCached) return@execute
+                    val bmp = AiTutorStorage.decodeBoundedForOcr(savedFilePath, OCR_PREWARM_MAX_DIM_PX)
+                    if (bmp != null) {
+                        try {
+                            val entry = runOcrOnInputImage(InputImage.fromBitmap(bmp, 0), mtime)
+                            synchronized(cacheLock) { cache[savedFilePath] = entry }
+                        } finally {
+                            bmp.recycle()
+                        }
+                    } else {
+                        runOcrOnSingleFile(appCtx, file, mtime)?.let { fresh ->
+                            synchronized(cacheLock) { cache[savedFilePath] = fresh }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -126,21 +211,15 @@ internal object GuruImageOcr {
     }
 
     private fun runOcrOnInputImage(inputImage: InputImage, mtime: Long): CachedOcr {
-        // Run Latin and Devanagari recognizers concurrently to cut photo OCR latency roughly in half.
-        val pool = Executors.newFixedThreadPool(2)
-        val (latinText, devanagariText) = try {
-            val latinFuture = pool.submit(Callable { runSingleRecognizer(inputImage, useDevanagari = false) })
-            val devFuture = pool.submit(Callable { runSingleRecognizer(inputImage, useDevanagari = true) })
-            val latin = runCatching {
-                latinFuture.get(OCR_TIMEOUT_SECONDS + 2L, TimeUnit.SECONDS)
-            }.getOrDefault("")
-            val dev = runCatching {
-                devFuture.get(OCR_TIMEOUT_SECONDS + 2L, TimeUnit.SECONDS)
-            }.getOrDefault("")
-            latin to dev
-        } finally {
-            pool.shutdownNow()
-        }
+        // Run Latin and Devanagari recognizers concurrently on the shared daemon pool.
+        val latinFuture = ocrExecutor.submit(Callable { runSingleRecognizer(inputImage, useDevanagari = false) })
+        val devFuture = ocrExecutor.submit(Callable { runSingleRecognizer(inputImage, useDevanagari = true) })
+        val latinText = runCatching {
+            latinFuture.get(OCR_TIMEOUT_SECONDS + 1L, TimeUnit.SECONDS)
+        }.onFailure { latinFuture.cancel(true) }.getOrDefault("")
+        val devanagariText = runCatching {
+            devFuture.get(OCR_TIMEOUT_SECONDS + 1L, TimeUnit.SECONDS)
+        }.onFailure { devFuture.cancel(true) }.getOrDefault("")
 
         val hindiCharCount = countDevanagariChars(devanagariText)
         val preferDevanagari = shouldPreferDevanagariOcr(latinText, devanagariText)
@@ -217,13 +296,13 @@ internal object GuruImageOcr {
         val body = result.combinedText.trim()
         if (body.isEmpty()) return ""
         return buildString {
-            append("[FULL-RESOLUTION ON-DEVICE OCR REFERENCE — SENT ALONGSIDE THE ACTUAL PHOTO]\n")
+            append("[ON-DEVICE OCR REFERENCE — SENT ALONGSIDE THE ACTUAL PHOTO]\n")
             append("How to use both together:\n")
-            append("- You can SEE the actual photo AND you have this full-resolution OCR scan taken before network upload.\n")
+            append("- You can SEE the actual photo AND you may also use this on-device OCR scan as a secondary reference.\n")
             append("- ALWAYS rely on the actual photo for visual layout, fraction bars, exponents/powers, square roots, minus/plus/divide signs, geometry figures, graphs, matrices, and handwriting.\n")
             append("- Use the OCR text below to double-check tiny printed characters, small question numbers (`1(iii)`, `3(i)`), words, and Hindi/English text if the photo looks internally downscaled.\n")
             append("- Do NOT refuse with 'resolution is too low' if the requested question is readable from the photo + OCR text combined! Solve it cleanly step-by-step.\n\n")
-            append(body.take(9_000))
+            append(body.take(3_600))
         }
     }
 
