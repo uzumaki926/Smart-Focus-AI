@@ -564,7 +564,7 @@ object FocusOverlayLockManager {
         timerCard.addView(track)
 
         val subtitle = TextView(appCtx).apply {
-            text = "Focus screen is locked. Back, Home & Recents stay blocked until your session ends."
+            text = "Return to the timer or open a study shortcut. Android screen pinning is controlled separately."
             setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
@@ -648,7 +648,7 @@ object FocusOverlayLockManager {
         essentialsCard.addView(
             makeSectionHeader(
                 appCtx,
-                "ESSENTIALS · ALWAYS ALLOWED",
+                "ESSENTIAL SHORTCUTS",
                 if (isDarkOverlay) Color.parseColor("#9AD9C7") else Color.parseColor("#3C504B")
             )
         )
@@ -686,17 +686,12 @@ object FocusOverlayLockManager {
         }
         essentialsCard.addView(essRow)
 
-        // Allowed Study Slot apps (or Deep Lock notice)
-        val slotHeaderTitle = if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) {
-            "STUDY SLOTS · DEEP LOCK"
-        } else {
-            "ALLOWED STUDY SLOTS"
-        }
+        // Optional study shortcuts; this version does not inspect or block other apps.
         essentialsCard.addView(
             makeSectionHeader(
                 appCtx,
-                slotHeaderTitle,
-                if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) Color.parseColor("#6B4CE6") else Color.parseColor("#1B6B5C")
+                "STUDY SHORTCUTS",
+                Color.parseColor("#1B6B5C")
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -706,22 +701,10 @@ object FocusOverlayLockManager {
         )
 
         val slotPackages = AccessibilityHelper.getSlotPackages(appCtx)
-        if (snapshot.blockMode == FocusBlockMode.DEEP_LOCK) {
+        if (slotPackages.isEmpty()) {
             essentialsCard.addView(
                 TextView(appCtx).apply {
-                    text = "Deep Lock active — only Phone, SMS, Contacts & AI Tutor are unlocked."
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(appCtx, 6) }
-                }
-            )
-        } else if (slotPackages.isEmpty()) {
-            essentialsCard.addView(
-                TextView(appCtx).apply {
-                    text = "No study apps added to slots. All other apps stay locked."
+                    text = "No study shortcuts yet. Add them on the Focus screen."
                     setTextColor(Color.parseColor("#94A3B8"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     layoutParams = LinearLayout.LayoutParams(
@@ -799,7 +782,7 @@ object FocusOverlayLockManager {
     private fun bindSnapshotToOverlay(
         appCtx: Context,
         snapshot: FocusSessionSnapshot,
-        blockedPackage: String
+        @Suppress("UNUSED_PARAMETER") blockedPackage: String
     ) {
         val statusColor = when {
             snapshot.isPaused -> Color.parseColor("#B45309")
@@ -821,29 +804,9 @@ object FocusOverlayLockManager {
             )
         }
 
-        attemptsBadgeText?.apply {
-            if (snapshot.sessionBlockedAttempts > 0) {
-                visibility = View.VISIBLE
-                text = "${snapshot.sessionBlockedAttempts} blocked"
-            } else {
-                visibility = View.GONE
-            }
-        }
-
-        blockedBannerText?.apply {
-            if (blockedPackage.isNotBlank()) {
-                val appName = try {
-                    val info = appCtx.packageManager.getApplicationInfo(blockedPackage, 0)
-                    appCtx.packageManager.getApplicationLabel(info).toString()
-                } catch (_: PackageManager.NameNotFoundException) {
-                    blockedPackage.substringAfterLast('.')
-                }
-                text = "Blocked: $appName — stay locked in!"
-                visibility = View.VISIBLE
-            } else {
-                visibility = View.GONE
-            }
-        }
+        // Legacy per-app blocking badges are deliberately hidden.
+        attemptsBadgeText?.visibility = View.GONE
+        blockedBannerText?.visibility = View.GONE
 
         sessionLabelText?.text = snapshot.label.ifBlank { "Deep Focus" }
         timerDigitsText?.text = formatCountdownClock(snapshot.remainingSeconds)

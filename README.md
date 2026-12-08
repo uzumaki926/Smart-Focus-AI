@@ -5,7 +5,7 @@
 ![Language: Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF)
 ![UI: Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)
 
-**Smart Focus AI** is a privacy-first, open-source Android study app combining a **Focus Timer with optional screen lock** with a **bring-your-own-key (BYOK) AI Study Tutor**, **zero-typo ≤720p textbook diagram & math graph engine**, and **offline English + Hindi OCR**.
+**Smart Focus AI** is a privacy-first, open-source Android study app combining a **Focus Timer with optional screen lock** with a **bring-your-own-key (BYOK) AI Study Tutor**, **local study diagrams and math graphs**, and **offline English + Hindi OCR**.
 
 ---
 
@@ -28,10 +28,12 @@
   - **OpenAI:** `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-5.4-mini`, `gpt-4.1-mini`, `gpt-4o-mini`
 - **Smart Auto-Select + Live Model Discovery:** Auto-selects the best active model per message (`CHAT`, `VISION`, `DOCUMENT`, `DEEP_REASONING`), auto-retries on quota/errors, auto-migrates retired model IDs to `auto`, and lets you manually tap any active model chip (with `↻ Sync live` `/models` discovery).
 
-### Zero-Typo Study-Only Diagrams & Graphs (≤ 720p)
+### Study-Only Diagrams & Graphs
 - Rejects non-educational prompts before spending API credits.
 - **16 Native NCERT Vector Diagrams (`720×520` Android Canvas PNG):** Real system fonts + straight dot-anchored leader lines (`Stomata`, `Plant Cell`, `Animal Cell`, `Human Heart`, `Neuron`, `Nephron`, dynamic `Bohr Atom Z=1..20`, `Photosynthesis`, `Water Cycle`, `Flower Parts`, `Electric Circuit`, `Respiratory System`, `Digestive System`, `DNA Double Helix`, `Earth Layers`, `Solar System`) — **0% spelling mistakes**.
-- **Math Graphs:** Local equation and inequality plots, color legends, and intersection markers; no AI key is needed for graph-only requests.
+- **Math Graphs:** Local equation and inequality plots, color legends, and approximate intersection markers; no AI key is needed for graph-only requests. Point-set plotting is not supported.
+- **Visual Revision:** Generate local sketch-note pages and mind maps from tutor answers; choose a teaching mode or revisit missed quiz questions in the local Mistake Notebook.
+- **Independent Chats:** Responses continue separately across conversations, with per-chat progress and stop controls.
 - **Physics Optics Ray Diagrams (`720×480`):** Formula-accurate mirrors, lenses, glass slab & prism.
 - **Timelines & Flowcharts (`≤720p`):** LLM JSON blueprint → crisp vector Canvas plates.
 - **Text-Free AI Diagrams + Vision-LLM Label Anchoring:** Diffusion models (`Cloudflare FLUX.1-schnell`, `Hugging Face`, `Pollinations`, `OpenRouter`, `Gemini`, `OpenAI`) render clean **unlabeled** 2D line-art; any connected Vision key locates `(x, y)` coordinates so Android Canvas draws exact-spelling system-font callouts.

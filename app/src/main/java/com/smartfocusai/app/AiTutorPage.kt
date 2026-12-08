@@ -830,7 +830,7 @@ fun AiTutorPage(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• 90-day screen-time snapshots, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
+                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• Saved quiz mistakes, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
                         color = FocusPalette.TextSecondary,
                         fontSize = 11.8.sp,
                         lineHeight = 16.5.sp
@@ -3603,7 +3603,7 @@ fun AiTutorPage(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and 90-day usage reports in one tap.",
+                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and saved quiz mistakes in one tap.",
                                     color = FocusPalette.TextMuted,
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp

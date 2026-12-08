@@ -3,7 +3,6 @@ package com.smartfocusai.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -568,14 +567,6 @@ internal fun FocusHubPage(
         )
     }
 
-    val openPreviewBlockScreen: () -> Unit = {
-        context.startActivity(
-            Intent(context, FocusBlockActivity::class.java).apply {
-                putExtra(FocusBlockActivity.EXTRA_PREVIEW_MODE, true)
-            }
-        )
-    }
-
     // -------------------------------------------------------------------------
     // ACTIVE / PAUSED FOCUS VIEW (Editorial Phone-3 Full-Focus Screen)
     // -------------------------------------------------------------------------
@@ -640,7 +631,6 @@ internal fun FocusHubPage(
                     onExpandedChange = { showOverflowMenu = it },
                     onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
                     onOpenDailyGoal = { showGoalDialog = true },
-                    onPreviewBlockScreen = openPreviewBlockScreen,
                     onOpenPrivacy = { showFullPrivacyPolicyDialog = true }
                 )
             }
@@ -956,7 +946,7 @@ internal fun FocusHubPage(
                     )
                     Text(
                         text = if (overlayEnabled) {
-                            "Screen Lock Active · Back, Home & Recents covered"
+                            "Focus overlay available · screen pinning is separate"
                         } else {
                             "Tap to enable Screen Lock Overlay (optional)"
                         },
@@ -1112,7 +1102,6 @@ internal fun FocusHubPage(
                 onExpandedChange = { showOverflowMenu = it },
                 onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
                 onOpenDailyGoal = { showGoalDialog = true },
-                onPreviewBlockScreen = openPreviewBlockScreen,
                 onOpenPrivacy = { showFullPrivacyPolicyDialog = true }
             )
         }
@@ -1344,7 +1333,7 @@ internal fun FocusHubPage(
                         )
                     }
                     Text(
-                        text = "Allow “Display over other apps” so Home & Recents stay covered during Focus Timer.",
+                        text = "Allow “Display over other apps” to show the optional Focus overlay when you leave the timer.",
                         color = FocusPaper.TextSecondary,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -1575,7 +1564,6 @@ private fun FocusOverflowMenuButton(
     onExpandedChange: (Boolean) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenDailyGoal: () -> Unit,
-    onPreviewBlockScreen: () -> Unit,
     onOpenPrivacy: () -> Unit
 ) {
     Box {
@@ -1616,13 +1604,6 @@ private fun FocusOverflowMenuButton(
                 onClick = {
                     onExpandedChange(false)
                     onOpenDailyGoal()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Preview Lock Screen", color = FocusPaper.TextPrimary, fontWeight = FontWeight.Medium) },
-                onClick = {
-                    onExpandedChange(false)
-                    onPreviewBlockScreen()
                 }
             )
             DropdownMenuItem(

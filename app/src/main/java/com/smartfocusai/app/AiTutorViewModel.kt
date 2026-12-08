@@ -76,6 +76,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     )
     private val activeChatGenerations = mutableStateMapOf<String, ChatGenerationState>()
     private val generationJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    // Persist until the private-data wipe/restart completes; no new work may recreate data.
+    private var dataResetInProgress = false
     private val deferredChatErrors = mutableMapOf<String, String>()
     fun isChatGenerating(chatId: String): Boolean = activeChatGenerations.containsKey(chatId)
     val loading: Boolean get() = isChatGenerating(currentChatId)
@@ -209,9 +211,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
     /** Stop and join outstanding app work before deleting private files or credentials. */
     suspend fun prepareForDataReset() {
+        dataResetInProgress = true
         activeChatGenerations.values.forEach { it.cancelFlag.set(true) }
         pendingPersistChats.set(null)
-        val children = viewModelScope.coroutineContext[kotlinx.coroutines.Job]?.children?.toList().orEmpty()
+        // Cancel the scope itself, not just a snapshot of its children: this also prevents
+        // new persistence, import or generation tasks from starting during the reset.
+        val rootJob = viewModelScope.coroutineContext[kotlinx.coroutines.Job]
+        val children = rootJob?.children?.toList().orEmpty()
+        rootJob?.cancel()
         children.forEach { it.cancel() }
         children.forEach { it.join() }
         activeChatGenerations.clear()
@@ -748,6 +755,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun updateAndPersistChats(updated: List<GuruChat>) {
+        if (dataResetInProgress) return
         chats = updated
         // Atomic latest-wins serialized write prevents out-of-order disk overwrites
         // when two state mutations (e.g. rename + tag) fire back-to-back.
@@ -1892,7 +1900,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 val ocr = loadOcrForFallback()
                 if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
                 // Never ask a text-only model to solve a new photo it cannot see and OCR could not read.
-                if (currentTurnHasImages && !ocr.hasReadableText) {
+                if ((currentTurnHasImages || GuruIntentRouter.looksLikePhotoFollowUp(userQuestion)) && !ocr.hasReadableText) {
                     lastError = "Photo text was not readable offline. Try a clearer close-up or a vision-capable provider."
                     continue
                 }
@@ -2064,8 +2072,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val tErr = attempt.exceptionOrNull()?.message.orEmpty()
                     if (AiAutoModelRouter.isAuthOrKeyError(tErr)) break
                 }
-            } else if (!currentTurnHasImages) {
-                // Follow-up text turn after an earlier image with no OCR text (e.g. pure diagram): answer text cleanly without poisoning history
+            } else if (!currentTurnHasImages && !GuruIntentRouter.looksLikePhotoFollowUp(userQuestion)) {
+                // Only independent text turns may continue without OCR; a photo-related follow-up
+                // must not pretend it can see an image when every vision/OCR attempt failed.
                 val textPool = withContext(Dispatchers.IO) {
                     AiAutoModelRouter.resolveCandidates(
                         providerId = primaryProviderId,

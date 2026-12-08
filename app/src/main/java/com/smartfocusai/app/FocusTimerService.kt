@@ -209,10 +209,6 @@ class FocusTimerService : Service() {
 
             val details = buildString {
                 append("${summary.minutes} min ${summary.label}")
-                if (summary.blockedAttempts > 0) {
-                    val word = if (summary.blockedAttempts == 1) "distraction" else "distractions"
-                    append(" · ${summary.blockedAttempts} $word shielded")
-                }
                 if (summary.currentStreakDays > 1) {
                     append(" · ${summary.currentStreakDays}-day streak")
                 }
@@ -654,7 +650,7 @@ class FocusTimerService : Service() {
 
         val formatted = formatCountdownClock(snapshot.remainingSeconds)
         val shieldStatus = when {
-            AccessibilityHelper.hasOverlayPermission(this) -> "Screen Lock active"
+            AccessibilityHelper.hasOverlayPermission(this) -> "Focus overlay available"
             snapshot.strictMode -> "Strict Focus active"
             else -> "Focus Timer active"
         }

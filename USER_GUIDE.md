@@ -1,6 +1,6 @@
 # Smart Focus AI — User Guide
 
-Welcome to **Smart Focus AI**! This guide covers setting up the **Focus Timer & Screen Lock**, connecting a **free AI API key**, switching between **Auto-Select** and **manual models**, generating **zero-typo study diagrams & math graphs**, and reading **photos/PDFs**.
+Welcome to **Smart Focus AI**! This guide covers setting up the **Focus Timer & Screen Lock**, connecting a **free AI API key**, switching between **Auto-Select** and **manual models**, generating **study diagrams & math graphs**, and reading **photos/PDFs**.
 
 ---
 
@@ -36,21 +36,22 @@ Smart Focus AI runs strictly on **your own encrypted API key** (stored locally w
 
 ---
 
-## 3. Study-Only Diagrams & Math Graphs (≤ 720p, Zero Spelling Mistakes)
+## 3. Study-Only Diagrams & Math Graphs
 
 Smart Focus AI generates **educational/academic diagrams only** (non-study prompts like wallpapers, cars, anime, gaming logos, or celebrities are politely blocked to save your free API quota).
 
 ### How to Generate
 Tap the **Study Diagram** chip in AI Tutor or simply type *"Draw a labeled diagram of..."* / *"Plot graph of..."*:
 
-1. **16 Instant Exact NCERT Vector Diagrams (`720×520`, 0% spelling errors — uses a connected key when routed through diagram generation):**
+1. **Built-in NCERT-style vector diagrams (`720×520`, uses a connected key when routed through diagram generation):**
    - **Biology:** Stomata (Open & Closed), Plant Cell, Animal Cell, Human Heart, Neuron (Nerve Cell), Nephron, Photosynthesis, Parts of a Flower, Human Respiratory System, Human Digestive System, DNA Double Helix
    - **Chemistry:** Bohr Atomic Structure (**dynamic Z = 1 to 20**, e.g. Hydrogen, Carbon, Oxygen, Sodium, Chlorine, Calcium!)
    - **Physics:** Simple Electric Circuit (with Ammeter & Voltmeter)
    - **Geography / Astronomy:** Water Cycle, Layers of the Earth, Solar System
-2. **Exact Mathematical Equation Graphs (`720×540`):**
+2. **Local mathematical equation graphs:**
    - Examples: `y = x^2 - 4`, `y = 2x + 3`, `y = sin(x)`, `y = cos(x)`, `y = x^3 - 3x`, `y = 2x + 1 and y = -x + 4`
-   - Clean coordinate axes, grid, tick numbers, intersections, and equation **only** — no distracting part-name clutter.
+   - Up to six parsed equations or inequalities with colored curves and a legend. Supported roots and pairwise intersections are approximate; strict inequalities use dashed boundaries. Verify important results against the equations.
+   - Graph-only requests need no AI key. If a graph cannot be parsed, provide equations such as `y = x^2` and `y = 2x + 1`. Point-set plotting is not currently supported.
 3. **Physics Optics Ray Diagrams (`720×480`):**
    - Concave/convex mirror & lens object positions (`at infinity`, `beyond C`, `at C`, `between C and F`, `at F`, `between F and P`), glass slab refraction, and prism dispersion.
 4. **History Timelines & CS/Science Flowcharts (`≤720p`):**
@@ -69,8 +70,12 @@ Tap the **Study Diagram** chip in AI Tutor or simply type *"Draw a labeled diagr
 
 ---
 
-## 5. Exporting Notes & Slides
+## 5. Study Modes, Revision & Exports
 
+- **Study modes:** Choose a chip above the chat composer for the teaching style you want. The chosen mode is used for the next response; you can switch modes between messages.
+- **Visual Sketch Notes / Mind Map:** Choose a visual mode or use the attachment menu, then ask about your topic. The tutor generates the text and the app turns its headings and key points into local image pages. Review the original answer too, since visual summaries can truncate long text.
+- **Practice:** Open the quiz/flashcards in a tutor response. Retry missed flashcards, or open the local **Mistake Notebook** from the Tutor home to practice, review, mark mastered or delete missed quiz questions.
+- **Separate chats:** A reply can continue generating while you open or start another chat. Stop only cancels the current chat's reply; partial text may be retained.
 - Ask AI Tutor *"Create a PDF of..."* or *"Make slides / PPTX on..."* to generate formatted study files right on your phone, or use **Settings → Google Connectors** to optionally save to Google Drive/Docs/Sheets/Slides.
 
 ---
