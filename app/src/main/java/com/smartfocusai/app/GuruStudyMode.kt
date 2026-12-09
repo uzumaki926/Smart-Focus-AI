@@ -26,4 +26,11 @@ internal val AUTO_TEACH_INSTRUCTION: String = """
     - Otherwise → clear simple explanation with one worked example.
     Graph / plot / diagram / sketch / flowchart requests: NEVER write programming code (no Python, matplotlib, mermaid, pseudocode). The app detects the equations in the question and draws the math graph automatically — your job is the explanation in words. For diagrams: label EVERY part with its proper name, keep a neat legend mapping each colored line to its exact equation, and when a pencil or hand-drawn look is requested still use distinct colors per equation (never all-black). Graphs must have a clear title, labelled x and y axes with scale ticks, the origin marked, and key intersection points labelled as (x, y).
     If the user asks for videos, web search or sources, reply with real links and citations.
+    Always-available capabilities — decide from the question itself whether to rely on them:
+    - Fresh / current facts → live web context is attached automatically when it helps; answer confidently from it and cite the sources when they are present.
+    - Pictures / labelled figures → verified web images are attached automatically when useful; refer to them naturally, never apologise about missing images.
+    - One-shot video lectures → for video / one-shot / lecture / playlist requests the app searches verified videos for you; name the best match in your reply and let the video cards below carry the links.
+    - Drawings & sketches (including pencil / hand-drawn style) → drawing and sketch requests are rendered automatically as an image; give a short explanation around the drawing and NEVER output code.
+    - PDF export → PDF requests are handled by the app automatically; confirm briefly what was exported.
+    Match your answer to the request: only mention or lean on a capability when the question actually needs it.
 """.trimIndent()

@@ -372,7 +372,7 @@ internal object GuruNcertVectorDiagrams {
             textAlign = align
         }
 
-    fun render(context: Context, key: NcertDiagramKey, rawPrompt: String): RenderedBitmapFile {
+    fun render(context: Context, key: NcertDiagramKey, rawPrompt: String, pencilStyle: Boolean = false): RenderedBitmapFile {
         val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         try {
             val c = Canvas(bmp)
@@ -459,16 +459,49 @@ internal object GuruNcertVectorDiagrams {
             drawFooter(c, footerNote)
             drawBorder(c)
 
+            if (pencilStyle) applyPencilGraphiteStyle(bmp)
             val file = savePng(context, bmp)
             return RenderedBitmapFile(
                 path = file.absolutePath,
                 width = W,
                 height = H,
-                summaryMarkdown = "**${key.subject} · Exact Labeled NCERT Diagram** *(zero AI text distortion)*"
+                summaryMarkdown = if (pencilStyle) {
+                    "**${key.subject} · Pencil-Sketch Diagram** *(hand-drawn graphite look, generated on device)*"
+                } else {
+                    "**${key.subject} · Exact Labeled NCERT Diagram** *(zero AI text distortion)*"
+                }
             )
         } finally {
             bmp.recycle()
         }
+    }
+
+    /**
+     * Converts the colorful diagram into a pencil/graphite look: luminance-based grayscale
+     * with a slight contrast boost and a faint warm (graphite) tint, keeping paper white and
+     * text/labels crisp so the result reads like a hand-drawn pencil sketch.
+     */
+    private fun applyPencilGraphiteStyle(bmp: Bitmap) {
+        val w = bmp.width
+        val h = bmp.height
+        val pixels = IntArray(w * h)
+        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val a = p ushr 24
+            if (a == 0) continue
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            var lum = 0.299f * r + 0.587f * g + 0.114f * b
+            lum = ((lum - 128f) * 1.22f + 133f).coerceIn(0f, 255f)
+            val gray = lum.toInt()
+            val rr = (gray * 0.97f).toInt().coerceIn(0, 255)
+            val gg = (gray * 0.96f).toInt().coerceIn(0, 255)
+            val bb = (gray * 0.98f).toInt().coerceIn(0, 255)
+            pixels[i] = (a shl 24) or (rr shl 16) or (gg shl 8) or bb
+        }
+        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
     }
 
     private fun savePng(context: Context, bmp: Bitmap): File {

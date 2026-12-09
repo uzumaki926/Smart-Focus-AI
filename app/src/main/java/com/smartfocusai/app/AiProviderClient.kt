@@ -85,16 +85,15 @@ internal val GURU_PROVIDERS = listOf(
         )
     ),
     GuruProvider(
-        id = "nvidia",
-        name = "NVIDIA NIM (Free)",
-        defaultModel = "nvidia/llama-3.1-nemotron-70b-instruct",
-        website = "https://build.nvidia.com/",
-        defaultUrl = "https://integrate.api.nvidia.com/v1",
+        id = "zai",
+        name = "Z.AI GLM (Free)",
+        defaultModel = "glm-4.7-flash",
+        website = "https://z.ai/manage-apikey/apikey-list",
+        defaultUrl = "https://api.z.ai/api/paas/v4",
         suggestedModels = listOf(
-            "nvidia/llama-3.1-nemotron-70b-instruct",
-            "meta/llama-3.3-70b-instruct",
-            "meta/llama-3.1-8b-instruct",
-            "mistralai/mistral-7b-instruct-v0.3"
+            "glm-4.7-flash",
+            "glm-4.5-flash",
+            "glm-4.6v-flash"
         )
     ),
     GuruProvider(
@@ -490,7 +489,7 @@ internal fun requestAiProvider(
 
         val isGemini = providerId == "gemini"
         val wantsStream = onPartialText != null &&
-            providerId in setOf("gemini", "openai", "groq", "nvidia", "openrouter", "cloudflare")
+            providerId in setOf("gemini", "openai", "groq", "zai", "openrouter", "cloudflare")
         val requestUrl = when (providerId) {
             "gemini" -> {
                 val encodedModel = URLEncoder.encode(cleanModel, "UTF-8")
@@ -502,7 +501,7 @@ internal fun requestAiProvider(
             }
             "openai" -> "https://api.openai.com/v1/chat/completions"
             "groq" -> "https://api.groq.com/openai/v1/chat/completions"
-            "nvidia" -> "https://integrate.api.nvidia.com/v1/chat/completions"
+            "zai" -> "https://api.z.ai/api/paas/v4/chat/completions"
             "cloudflare" -> resolveCloudflareWorkersAiUrl(customApiUrl).getOrThrow()
             "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
             "custom" -> validateCustomApiEndpoint(customApiUrl).getOrThrow()

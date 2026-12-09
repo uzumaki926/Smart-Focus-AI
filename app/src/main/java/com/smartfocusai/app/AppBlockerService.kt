@@ -49,6 +49,11 @@ class TaskRemovalWatcherService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        // NEVER tear the shield down while a focus session is still running: swiping cards
+        // (ours or another app's) from Recents must not silently kill an active timer/shield.
+        if (FocusSessionStore.getSnapshot(applicationContext).isActive) {
+            return
+        }
         AppBlockerService.requestDisableSelf(applicationContext)
         stopSelf()
     }
@@ -206,10 +211,12 @@ class AppBlockerService : AccessibilityService() {
         } else if (isAutoDisableArmed(this) && !FocusSessionStore.isPermissionSetupInProgress()) {
             // If an OEM killed & rebound the process right after the user swiped the app from Recents,
             // confirm briefly that no app task remains in Recents and turn Accessibility OFF cleanly.
+            // An ACTIVE focus session is exempt — the shield must survive Recents swipes.
             mainHandler.postDelayed({
                 if (!MainActivity.isForeground &&
                     !FocusBlockActivity.isForeground &&
                     !FocusSessionStore.isPermissionSetupInProgress() &&
+                    !FocusSessionStore.getSnapshot(this).isActive &&
                     isAutoDisableArmed(this) &&
                     hasNoAppTasksInRecents(this) == true
                 ) {
@@ -221,6 +228,9 @@ class AppBlockerService : AccessibilityService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        // Recents swipe while a session is running must not disable the shield —
+        // the focus session (timer + blocking) keeps protecting until it ends.
+        if (FocusSessionStore.getSnapshot(this).isActive) return
         requestDisableSelf(this)
     }
 
@@ -276,7 +286,12 @@ class AppBlockerService : AccessibilityService() {
             val noTasks = hasNoAppTasksInRecents(this)
             if (noTasks == false) {
                 hasObservedAppTask = true
-            } else if (noTasks == true && (hasObservedAppTask || isAutoDisableArmed(this))) {
+            } else if (noTasks == true &&
+                (hasObservedAppTask || isAutoDisableArmed(this)) &&
+                !FocusSessionStore.getSnapshot(this).isActive
+            ) {
+                // Only auto-disable OUTSIDE an active session. During a session the shield
+                // must stay up no matter which cards the user clears from Recents.
                 requestDisableSelf(this)
                 return
             }

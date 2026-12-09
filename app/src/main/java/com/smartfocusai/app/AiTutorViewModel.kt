@@ -263,9 +263,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
     }
 
-    var autoWebSearchEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebSearchEnabled(appCtx))
+    // Web grounding + web photos are ALWAYS available now — merged into the AI itself.
+    // The intent routers (shouldAutoWebSearch / shouldAttachRealWebImages) decide per
+    // prompt whether to actually use them; there is no user-facing off switch anymore.
+    var autoWebSearchEnabled by mutableStateOf(true)
         private set
-    var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
+    var autoWebImagesEnabled by mutableStateOf(true)
         private set
     var createPdfMode by mutableStateOf(false)
     var createImageMode by mutableStateOf(false)
@@ -1382,6 +1385,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Appends the free on-device memory block (known user facts) to the study instruction. */
+    private fun withAiMemory(instruction: String): String {
+        val mem = SmartFocusMemory.recall(appCtx)
+        return if (mem.isEmpty()) instruction
+        else instruction + "\n\nKNOWN ABOUT THE USER (use naturally in your answer, never recite as a list):\n" + mem
+    }
+
     fun sendMessage() {
         // Double-tap / re-entry guard: beginGeneration's check() would otherwise throw on the
         // main thread and kill the whole app mid-send.
@@ -1414,6 +1424,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (loading || readingDocument || processingImage) return
 
         val effectiveQuestion = if (emptyQuickPdf) "Make a PDF of the previous answer" else question
+        // Free on-device memory: learn the user's name/class/exam/etc. from what they type.
+        SmartFocusMemory.ingest(appCtx, effectiveQuestion)
 
         // Instant in-chat PDF export for whole chat or follow-up ("iska pdf bana do" / "is chat ka pdf bana do")
         val isWholeChatPdf = !hasAttachment &&
@@ -1429,7 +1441,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val wantsMindMap = wantsSketchNotes && Regex("""(?i)mind\s*map|माइंड\s*मैप""").containsMatchIn(effectiveQuestion)
 
         // Graphs are drawn locally from actual equations, never fetched as stock photos.
-        val wantsImageGen = !wantsGraph && !wantsSketchNotes && !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf && !pdfModeActive &&
+        var wantsImageGen = !wantsGraph && !wantsSketchNotes && !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf && !pdfModeActive &&
             effectiveQuestion.isNotBlank() &&
             (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
 
@@ -1450,11 +1462,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val canRunImageReq = hasAnyImageGenApiKey() ||
             (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(effectiveQuestion))
         if (wantsImageGen && !canRunImageReq) {
-            setErrorNotice(
-                "Study diagram banane ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
-            )
-            screen = "settings"
-            return
+            if (GuruIntentRouter.isPencilSketchRequest(effectiveQuestion)) {
+                // No image engine connected: answer in chat rather than redirecting to Settings
+                // or — worse — falling back to a fetched colourful stock photo.
+                wantsImageGen = false
+            } else {
+                setErrorNotice(
+                    "Study diagram banane ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
+                )
+                screen = "settings"
+                return
+            }
         }
 
         val savedProv = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
@@ -1469,9 +1487,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (!graphOnly && !isWholeChatPdf && !isPrevAnswerPdf && !wantsImageGen && !providerConnected) {
             setErrorNotice(
                 when {
-                    hasImages -> "Photo reading ke liye Settings me apni API key add karein (OpenRouter, Gemini, Groq, Cloudflare, Mistral ya OpenAI)."
+                    hasImages -> "Photo reading ke liye Settings me apni API key add karein (OpenRouter, Gemini, Groq, Z.AI, Cloudflare ya OpenAI)."
                     !docText.isNullOrBlank() -> "Document reading ke liye Settings me apni API key add karein."
-                    else -> "API Key required — Settings me apni API key connect karein (OpenRouter, Gemini, Groq, Cloudflare, Mistral, Cerebras ya OpenAI)."
+                    else -> "API Key required — Settings me apni API key connect karein (OpenRouter, Gemini, Groq, Z.AI, Cloudflare ya OpenAI)."
                 }
             )
             screen = "settings"
@@ -1748,9 +1766,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     titleHint = chatTitleHint,
                     runAutoWeb = shouldAutoWeb,
                     fetchRealImages = shouldAttachWebImages && !hasImages && !isPhotoFollowUp && !wantsSketchNotes,
-                    studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction
-                        else if (studyModeSnapshot == GuruStudyMode.NORMAL) AUTO_TEACH_INSTRUCTION
-                        else studyModeSnapshot.instruction,
+                    studyModeInstruction = withAiMemory(
+                        if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction
+                            else if (studyModeSnapshot == GuruStudyMode.NORMAL) AUTO_TEACH_INSTRUCTION
+                            else studyModeSnapshot.instruction
+                    ),
                     wantsSketchNotes = wantsSketchNotes,
                     wantsMindMap = wantsMindMap,
                     wantsVideos = wantsVideos,
@@ -2823,9 +2843,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     titleHint = targetChat.title,
                     runAutoWeb = shouldAutoWeb,
                     fetchRealImages = shouldAttachWebImages && !hasImg && !isPhotoFollowUp && !wantsSketchNotes,
-                    studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction
-                        else if (studyModeSnapshot == GuruStudyMode.NORMAL) AUTO_TEACH_INSTRUCTION
-                        else studyModeSnapshot.instruction,
+                    studyModeInstruction = withAiMemory(
+                        if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction
+                            else if (studyModeSnapshot == GuruStudyMode.NORMAL) AUTO_TEACH_INSTRUCTION
+                            else studyModeSnapshot.instruction
+                    ),
                     wantsSketchNotes = wantsSketchNotes,
                     wantsMindMap = wantsMindMap,
                     wantsVideos = wantsVideos,

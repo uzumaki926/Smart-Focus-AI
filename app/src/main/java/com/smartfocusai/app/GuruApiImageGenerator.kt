@@ -200,6 +200,9 @@ internal object GuruApiImageGenerator {
 
         val dedicated = parseDedicatedImageApiConfig(dedicatedImageKey, dedicatedCfAccountId)
 
+        // Pencil / hand-drawn sketch requests: render in graphite monochrome, never colorful.
+        val pencilStyle = GuruIntentRouter.isPencilSketchRequest(cleanPrompt)
+
         // Step 2: Exact Physics Optics Ray Diagram (720×480 NCERT Canvas with real mirror/lens formula & leader-line labels)
         if (decision.allowed && decision.kind == StudyVisualKind.OPTICS_RAY) {
             val raySpec = OpticsRaySpecParser.parse(cleanPrompt)
@@ -269,8 +272,11 @@ internal object GuruApiImageGenerator {
         // Step 3b: Core NCERT Vector Diagrams (720×520 PNG — real Android font labels & exact dot-anchored pointer lines, 0% spelling mistakes!)
         val ncertKey = if (decision.allowed) GuruNcertVectorCatalog.matchTopicKey(cleanPrompt) else null
         if (ncertKey != null) {
-            onStageUpdate("Drawing labeled ${ncertKey.subject} NCERT diagram (720×520)...")
-            val rendered = GuruNcertVectorDiagrams.render(context, ncertKey, cleanPrompt)
+            onStageUpdate(
+                if (pencilStyle) "Sketching pencil-style ${ncertKey.subject} diagram (720×520)..."
+                else "Drawing labeled ${ncertKey.subject} NCERT diagram (720×520)..."
+            )
+            val rendered = GuruNcertVectorDiagrams.render(context, ncertKey, cleanPrompt, pencilStyle = pencilStyle)
             val titleShown = if (ncertKey == NcertDiagramKey.ATOM_STRUCTURE) {
                 val el = GuruNcertVectorCatalog.parseBohrElement(cleanPrompt)
                 "Bohr Atomic Model — ${el.name} (${el.symbol}, Z = ${el.atomicNumber})"
@@ -292,7 +298,8 @@ internal object GuruApiImageGenerator {
             return Result.success(
                 GeneratedImageResult(
                     localPath = rendered.path,
-                    engineLabel = "NCERT Vector Diagram · ${rendered.width}×${rendered.height}",
+                    engineLabel = if (pencilStyle) "Pencil Sketch Diagram · ${rendered.width}×${rendered.height}"
+                        else "NCERT Vector Diagram · ${rendered.width}×${rendered.height}",
                     revisedPrompt = caption,
                     widthPx = rendered.width,
                     heightPx = rendered.height
@@ -401,11 +408,18 @@ internal object GuruApiImageGenerator {
         // ALWAYS request a clean **TEXT-FREE** illustration for diffusion models (and whenever Vision
         // anchoring is available) so AI image models NEVER bake misspelled/garbled labels — instead
         // our Android Canvas compositor places 100% accurately spelled real-font labels & pointer lines!
-        val textFreePrompt = GuruStudyImagePolicy.composeImageApiPrompt(
-            blueprint,
-            compactLabels = true,
-            textFreeIllustration = true
-        )
+        val textFreePrompt = buildString {
+            if (pencilStyle) {
+                append("Hand-drawn pencil sketch style, graphite shading, monochrome, white paper background, no color fill: ")
+            }
+            append(
+                GuruStudyImagePolicy.composeImageApiPrompt(
+                    blueprint,
+                    compactLabels = true,
+                    textFreeIllustration = true
+                )
+            )
+        }
         val anchorLocator: ((Bitmap) -> List<AnchoredDiagramLabel>)? =
             if (blueprint.kind == StudyVisualKind.LABELED_DIAGRAM && blueprint.parts.isNotEmpty()) {
                 { rawBmp ->

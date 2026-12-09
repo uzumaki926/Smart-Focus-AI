@@ -286,6 +286,9 @@ internal object GuruIntentRouter {
         if (Regex("""^/(imagine|draw|paint|img|image|diagram|graph)\s+\S""", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
             return true
         }
+        // Pencil / hand-drawn sketch requests are always generation requests — they bypass the
+        // generic "how to" exclusions because the user explicitly wants the drawing made.
+        if (isPencilSketchRequest(clean)) return true
         if (imageGenExclusionRegex.containsMatchIn(clean)) return false
         val asksCreateVerb = Regex(
             """\b(generate|create|draw|paint|make|render|design|plot|sketch|banao|bana\s*do|bna\s*do|banaye|bnaye|bana\s*kar\s*do|create\s+karo|draw\s+karo|plot\s+karo|generate\s+karo|generate\s+kar\s*do)\b|बनाओ|बना\s*दो|बनाइए|बनाएं|जनरेट\s*करो""",
@@ -313,6 +316,29 @@ internal object GuruIntentRouter {
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(clean) ||
             Regex("""(?:इमेज|फोटो|फ़ोटो|तस्वीर|चित्र|आरेख|डायग्राम|रे\s*डायग्राम|किरण\s*आरेख|ग्राफ|फ्लोचार्ट|टाइमलाइन|मानचित्र|पोस्टर|लोगो|वॉलपेपर)\s*(?:बनाओ|बना\s*दो|बनाइए|जनरेट\s*करो|बनाएं)""").containsMatchIn(clean)
+    }
+
+    /**
+     * True when the user is asking for a PENCIL / hand-drawn SKETCH of something
+     * (e.g. "human body ka pencil sketch banao", "draw a hand-drawn diagram").
+     * Such requests must be DRAWN by the app (image generation / vector renderer with a
+     * graphite look) — never answered by fetching a colorful stock/NCERT photo.
+     */
+    fun isPencilSketchRequest(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.length < 4) return false
+        // Sketch-notes / mind-map revision cards are a different feature.
+        if (isSketchNotesRequest(clean)) return false
+        val wantsCreate = Regex(
+            """\b(banao|bana\s*do|bna\s*do|banaye|bnaye|bana\s*karo|create\s*karo|draw|make|create|render|kaise\s+banaye?|kaise\s+banau|how\s+to\s+draw)\b|बनाओ|बना\s*दो|बनाइए""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(clean)
+        if (!wantsCreate) return false
+        val sketchOrPencil = Regex(
+            """\b(pencil|graphite|hand[-\s]?drawn|charcoal|sketch|sketching|outline)\b|पेंसिल|स्केच|हाथ\s+से""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(clean)
+        return sketchOrPencil
     }
 
     /** Cleans trigger prefixes like `/imagine ` or `/diagram ` so the generator gets a crisp prompt. */
@@ -621,6 +647,8 @@ internal object GuruIntentRouter {
         if (clean.isEmpty()) return false
         if (isWebImageNegated(clean)) return false
         if (isGraphDrawRequest(clean) || isSketchNotesRequest(clean)) return false
+        // Pencil/hand-drawn sketch = a DRAWING request — never satisfy it with a fetched photo.
+        if (isPencilSketchRequest(clean)) return false
         if (isExplicitShowRealImageRequest(clean)) return true
         if (isCasualConversation(clean)) return false
         if (pureArithmeticRegex.matches(clean)) return false
@@ -658,6 +686,8 @@ internal object GuruIntentRouter {
         val clean = prompt.trim()
         if (clean.length < 4) return false
         if (isGraphDrawRequest(clean) || isSketchNotesRequest(clean)) return false
+        // Sketch requests are drawn locally — no web grounding needed for them.
+        if (isPencilSketchRequest(clean)) return false
         if (hasAttachedDocument || hasAttachedImage) {
             return explicitWebCueRegex.containsMatchIn(clean)
         }

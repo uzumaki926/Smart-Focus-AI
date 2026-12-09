@@ -1368,40 +1368,6 @@ fun AiTutorPage(
                                         }
                                     }
 
-                                    // Generate Image quick action pill (API key only)
-                                    Surface(
-                                        color = FocusPalette.Violet.copy(alpha = 0.12f),
-                                        shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.45f)),
-                                        modifier = Modifier.clickable {
-                                            if (hasImgKey) {
-                                                vm.clearStatusNotice()
-                                                vm.createNewChat()
-                                                vm.createImageMode = true
-                                                vm.createPdfMode = false
-                                            } else {
-                                                expandAllProviders = true
-                                                vm.clearStatusNotice()
-                                                vm.setInfoNotice("Add a free Image API key (Cloudflare / Hugging Face / Pollinations) or Gemini / OpenAI / OpenRouter key to generate images.")
-                                                vm.screen = "settings"
-                                            }
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(Icons.Default.Image, null, tint = FocusPalette.Violet, modifier = Modifier.size(13.dp))
-                                            Text(
-                                                text = "Study Diagram",
-                                                color = FocusPalette.Violet,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-
                                     // Manage / Add API Keys pill
                                     Surface(
                                         color = if (availableProviders.isEmpty()) FocusPalette.Coral else FocusPalette.Card,
@@ -1441,7 +1407,7 @@ fun AiTutorPage(
                                     val imgSuffix = if (hasImgKey) "Image Gen ready." else "Add an Image API key in Settings for AI image generation."
                                     "Active: ${activeProvider.name} (encrypted on device) — Auto model routing for chat, photo & PDF/DOCX reading. $imgSuffix"
                                 } else {
-                                    "Add a free API key in Settings (OpenRouter, Gemini, Groq, Cerebras, Cloudflare, Mistral or OpenAI) to use AI Chat, Image Generation, Photo Reading & Docs Reading."
+                                    "Add a free API key in Settings (OpenRouter, Gemini, Groq, Z.AI, Cloudflare or OpenAI) to use AI Chat, Image Generation, Photo Reading & Docs Reading."
                                 }
                                 Text(
                                     text = selectorFootNote,
@@ -1449,135 +1415,6 @@ fun AiTutorPage(
                                     fontSize = 10.5.sp,
                                     lineHeight = 14.sp
                                 )
-                            }
-                        }
-                    }
-
-                    // 3) Dedicated Live Feature Toggle Boxes (No-Tavily Web Search + Speed Race Engine)
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Box A: Free Live Google Web Search (No Tavily key required)
-                            val webOn = vm.autoWebSearchEnabled
-                            Surface(
-                                color = FocusPalette.Surface,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (webOn) FocusPalette.Emerald.copy(alpha = 0.45f) else FocusPalette.Border
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { vm.toggleAutoWebSearch(!webOn) }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Language,
-                                            contentDescription = null,
-                                            tint = if (webOn) FocusPalette.Emerald else FocusPalette.TextMuted,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Surface(
-                                            color = if (webOn) FocusPalette.Emerald.copy(alpha = 0.18f) else FocusPalette.Card,
-                                            shape = RoundedCornerShape(99.dp)
-                                        ) {
-                                            Text(
-                                                text = if (webOn) "ON" else "OFF",
-                                                color = if (webOn) FocusPalette.Emerald else FocusPalette.TextMuted,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "Google Web Grounding",
-                                        color = FocusPalette.TextPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (vm.savedTavilyKey.isNotBlank()) {
-                                            "Tavily + Google active"
-                                        } else {
-                                            "Free · No Tavily key"
-                                        },
-                                        color = FocusPalette.TextMuted,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            // Box B: One-Shot Study Videos Shortcut (straight into AI Chat!)
-                            Surface(
-                                color = FocusPalette.Surface,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        vm.clearStatusNotice()
-                                        vm.createNewChat(initialInput = "Best one-shot study video for ")
-                                    }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Icon(
-                                            Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = FocusPalette.Rose,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                        Surface(
-                                            color = FocusPalette.Rose.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(99.dp)
-                                        ) {
-                                            Text(
-                                                text = "IN-CHAT",
-                                                color = FocusPalette.Rose,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "One-Shot Videos",
-                                        color = FocusPalette.TextPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "YouTube, PW, Khan · links",
-                                        color = FocusPalette.TextMuted,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
                         }
                     }
@@ -4324,7 +4161,8 @@ fun AiTutorPage(
                     // Study-style chips removed — AUTO_TEACH_INSTRUCTION lets the AI pick the
                     // teaching style (hint / exam / formulas / steps…) from the question itself.
 
-                    // Compact quick-controls strip inside chat (Generate Image + Auto Web + Web Photos + Create PDF)
+                    // Quick controls merged into the AI: web search, web photos, diagrams and
+                    // PDF export are always available — the AI decides from the question itself.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4333,106 +4171,6 @@ fun AiTutorPage(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val genImgOn = vm.createImageMode
-                        Surface(
-                            color = if (genImgOn) FocusPalette.Violet else FocusPalette.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (genImgOn) FocusPalette.Violet else FocusPalette.Violet.copy(alpha = 0.5f)),
-                            modifier = Modifier.clickable {
-                                val next = !genImgOn
-                                vm.createImageMode = next
-                                if (next) vm.createPdfMode = false
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = if (genImgOn) Color.White else FocusPalette.Violet,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = if (genImgOn) "Diagram · ON (≤720p)" else "Study Diagram",
-                                    color = if (genImgOn) Color.White else FocusPalette.Violet,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        val webOn = vm.autoWebSearchEnabled
-                        Surface(
-                            color = if (webOn) FocusPalette.Blue.copy(alpha = 0.2f) else FocusPalette.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (webOn) FocusPalette.Blue.copy(alpha = 0.7f) else FocusPalette.Border),
-                            modifier = Modifier.clickable { vm.toggleAutoWebSearch(!webOn) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Language, contentDescription = null, tint = if (webOn) FocusPalette.Cyan else FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = if (webOn) "Auto Web · ON" else "Auto Web · OFF",
-                                    color = if (webOn) FocusPalette.Cyan else FocusPalette.TextMuted,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        val imgOn = vm.autoWebImagesEnabled
-                        Surface(
-                            color = if (imgOn) FocusPalette.Emerald.copy(alpha = 0.16f) else FocusPalette.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (imgOn) FocusPalette.Emerald.copy(alpha = 0.6f) else FocusPalette.Border),
-                            modifier = Modifier.clickable { vm.toggleAutoWebImages(!imgOn) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Image, contentDescription = null, tint = if (imgOn) FocusPalette.Emerald else FocusPalette.TextMuted, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = if (imgOn) "Web Photos · ON" else "Web Photos · OFF",
-                                    color = if (imgOn) FocusPalette.Emerald else FocusPalette.TextMuted,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        val pdfOn = vm.createPdfMode
-                        Surface(
-                            color = if (pdfOn) FocusPalette.Rose else FocusPalette.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (pdfOn) FocusPalette.Rose else FocusPalette.Rose.copy(alpha = 0.45f)),
-                            modifier = Modifier.clickable {
-                                val next = !pdfOn
-                                vm.createPdfMode = next
-                                if (next) vm.createImageMode = false
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = if (pdfOn) Color.White else FocusPalette.Rose, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = if (pdfOn) "PDF · ON" else "Create PDF",
-                                    color = if (pdfOn) Color.White else FocusPalette.Rose,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
                         Surface(
                             color = FocusPalette.Surface,
                             shape = RoundedCornerShape(999.dp),

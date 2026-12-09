@@ -152,7 +152,7 @@ internal object AiAutoModelRouter {
     )
 
     internal val VISION_PROVIDER_FALLBACK_ORDER = listOf(
-        "gemini", "openrouter", "mistral", "openai", "cloudflare", "groq", "cerebras"
+        "gemini", "openrouter", "mistral", "openai", "cloudflare", "groq", "zai", "cerebras"
     )
 
     private val providerLiveCacheLock = Any()
@@ -648,17 +648,10 @@ internal object AiAutoModelRouter {
             AiTaskKind.VISION -> listOf("qwen-3.8-27b")
             else -> listOf("gpt-oss-120b", "qwen-3.8-27b")
         }
-        "nvidia" -> when (taskKind) {
-            AiTaskKind.VISION -> listOf(
-                "meta/llama-3.3-70b-instruct",
-                "meta/llama-3.1-8b-instruct"
-            )
-            else -> listOf(
-                "nvidia/llama-3.1-nemotron-70b-instruct",
-                "meta/llama-3.3-70b-instruct",
-                "meta/llama-3.1-8b-instruct",
-                "mistralai/mistral-7b-instruct-v0.3"
-            )
+        "zai" -> when (taskKind) {
+            // GLM-4.6V-Flash is Z.AI's free vision model; text flash models handle the rest.
+            AiTaskKind.VISION -> listOf("glm-4.6v-flash")
+            else -> listOf("glm-4.7-flash", "glm-4.5-flash")
         }
         else -> emptyList()
     }

@@ -676,7 +676,8 @@ class GuruNewFeaturesTest {
 
         val ids = GURU_PROVIDERS.map { it.id }
         assertTrue("cloudflare" in ids)
-        assertTrue("nvidia" in ids)
+        assertTrue("zai" in ids)
+        assertTrue("nvidia" !in ids)
         assertTrue("cerebras" !in ids)
         assertTrue("mistral" !in ids)
         val openRouter = GURU_PROVIDERS.first { it.id == "openrouter" }
@@ -804,6 +805,22 @@ class GuruNewFeaturesTest {
         )
         // Undated daily task → fires every day (legacy behaviour preserved)
         assertTrue(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(base))
+    }
+
+    @Test
+    fun pencilSketchRequestsRouteToDrawingNotStockPhotos() {
+        assertTrue(GuruIntentRouter.isPencilSketchRequest("human body ka pencil sketch banao"))
+        assertTrue(GuruIntentRouter.isPencilSketchRequest("neuron hand-drawn sketch banao"))
+        assertTrue(GuruIntentRouter.isPencilSketchRequest("digestive system ka sketch kaise banaye"))
+        assertFalse(GuruIntentRouter.isPencilSketchRequest("which pencil should I buy"))
+        assertFalse(GuruIntentRouter.isPencilSketchRequest("Make sketch notes on photosynthesis"))
+
+        // Pencil requests count as explicit generation requests…
+        assertTrue(GuruIntentRouter.isExplicitImageGenerationRequest("human heart ka pencil sketch banao"))
+        // …but are never satisfied with a fetched colourful stock/NCERT web photo…
+        assertFalse(GuruIntentRouter.shouldAttachRealWebImages("human heart ka pencil sketch banao"))
+        // …and don't need web grounding either — the drawing is rendered on device.
+        assertFalse(GuruIntentRouter.shouldAutoWebSearch("human heart ka pencil sketch banao", false, false))
     }
 
     @Test
