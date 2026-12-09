@@ -1435,8 +1435,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         if (wantsImageGen) {
             val previewPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
-            val preCheck = GuruStudyImagePolicy.evaluateStudyPrompt(previewPrompt)
-            if (!preCheck.allowed && !preCheck.needsLlmCheck) {
+            val preCheck = runCatching { GuruStudyImagePolicy.evaluateStudyPrompt(previewPrompt) }.getOrNull()
+            if (preCheck != null && !preCheck.allowed && !preCheck.needsLlmCheck) {
                 // Clearly non-study prompt: inform politely right away instead of sending the user to Settings
                 setErrorNotice(
                     preCheck.rejectionReason.ifBlank {

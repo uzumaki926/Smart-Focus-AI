@@ -1280,13 +1280,13 @@ internal object MathExprParser {
             .replace(Regex("""\\(sin|cos|tan|csc|sec|cot|log|ln|exp|sqrt|cbrt|abs)\b"""), "$1")
         // Convert simple LaTeX \frac{a}{b} -> ((a)/(b))
         var fracGuard = 0
-        val fracRegex = Regex("""\\d?frac\s*\{([^{}]+)}\s*\{([^{}]+)}""")
+        val fracRegex = Regex("""\\d?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}""")
         while (fracRegex.containsMatchIn(s) && fracGuard++ < 8) {
             s = fracRegex.replace(s) { m -> "((${m.groupValues[1]})/(${m.groupValues[2]}))" }
         }
         // Convert \sqrt{a} or sqrt{a} -> sqrt(a) and ^{a} -> ^(a)
-        s = s.replace(Regex("""sqrt\s*\{([^{}]+)}"""), "sqrt($1)")
-            .replace(Regex("""\^\s*\{([^{}]+)}"""), "^($1)")
+        s = s.replace(Regex("""sqrt\s*\{([^{}]+)\}"""), "sqrt($1)")
+            .replace(Regex("""\^\s*\{([^{}]+)\}"""), "^($1)")
             .replace("{", "(")
             .replace("}", ")")
         // Replace simple paired absolute value bars |expr| → abs(expr)

@@ -1383,11 +1383,11 @@ internal fun GuruMarkdownText(
 @Composable
 private fun InlineMathGraphCard(code: String, accent: Color) {
     val context = LocalContext.current
-    val parsed = remember(code) { MathExprParser.parseGraphCodeBlock(code) }
+    val parsed = remember(code) { runCatching { MathExprParser.parseGraphCodeBlock(code) }.getOrNull() }
     var rendered by remember(code) { mutableStateOf<RenderedBitmapFile?>(null) }
     var finished by remember(code) { mutableStateOf(false) }
     LaunchedEffect(code) {
-        if (parsed.equations.isNotEmpty()) {
+        if (parsed != null && parsed.equations.isNotEmpty()) {
             rendered = withContext(Dispatchers.Default) {
                 runCatching {
                     GuruStudyDiagramRenderer.renderMathGraph(
@@ -1415,12 +1415,12 @@ private fun InlineMathGraphCard(code: String, accent: Color) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(parsed.title.ifBlank { "Graph" }, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text((parsed?.title ?: "").ifBlank { "Graph" }, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             val result = rendered
             when {
                 result != null -> {
                     AsyncChatThumbnail(result.path, 720, Modifier.fillMaxWidth().aspectRatio(720f / 540f))
-                    parsed.equations.forEachIndexed { index, eq ->
+                    parsed?.equations.orEmpty().forEachIndexed { index, eq ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(10.dp).background(Color(GRAPH_CURVE_COLORS[index % GRAPH_CURVE_COLORS.size].argb), CircleShape))
                             Spacer(Modifier.width(7.dp))

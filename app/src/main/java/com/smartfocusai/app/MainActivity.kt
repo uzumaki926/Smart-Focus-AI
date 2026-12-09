@@ -342,31 +342,6 @@ class MainActivity : ComponentActivity() {
 
         handleNavigationIntent(intent)
 
-        // Show the exact stack trace of the previous process crash (recorded by CrashGuardApp)
-        // so the failing line can be copied and reported instead of guessed.
-        val crashFile = java.io.File(filesDir, "crash.log")
-        if (crashFile.exists()) {
-            val crashText = runCatching { crashFile.readText() }.getOrDefault("")
-            if (crashText.isNotBlank()) {
-                window.decorView.post {
-                    try {
-                        android.app.AlertDialog.Builder(this)
-                            .setTitle("App crash hua — exact error ye raha")
-                            .setMessage(crashText.take(3500))
-                            .setPositiveButton("Copy karein") { _, _ ->
-                                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Crash log", crashText))
-                                runCatching { crashFile.delete() }
-                            }
-                            .setNegativeButton("Theek hai") { _, _ -> }
-                            .setCancelable(false)
-                            .show()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        }
-
         setContent {
             SmartFocusApp(
                 requestedTab = requestedTabState,
