@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
 import java.util.zip.ZipFile
 
 class GuruNewFeaturesTest {
@@ -777,6 +778,32 @@ class GuruNewFeaturesTest {
         )
         assertFalse(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(disabled))
         assertTrue(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(disabled.copy(reminderEnabled = true)))
+    }
+
+    @Test
+    fun datedOneShotTaskRemindersDeliverOnlyOnTheirOwnDay() {
+        val base = RoutineTask(
+            section = "Morning",
+            title = "Exam revision",
+            done = false,
+            timeLabel = "07:00 AM",
+            durationMinutes = 45,
+            reminderEnabled = true
+        )
+        // On its own day → fires
+        assertTrue(
+            RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(base.copy(dateKey = LocalDate.now().toString()))
+        )
+        // Past day → one-shot, never fires (no daily rollover for dated tasks)
+        assertFalse(
+            RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(base.copy(dateKey = LocalDate.now().minusDays(1).toString()))
+        )
+        // Future day → not yet, waits for that date
+        assertFalse(
+            RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(base.copy(dateKey = LocalDate.now().plusDays(1).toString()))
+        )
+        // Undated daily task → fires every day (legacy behaviour preserved)
+        assertTrue(RoutineTaskAlarmReceiver.shouldDeliverTaskReminder(base))
     }
 
     @Test

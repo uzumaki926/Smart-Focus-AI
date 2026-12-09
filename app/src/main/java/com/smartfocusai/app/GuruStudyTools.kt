@@ -292,6 +292,7 @@ internal object SmartFocusLocalBackup {
                     .put("durationMinutes", t.durationMinutes)
                     .put("done", t.done)
                     .put("reminderEnabled", t.reminderEnabled)
+                    .put("dateKey", t.dateKey)
             )
         }
         root.put("routineTasks", tasksArr)
@@ -337,7 +338,8 @@ internal object SmartFocusLocalBackup {
                         title = title,
                         durationMinutes = obj.optInt("durationMinutes", 30).coerceIn(5, 360),
                         done = obj.optBoolean("done", false),
-                        reminderEnabled = obj.optBoolean("reminderEnabled", false)
+                        reminderEnabled = obj.optBoolean("reminderEnabled", false),
+                        dateKey = obj.optString("dateKey", "")
                     )
                 )
             }

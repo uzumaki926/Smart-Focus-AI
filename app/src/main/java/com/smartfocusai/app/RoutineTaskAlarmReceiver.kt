@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Locale
 
@@ -77,9 +78,17 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 cancelTaskReminder(context, task.id)
                 return false
             }
+            if (task.dateKey.isNotBlank()) {
+                // One-shot dated reminder: never ring before or after its day.
+                val target = runCatching { LocalDate.parse(task.dateKey) }.getOrNull()
+                if (target == null || target.isBefore(LocalDate.now())) {
+                    cancelTaskReminder(context, task.id)
+                    return false
+                }
+            }
             val parsed = parseTaskStartTime(task.timeLabel) ?: return false
             val (hour24, minute) = parsed
-            scheduleAtTime(
+            return scheduleAtTime(
                 context = context,
                 taskId = task.id,
                 title = task.title,
@@ -87,12 +96,18 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 timeLabel = task.timeLabel,
                 durationMinutes = task.durationMinutes,
                 hour24 = hour24,
-                minute = minute
+                minute = minute,
+                dateKey = task.dateKey
             )
-            return true
         }
 
         @SuppressLint("MissingPermission")
+        /**
+         * Schedules the alarm.
+         * - [dateKey] blank → daily: rings today at the time, or tomorrow if that moment already passed.
+         * - [dateKey] set ("yyyy-MM-dd") → one-shot on exactly that date; returns false (no alarm)
+         *   if that moment has already passed — dated reminders never roll over to the next day.
+         */
         private fun scheduleAtTime(
             context: Context,
             taskId: String,
@@ -101,9 +116,10 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             timeLabel: String,
             durationMinutes: Int,
             hour24: Int,
-            minute: Int
-        ) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            minute: Int,
+            dateKey: String = ""
+        ): Boolean {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
             val pi = buildPendingIntent(
                 context = context,
                 taskId = taskId,
@@ -112,15 +128,26 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 timeLabel = timeLabel,
                 durationMinutes = durationMinutes
             )
-            val trigger = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, hour24.coerceIn(0, 23))
-                set(Calendar.MINUTE, minute.coerceIn(0, 59))
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                if (timeInMillis <= System.currentTimeMillis() + 5_000L) {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                }
-            }.timeInMillis
+            val cal = Calendar.getInstance()
+            if (dateKey.isNotBlank()) {
+                val parts = dateKey.split("-")
+                val y = parts.getOrNull(0)?.toIntOrNull()
+                val mo = parts.getOrNull(1)?.toIntOrNull()
+                val d = parts.getOrNull(2)?.toIntOrNull()
+                if (y == null || mo == null || d == null || mo !in 1..12 || d !in 1..31) return false
+                cal.set(Calendar.YEAR, y)
+                cal.set(Calendar.MONTH, mo - 1)
+                cal.set(Calendar.DAY_OF_MONTH, d)
+            }
+            cal.set(Calendar.HOUR_OF_DAY, hour24.coerceIn(0, 23))
+            cal.set(Calendar.MINUTE, minute.coerceIn(0, 59))
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            if (cal.timeInMillis <= System.currentTimeMillis() + 5_000L) {
+                if (dateKey.isNotBlank()) return false // dated time already passed — do not roll over
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+            }
+            val trigger = cal.timeInMillis
 
             val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
@@ -180,9 +207,15 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
-        /** True only when the task still exists and its reminder toggle is still enabled. */
-        internal fun shouldDeliverTaskReminder(liveTask: RoutineTask?): Boolean =
-            liveTask != null && liveTask.reminderEnabled
+        /**
+         * True only when the task still exists, its reminder toggle is enabled, and —
+         * for dated one-shot tasks — today is actually the target day.
+         */
+        internal fun shouldDeliverTaskReminder(liveTask: RoutineTask?): Boolean {
+            if (liveTask == null || !liveTask.reminderEnabled) return false
+            if (liveTask.dateKey.isBlank()) return true
+            return liveTask.dateKey == LocalDate.now().toString()
+        }
 
         /** True on Android <12, or when exact alarm permission is allowed on Android 12+. */
         fun canScheduleExactAlarms(context: Context): Boolean {
@@ -278,18 +311,22 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             manager.notify(notifId, notification)
         }
 
-        // Re-schedule for tomorrow if still enabled
-        val effectiveTime = liveTask?.timeLabel ?: timeLabel
-        val parsed = parseTaskStartTime(effectiveTime) ?: return
-        scheduleAtTime(
-            context = context,
-            taskId = taskId,
-            title = liveTask?.title ?: title,
-            section = liveTask?.section ?: section,
-            timeLabel = effectiveTime,
-            durationMinutes = liveTask?.durationMinutes ?: duration,
-            hour24 = parsed.first,
-            minute = parsed.second
-        )
-    }
+            // Re-schedule for tomorrow if still enabled — daily tasks only.
+            // Dated tasks are one-shot: rescheduling them here would silently turn them
+            // into an everyday alarm, so they are never rolled over.
+            if (liveTask != null && liveTask.dateKey.isBlank()) {
+                val effectiveTime = liveTask.timeLabel.ifBlank { timeLabel }
+                val parsed = parseTaskStartTime(effectiveTime) ?: return
+                scheduleAtTime(
+                    context = context,
+                    taskId = taskId,
+                    title = liveTask.title,
+                    section = liveTask.section,
+                    timeLabel = effectiveTime,
+                    durationMinutes = liveTask.durationMinutes,
+                    hour24 = parsed.first,
+                    minute = parsed.second
+                )
+            }
+        }
 }

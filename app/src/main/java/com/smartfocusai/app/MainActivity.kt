@@ -560,15 +560,18 @@ private fun loadRoutineTasks(prefs: SharedPreferences): List<RoutineTask> {
         val array = JSONArray(prefs.getString("routine_tasks", "[]"))
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
+            val dateKey = item.optString("dateKey", "")
             list.add(
                 RoutineTask(
                     id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
                     section = item.optString("section", "Morning"),
                     title = item.optString("title", ""),
-                    done = if (shouldResetChecks) false else item.optBoolean("done", false),
+                    // Daily tasks reset their done flag each new day; dated one-shot tasks keep their state.
+                    done = if (shouldResetChecks && dateKey.isBlank()) false else item.optBoolean("done", false),
                     timeLabel = item.optString("timeLabel", ""),
                     durationMinutes = item.optInt("durationMinutes", 25).coerceAtLeast(5),
-                    reminderEnabled = item.optBoolean("reminderEnabled", false)
+                    reminderEnabled = item.optBoolean("reminderEnabled", false),
+                    dateKey = dateKey
                 )
             )
         }
@@ -592,6 +595,7 @@ private fun persistRoutineTasks(prefs: SharedPreferences, tasks: List<RoutineTas
                 .put("timeLabel", task.timeLabel)
                 .put("durationMinutes", task.durationMinutes)
                 .put("reminderEnabled", task.reminderEnabled)
+                .put("dateKey", task.dateKey)
         )
     }
     prefs.edit().putString("routine_tasks", array.toString()).apply()
@@ -897,7 +901,7 @@ fun SmartFocusApp(
                                 )
 
                                 "Routine" -> DailyRoutinePage(
-                                    tasks = tasks.toList(),
+                                    allTasks = tasks.toList(),
                                     taskText = taskText,
                                     taskTimeLabel = taskTimeLabel,
                                     taskDurationMin = taskDurationMin,
@@ -914,7 +918,7 @@ fun SmartFocusApp(
                                     onTaskTimeLabelChange = { taskTimeLabel = it },
                                     onTaskDurationChange = { taskDurationMin = it },
                                     onSectionChange = { selectedSection = it },
-                                    onAddTask = {
+                                    onAddTask = { dateKey ->
                                         val clean = taskText.trim()
                                         if (clean.isNotEmpty()) {
                                             tasks.add(
@@ -923,7 +927,8 @@ fun SmartFocusApp(
                                                     title = clean,
                                                     done = false,
                                                     timeLabel = taskTimeLabel.trim(),
-                                                    durationMinutes = taskDurationMin
+                                                    durationMinutes = taskDurationMin,
+                                                    dateKey = dateKey
                                                 )
                                             )
                                             persistRoutineTasks(prefs, tasks)
@@ -931,19 +936,20 @@ fun SmartFocusApp(
                                             taskTimeLabel = ""
                                         }
                                     },
-                                    onAddTemplateTask = { sec, title, timeStr, dur ->
+                                    onAddTemplateTask = { sec, title, timeStr, dur, dateKey ->
                                         tasks.add(
                                             RoutineTask(
                                                 section = sec,
                                                 title = title,
                                                 done = false,
                                                 timeLabel = timeStr,
-                                                durationMinutes = dur
+                                                durationMinutes = dur,
+                                                dateKey = dateKey
                                             )
                                         )
                                         persistRoutineTasks(prefs, tasks)
                                     },
-                                    onAddTaskWithReminder = { sec, title, timeStr, dur, wantReminder ->
+                                    onAddTaskWithReminder = { sec, title, timeStr, dur, wantReminder, dateKey ->
                                         val canRemind = wantReminder && RoutineTaskAlarmReceiver.parseTaskStartTime(timeStr) != null
                                         val newTask = RoutineTask(
                                             section = sec,
@@ -951,15 +957,18 @@ fun SmartFocusApp(
                                             done = false,
                                             timeLabel = timeStr,
                                             durationMinutes = dur,
-                                            reminderEnabled = canRemind
+                                            reminderEnabled = canRemind,
+                                            dateKey = dateKey
                                         )
-                                        tasks.add(newTask)
+                                        val scheduled = canRemind && RoutineTaskAlarmReceiver.scheduleTaskReminder(context, newTask)
+                                        val finalTask = if (canRemind && !scheduled) newTask.copy(reminderEnabled = false) else newTask
+                                        tasks.add(finalTask)
                                         persistRoutineTasks(prefs, tasks)
-                                        if (canRemind) {
-                                            RoutineTaskAlarmReceiver.scheduleTaskReminder(context, newTask)
-                                            Toast.makeText(context, "Added with daily reminder at $timeStr", Toast.LENGTH_SHORT).show()
+                                        if (scheduled) {
+                                            val whenLabel = if (dateKey.isNotBlank()) "on $dateKey" else "daily"
+                                            Toast.makeText(context, "Reminder set $whenLabel at $timeStr", Toast.LENGTH_SHORT).show()
                                         } else if (wantReminder) {
-                                            Toast.makeText(context, "Added! Set a start time (e.g. 07:00 AM) to enable the alarm.", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, "Added! Set a start time (e.g. 07:00 AM) or an earlier time to enable the alarm.", Toast.LENGTH_LONG).show()
                                         }
                                     },
                                     onTaskToggle = { id, checked ->
@@ -969,13 +978,14 @@ fun SmartFocusApp(
                                             persistRoutineTasks(prefs, tasks)
                                         }
                                     },
-                                    onEditTask = { id, newTitle, newTime, newDur ->
+                                    onEditTask = { id, newTitle, newTime, newDur, dateKey ->
                                         val idx = tasks.indexOfFirst { it.id == id }
                                         if (idx >= 0) {
                                             val updated = tasks[idx].copy(
                                                 title = newTitle.trim().ifBlank { tasks[idx].title },
                                                 timeLabel = newTime.trim(),
-                                                durationMinutes = newDur.coerceAtLeast(5)
+                                                durationMinutes = newDur.coerceAtLeast(5),
+                                                dateKey = dateKey
                                             )
                                             tasks[idx] = updated
                                             persistRoutineTasks(prefs, tasks)
@@ -1021,7 +1031,8 @@ fun SmartFocusApp(
                                                         persistRoutineTasks(prefs, tasks)
                                                         Toast.makeText(
                                                             context,
-                                                            "Daily reminder set for ${current.timeLabel}",
+                                                            "Reminder set for ${current.timeLabel}" +
+                                                                (if (current.dateKey.isNotBlank()) " · ${current.dateKey}" else " (daily)"),
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     } else {

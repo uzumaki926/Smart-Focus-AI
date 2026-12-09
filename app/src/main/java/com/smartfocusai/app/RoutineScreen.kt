@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -101,6 +103,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -135,10 +139,12 @@ private data class RoutineTemplateItem(
 )
 
 private data class WeekDayChip(
+    val date: LocalDate,
     val dayShort: String,
     val dayNumber: String,
     val isToday: Boolean,
-    val isPast: Boolean
+    val isPast: Boolean,
+    val isSelected: Boolean
 )
 
 private val ROUTINE_SECTIONS: List<RoutineSectionMeta>
@@ -232,40 +238,32 @@ internal fun parseRoutineTimeSortKey(timeLabel: String): Int {
     return hour24 * 60 + minute
 }
 
-private fun buildCurrentWeekStrip(): List<WeekDayChip> {
-    val todayCal = Calendar.getInstance()
-    val todayDayOfYear = todayCal.get(Calendar.DAY_OF_YEAR)
-    val todayYear = todayCal.get(Calendar.YEAR)
-
-    val cal = Calendar.getInstance().apply {
-        firstDayOfWeek = Calendar.MONDAY
-        val dayOfWeek = get(Calendar.DAY_OF_WEEK)
-        val offsetFromMonday = if (dayOfWeek == Calendar.SUNDAY) 6 else dayOfWeek - Calendar.MONDAY
-        add(Calendar.DAY_OF_YEAR, -offsetFromMonday)
-    }
-    val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
+/** Builds the Mon–Sun strip for the week containing [anchor], marking today/past/selected. */
+private fun buildWeekStrip(anchor: LocalDate, today: LocalDate, selected: LocalDate): List<WeekDayChip> {
+    val monday = anchor.minusDays((anchor.dayOfWeek.value - 1).toLong())
     val out = ArrayList<WeekDayChip>(7)
     for (i in 0 until 7) {
-        val yr = cal.get(Calendar.YEAR)
-        val doy = cal.get(Calendar.DAY_OF_YEAR)
-        val isToday = yr == todayYear && doy == todayDayOfYear
-        val isPast = yr < todayYear || (yr == todayYear && doy < todayDayOfYear)
+        val d = monday.plusDays(i.toLong())
         out.add(
             WeekDayChip(
-                dayShort = dayFmt.format(cal.time).take(3).uppercase(Locale.getDefault()),
-                dayNumber = cal.get(Calendar.DAY_OF_MONTH).toString(),
-                isToday = isToday,
-                isPast = isPast
+                date = d,
+                dayShort = d.dayOfWeek
+                    .getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault())
+                    .take(3)
+                    .uppercase(Locale.getDefault()),
+                dayNumber = d.dayOfMonth.toString(),
+                isToday = d == today,
+                isPast = d.isBefore(today),
+                isSelected = d == selected
             )
         )
-        cal.add(Calendar.DAY_OF_YEAR, 1)
     }
     return out
 }
 
 @Composable
 internal fun DailyRoutinePage(
-    tasks: List<RoutineTask>,
+    allTasks: List<RoutineTask>,
     taskText: String,
     taskTimeLabel: String,
     taskDurationMin: Int,
@@ -282,11 +280,11 @@ internal fun DailyRoutinePage(
     onTaskTimeLabelChange: (String) -> Unit,
     onTaskDurationChange: (Int) -> Unit,
     onSectionChange: (String) -> Unit,
-    onAddTask: () -> Unit,
-    onAddTemplateTask: (String, String, String, Int) -> Unit,
-    onAddTaskWithReminder: ((String, String, String, Int, Boolean) -> Unit)? = null,
+    onAddTask: (String) -> Unit,
+    onAddTemplateTask: (String, String, String, Int, String) -> Unit,
+    onAddTaskWithReminder: ((String, String, String, Int, Boolean, String) -> Unit)? = null,
     onTaskToggle: (String, Boolean) -> Unit,
-    onEditTask: (String, String, String, Int) -> Unit,
+    onEditTask: (String, String, String, Int, String) -> Unit,
     onDeleteTask: (String) -> Unit,
     onToggleTaskReminder: (String) -> Unit = {},
     onResetAllDone: () -> Unit,
@@ -302,6 +300,7 @@ internal fun DailyRoutinePage(
     var statusFilter by remember { mutableStateOf("All") } // "All" | "Active" | "Done"
     var showAddDialog by remember { mutableStateOf(false) }
     var addDialogReminder by remember { mutableStateOf(false) }
+    var addDialogDateKey by remember { mutableStateOf("") }
     var editReminder by remember { mutableStateOf(false) }
     val routineContext = LocalContext.current
     var exactAlarmsAllowed by remember {
@@ -325,7 +324,12 @@ internal fun DailyRoutinePage(
     var editTime by remember { mutableStateOf("") }
     var editDur by remember { mutableIntStateOf(25) }
 
-    val weekDays = remember { buildCurrentWeekStrip() }
+    val todayDate = remember { LocalDate.now() }
+    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    val selectedDateKey = selectedDate.toString()
+    val weekDays = remember(selectedDate, todayDate) { buildWeekStrip(selectedDate, todayDate, selectedDate) }
+    // Show only tasks for the viewed date plus undated daily tasks (legacy behaviour).
+    val tasks = allTasks.filter { it.dateKey.isBlank() || it.dateKey == selectedDateKey }
     val greetingEyebrow = remember {
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greet = when {
@@ -386,6 +390,8 @@ internal fun DailyRoutinePage(
     val openAddModal: (String) -> Unit = { targetSec ->
         addDialogSection = targetSec
         onSectionChange(targetSec)
+        // Viewing another day? New blocks land on that date; viewing today → daily task.
+        addDialogDateKey = if (selectedDate.isEqual(todayDate)) "" else selectedDateKey
         showAddDialog = true
     }
 
@@ -431,7 +437,7 @@ internal fun DailyRoutinePage(
                     text = when {
                         totalCount == 0 -> "Build your daily study & habit blocks"
                         completedCount == totalCount -> "All $totalCount done · ${formatMinutesCompact(totalMinutes)} logged!"
-                        else -> "$completedCount of $totalCount done · ${formatMinutesCompact(remainingMinutes)} left today"
+                        else -> "$completedCount of $totalCount done · ${formatMinutesCompact(remainingMinutes)} left${if (selectedDate.isEqual(todayDate)) " today" else ""}"
                     },
                     color = FocusPalette.TextMuted,
                     fontSize = 12.sp,
@@ -492,11 +498,59 @@ internal fun DailyRoutinePage(
             }
         }
 
-        // 2. Editorial 7-Day Calendar Strip (Warm Sand pills + Matte Jet-Black Today pill)
+        // Viewed-date header with one-tap return to today
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = selectedDate.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault())),
+                color = FocusPalette.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (!selectedDate.isEqual(todayDate)) {
+                Surface(
+                    onClick = { selectedDate = todayDate },
+                    shape = RoundedCornerShape(999.dp),
+                    color = FocusPalette.CardSoft,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = "Aaj par jayein",
+                        color = accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Editorial 7-Day Calendar Strip — navigate weeks with ‹ › and tap a day to select it
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(
+                onClick = { selectedDate = selectedDate.minusDays(7) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = "Previous week",
+                    tint = FocusPalette.TextMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
             weekDays.forEach { day ->
                 Column(
                     modifier = Modifier.weight(1f),
@@ -508,12 +562,22 @@ internal fun DailyRoutinePage(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .then(
-                                if (day.isToday) {
-                                    Modifier.background(if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink)
-                                } else {
-                                    Modifier.background(FocusPalette.CardSoft)
+                                when {
+                                    day.isToday -> Modifier.background(
+                                        if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink
+                                    )
+                                    day.isSelected -> Modifier.background(accent.copy(alpha = 0.16f))
+                                    else -> Modifier.background(FocusPalette.CardSoft)
                                 }
                             )
+                            .then(
+                                if (day.isSelected && !day.isToday) {
+                                    Modifier.border(1.5.dp, accent, RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { selectedDate = day.date }
                             .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -530,6 +594,7 @@ internal fun DailyRoutinePage(
                             text = day.dayNumber,
                             color = when {
                                 day.isToday -> Color.White
+                                day.isSelected -> accent
                                 day.isPast -> FocusPalette.TextSecondary.copy(alpha = 0.78f)
                                 else -> FocusPalette.TextPrimary
                             },
@@ -588,6 +653,18 @@ internal fun DailyRoutinePage(
                         }
                     }
                 }
+            }
+            }
+            IconButton(
+                onClick = { selectedDate = selectedDate.plusDays(7) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Next week",
+                    tint = FocusPalette.TextMuted,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
 
@@ -1163,13 +1240,14 @@ internal fun DailyRoutinePage(
                                 if (clean.isNotEmpty()) {
                                     if (statusFilter == "Done") statusFilter = "All"
                                     if (activeQuickAddSection == selectedSection) {
-                                        onAddTask()
+                                        onAddTask(if (selectedDate.isEqual(todayDate)) "" else selectedDateKey)
                                     } else {
                                         onAddTemplateTask(
                                             activeQuickAddSection,
                                             clean,
                                             taskTimeLabel.trim(),
-                                            taskDurationMin
+                                            taskDurationMin,
+                                            if (selectedDate.isEqual(todayDate)) "" else selectedDateKey
                                         )
                                         onTaskTextChange("")
                                         onTaskTimeLabelChange("")
@@ -1199,15 +1277,16 @@ internal fun DailyRoutinePage(
                         val clean = taskText.trim()
                         if (clean.isNotEmpty()) {
                             if (statusFilter == "Done") statusFilter = "All"
-                            if (activeQuickAddSection == selectedSection) {
-                                onAddTask()
-                            } else {
-                                onAddTemplateTask(
-                                    activeQuickAddSection,
-                                    clean,
-                                    taskTimeLabel.trim(),
-                                    taskDurationMin
-                                )
+                                if (activeQuickAddSection == selectedSection) {
+                                    onAddTask(if (selectedDate.isEqual(todayDate)) "" else selectedDateKey)
+                                } else {
+                                    onAddTemplateTask(
+                                        activeQuickAddSection,
+                                        clean,
+                                        taskTimeLabel.trim(),
+                                        taskDurationMin,
+                                        if (selectedDate.isEqual(todayDate)) "" else selectedDateKey
+                                    )
                                 onTaskTextChange("")
                                 onTaskTimeLabelChange("")
                             }
@@ -1398,7 +1477,7 @@ internal fun DailyRoutinePage(
                     val tplMeta = sectionMetaOf(tpl.section)
                     Surface(
                         onClick = {
-                            onAddTemplateTask(tpl.section, tpl.title, tpl.timeLabel, tpl.durationMinutes)
+                            onAddTemplateTask(tpl.section, tpl.title, tpl.timeLabel, tpl.durationMinutes, if (selectedDate.isEqual(todayDate)) "" else selectedDateKey)
                             // Ensure newly added block is immediately visible if user was filtering another section or Completed
                             if (statusFilter == "Done") statusFilter = "All"
                             if (viewFilter != "All" && !viewFilter.equals(tpl.section, ignoreCase = true)) {
@@ -1754,6 +1833,9 @@ internal fun DailyRoutinePage(
             reminderEnabled = addDialogReminder,
             showReminderToggle = true,
             onReminderToggle = { addDialogReminder = it },
+            dateKey = addDialogDateKey,
+            specificDateKey = selectedDateKey,
+            onDateKeyChange = { addDialogDateKey = it },
             onTitleChange = onTaskTextChange,
             onTimeChange = onTaskTimeLabelChange,
             onDurationChange = onTaskDurationChange,
@@ -1775,19 +1857,22 @@ internal fun DailyRoutinePage(
                             clean,
                             trimmedTime,
                             taskDurationMin,
-                            addDialogReminder
+                            addDialogReminder,
+                            addDialogDateKey
                         )
                     } else {
                         onAddTemplateTask(
                             addDialogSection,
                             clean,
                             trimmedTime,
-                            taskDurationMin
+                            taskDurationMin,
+                            addDialogDateKey
                         )
                     }
                     onTaskTextChange("")
                     onTaskTimeLabelChange("")
                     addDialogReminder = false
+                    addDialogDateKey = ""
                     if (viewFilter != "All" && !viewFilter.equals(addDialogSection, ignoreCase = true)) {
                         viewFilter = addDialogSection
                     }
@@ -1815,6 +1900,9 @@ internal fun DailyRoutinePage(
             reminderEnabled = editReminder,
             showReminderToggle = true,
             onReminderToggle = { editReminder = it },
+            dateKey = currentEdit.dateKey,
+            specificDateKey = currentEdit.dateKey.ifBlank { selectedDateKey },
+            onDateKeyChange = { editingTask = currentEdit.copy(dateKey = it) },
             onTitleChange = { editTitle = it },
             onTimeChange = { editTime = it },
             onDurationChange = { editDur = it },
@@ -1823,7 +1911,7 @@ internal fun DailyRoutinePage(
             onConfirm = {
                 if (editTitle.trim().isNotEmpty()) {
                     val wasReminding = currentEdit.reminderEnabled
-                    onEditTask(currentEdit.id, editTitle, editTime, editDur)
+                    onEditTask(currentEdit.id, editTitle, editTime, editDur, currentEdit.dateKey)
                     if (editReminder != wasReminding) {
                         onToggleTaskReminder(currentEdit.id)
                     }
@@ -2374,6 +2462,9 @@ private fun RoutineEditorDialog(
     reminderEnabled: Boolean = false,
     showReminderToggle: Boolean = false,
     onReminderToggle: (Boolean) -> Unit = {},
+    dateKey: String = "",
+    specificDateKey: String = "",
+    onDateKeyChange: (String) -> Unit = {},
     onTitleChange: (String) -> Unit,
     onTimeChange: (String) -> Unit,
     onDurationChange: (Int) -> Unit,
@@ -2467,6 +2558,57 @@ private fun RoutineEditorDialog(
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // DATE: daily (recurring) vs one specific day
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "DATE",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val specificLabel = if (specificDateKey.isNotBlank()) {
+                            runCatching {
+                                LocalDate.parse(specificDateKey)
+                                    .format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+                            }.getOrDefault(specificDateKey)
+                        } else ""
+                        val dateOptions = buildList {
+                            add("" to "Har roz (Daily)")
+                            if (specificDateKey.isNotBlank()) add(specificDateKey to specificLabel)
+                        }
+                        dateOptions.forEach { (key, label) ->
+                            val isSel = dateKey == key
+                            Surface(
+                                onClick = { onDateKeyChange(key) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSel) accentColor.copy(alpha = 0.18f) else FocusPalette.Card,
+                                border = BorderStroke(
+                                    if (isSel) 1.5.dp else 1.dp,
+                                    if (isSel) accentColor else FocusPalette.Border
+                                )
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSel) FocusPalette.TextPrimary else FocusPalette.TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 9.dp, horizontal = 6.dp)
+                                )
                             }
                         }
                     }
