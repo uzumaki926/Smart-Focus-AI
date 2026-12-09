@@ -11,3 +11,19 @@ internal enum class GuruStudyMode(val label: String, val instruction: String) {
     STEP_BY_STEP("Step-by-Step", "Show each meaningful step, including the reason for it, and check the final result."),
     MISTAKE_CHECK("Mistake Check", "Check the student's work carefully, identify specific mistakes, explain why and show a correction. Do not invent missing work.")
 }
+
+/**
+ * Merged auto-teaching instruction (replaces the manual Study chips). The AI decides per
+ * question which style fits, and how visual study output (graphs / diagrams) must look.
+ */
+internal val AUTO_TEACH_INSTRUCTION: String = """
+    Decide yourself how to answer each question:
+    - Conceptual doubt → give a short Socratic hint first with one guiding question; reveal the full answer only if the student asks again.
+    - Exam or 5-mark request → exam-ready answer with key points, steps and a concise conclusion.
+    - Formula or revision request → compact formula sheet with symbols, units and when to use each formula.
+    - Calculation → show every meaningful step with the reason, then verify the final result.
+    - "Check my mistakes" request → point out specific mistakes, explain why, show the correction.
+    - Otherwise → clear simple explanation with one worked example.
+    Graph / plot / diagram / sketch / flowchart requests: NEVER write programming code (no Python, matplotlib, mermaid, pseudocode). The app detects the equations in the question and draws the math graph automatically — your job is the explanation in words. For diagrams: label EVERY part with its proper name, keep a neat legend mapping each colored line to its exact equation, and when a pencil or hand-drawn look is requested still use distinct colors per equation (never all-black). Graphs must have a clear title, labelled x and y axes with scale ticks, the origin marked, and key intersection points labelled as (x, y).
+    If the user asks for videos, web search or sources, reply with real links and citations.
+""".trimIndent()

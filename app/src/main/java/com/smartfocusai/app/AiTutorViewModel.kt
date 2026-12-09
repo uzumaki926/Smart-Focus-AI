@@ -1742,7 +1742,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     titleHint = chatTitleHint,
                     runAutoWeb = shouldAutoWeb,
                     fetchRealImages = shouldAttachWebImages && !hasImages && !isPhotoFollowUp && !wantsSketchNotes,
-                    studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction else studyModeSnapshot.instruction,
+                    studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction
+                        else if (studyModeSnapshot == GuruStudyMode.NORMAL) AUTO_TEACH_INSTRUCTION
+                        else studyModeSnapshot.instruction,
                     wantsSketchNotes = wantsSketchNotes,
                     wantsMindMap = wantsMindMap,
                     wantsVideos = wantsVideos,
@@ -2250,6 +2252,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         """(?i)\b429\b|rate.?limit|quota|too many requests|usage limit|limit exceeded|capacity exceeded|free tier|resource has been exhausted|daily limit|monthly limit|out of credits?|credit balance"""
     ).containsMatchIn(message)
 
+    /** Drops programming-code fences from AI text when a local graph was already drawn instead. */
+    private fun stripPlottingCodeBlocks(text: String): String {
+        if (!Regex("""(?i)plt\.|matplotlib|import numpy|seaborn|```mermaid""").containsMatchIn(text)) return text
+        return text.replace(Regex("""(?s)```.*?```"""), "").trim()
+    }
+
     private fun graphRequestNeedsExplanation(prompt: String): Boolean = Regex(
         """(?i)\b(solve|explain|derive|calculate|simplify|solution|samjhao|samjha|hal\s+karo|explanation)\b|हल\s*करो|समझाओ"""
     ).containsMatchIn(prompt)
@@ -2484,7 +2492,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
 
         return Result.success(
             GuruChatMessage(
-                text = if (graphReply != null) "$cleanText\n\n${graphReply.text}" else cleanText,
+                text = if (graphReply != null) "${stripPlottingCodeBlocks(cleanText)}\n\n${graphReply.text}" else cleanText,
                 isUser = false,
                 imagePath = visualPaths.firstOrNull(),
                 imagePaths = if (visualPaths.size > 1) visualPaths else emptyList(),
@@ -2711,7 +2719,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val latest = chats.firstOrNull { it.id == targetId } ?: return@launchGeneration
                     val updated = latest.copy(updatedAt = System.currentTimeMillis(), messages = latest.messages + reply)
                     updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                         reportChatGenerationError(targetId, "Graph could not be drawn: ${e.message ?: "Unknown error"}")
                     }
@@ -2784,7 +2792,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             reportChatGenerationError(targetId, "Regenerate diagram failed: ${err?.message ?: "Unknown error"}")
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                         reportChatGenerationError(targetId, "Regenerate diagram failed: ${e.message ?: "Unknown error"}")
                     }
@@ -2809,7 +2817,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     titleHint = targetChat.title,
                     runAutoWeb = shouldAutoWeb,
                     fetchRealImages = shouldAttachWebImages && !hasImg && !isPhotoFollowUp && !wantsSketchNotes,
-                    studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction else studyModeSnapshot.instruction,
+                    studyModeInstruction = if (wantsSketchNotes) GuruStudyMode.SKETCH_NOTES.instruction
+                        else if (studyModeSnapshot == GuruStudyMode.NORMAL) AUTO_TEACH_INSTRUCTION
+                        else studyModeSnapshot.instruction,
                     wantsSketchNotes = wantsSketchNotes,
                     wantsMindMap = wantsMindMap,
                     wantsVideos = wantsVideos,
@@ -2836,7 +2846,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
                     reportChatGenerationError(targetId, "Regenerate failed: $errMsg")
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                     reportChatGenerationError(targetId, "Regenerate failed: ${e.message ?: "Unknown error"}")
                 }

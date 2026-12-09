@@ -483,16 +483,28 @@ fun AiTutorPage(
     }
 
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    // Crop-after-camera: marker index into selectedImagePaths (-1 = idle). After a capture the
+    // crop dialog opens on top of the photo; dismissing it keeps the full page as-is.
+    var pendingCameraCropMarker by remember { mutableStateOf(-1) }
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
         val path = pendingCameraFilePath
         pendingCameraFilePath = null
         if (success && !path.isNullOrBlank()) {
+            pendingCameraCropMarker = vm.selectedImagePaths.size
             vm.attachCameraFile(path)
         } else if (!path.isNullOrBlank()) {
             uiScope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
         }
+    }
+    LaunchedEffect(pendingCameraCropMarker, vm.processingImage, vm.selectedImagePaths) {
+        val marker = pendingCameraCropMarker
+        if (marker < 0 || vm.processingImage) return@LaunchedEffect
+        if (vm.selectedImagePaths.size > marker) {
+            cropPendingTarget = marker to vm.selectedImagePaths[marker]
+        }
+        pendingCameraCropMarker = -1
     }
 
     fun launchFullResCamera() {
@@ -4309,28 +4321,8 @@ fun AiTutorPage(
                             (vm.createPdfMode && hasPrevAiReply)
                         )
 
-                    // Teaching style is snapshotted when a message is sent, so concurrent chats
-                    // keep the mode they started with even if this selection changes later.
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 5.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Study:", color = FocusPalette.TextMuted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        GuruStudyMode.entries.forEach { mode ->
-                            val selected = vm.studyMode == mode
-                            Surface(
-                                color = if (selected) accent.copy(alpha = 0.18f) else FocusPalette.Surface,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, if (selected) accent else FocusPalette.Border),
-                                modifier = Modifier.clickable { vm.studyMode = mode }
-                            ) {
-                                Text(mode.label, color = if (selected) accent else FocusPalette.TextSecondary,
-                                    fontSize = 10.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
-                            }
-                        }
-                    }
+                    // Study-style chips removed — AUTO_TEACH_INSTRUCTION lets the AI pick the
+                    // teaching style (hint / exam / formulas / steps…) from the question itself.
 
                     // Compact quick-controls strip inside chat (Generate Image + Auto Web + Web Photos + Create PDF)
                     Row(
@@ -4524,50 +4516,8 @@ fun AiTutorPage(
                                         )
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Visual Sketch Notes", color = FocusPalette.TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet) },
-                                    onClick = {
-                                        showAttachmentMenu = false
-                                        vm.studyMode = GuruStudyMode.SKETCH_NOTES
-                                        if (vm.messageInput.isBlank()) vm.updateMessageInputClamped("Make visual sketch notes on: ")
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Mind Map", color = FocusPalette.TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Emerald) },
-                                    onClick = {
-                                        showAttachmentMenu = false
-                                        if (!vm.messageInput.contains("mind map", ignoreCase = true))
-                                            vm.updateMessageInputClamped("Make a mind map on: " + vm.messageInput.trim())
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "Find One-Shot Video",
-                                            color = FocusPalette.TextPrimary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = FocusPalette.Rose,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        showAttachmentMenu = false
-                                        val prefix = "Best one-shot study video with links for: "
-                                        if (!vm.messageInput.contains("one-shot", ignoreCase = true)) {
-                                            vm.updateMessageInputClamped(prefix + vm.messageInput.trim())
-                                        }
-                                        Toast.makeText(context, "Enter topic & tap Send for video links", Toast.LENGTH_SHORT).show()
-                                    }
-                                )
+                                // Visual Sketch Notes / Mind Map / One-Shot Video removed from the + menu:
+                                // AI now recognizes those intents from the question text itself.
                             }
                         }
 

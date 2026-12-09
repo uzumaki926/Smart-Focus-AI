@@ -569,7 +569,7 @@ internal object GuruIntentRouter {
     fun isGraphDrawRequest(prompt: String): Boolean {
         val clean = prompt.trim()
         if (Regex("""(?i)\b(?:do not|don't|without|mat)\s+(?:draw|plot|show|make)\s+(?:a\s+)?graph\b""").containsMatchIn(clean)) return false
-        if (!Regex("""(?i)\b(graph|graaf|plot|plotting|coordinate\s+plane)\b|ग्राफ|आलेख""").containsMatchIn(clean)) return false
+        if (!Regex("""(?i)\b(graph|graaf|plot|plotting|coordinate\s+plane|curve|parabola)\b|ग्राफ|आलेख|रेखाचित्र""").containsMatchIn(clean)) return false
         val drawing = Regex("""(?i)\b(draw|plot|plotting|sketch|make|create|show|generate|banao|bana|bnao|dikhao|iska|previous|this)\b|बनाओ|बनाइए|बना\s*दो|दिखाओ""")
         val math = Regex("""(?i)(?:\b[xy]\s*(?:[=<>^]|²|³))|\b(?:sin|cos|tan|sqrt)\s*\(""")
         return drawing.containsMatchIn(clean) || math.containsMatchIn(clean) || clean.equals("graph", ignoreCase = true)

@@ -369,15 +369,12 @@ internal fun FocusHubPage(
     }
 
     fun requestStartFocus() {
-        startFocusSession()
-        // Shield restored: blocking during a session needs the Accessibility Service enabled.
-        // Guide the user once per start instead of silently allowing every app.
-        if (!AccessibilityHelper.isEnabled(context)) {
-            android.widget.Toast.makeText(
-                context,
-                "Accessibility Shield is OFF — enable it in Settings → Accessibility → Smart Focus AI so blocked apps return to the timer.",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
+        // Ask for the Accessibility Shield ONLY when a timer is started and it isn't enabled yet.
+        // Already granted → start silently and never nag the user again.
+        if (AccessibilityHelper.isEnabled(context)) {
+            startFocusSession()
+        } else {
+            showA11yPrompt = true
         }
     }
 
@@ -426,13 +423,47 @@ internal fun FocusHubPage(
     var overlayEnabled by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
     var isScreenPinned by remember { mutableStateOf(MainActivity.isScreenPinned(context)) }
     var showFullPrivacyPolicyDialog by remember { mutableStateOf(false) }
+    var showA11yPrompt by remember { mutableStateOf(false) }
     val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
 
     // Re-check optional Screen Lock Overlay permission when returning from Settings
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         overlayEnabled = AccessibilityHelper.hasOverlayPermission(context)
         isScreenPinned = MainActivity.isScreenPinned(context)
+        // One-shot: returned from Accessibility Settings with the shield enabled → start the pending timer.
+        if (pendingStartAfterPermission) {
+            pendingStartAfterPermission = false
+            if (AccessibilityHelper.isEnabled(context)) startFocusSession()
+        }
         syncFromStore()
+    }
+
+    // Accessibility Shield prompt — shown only when a timer start needs the service.
+    if (showA11yPrompt) {
+        AlertDialog(
+            onDismissRequest = { showA11yPrompt = false },
+            containerColor = FocusPalette.Surface,
+            title = { Text("Accessibility Shield chahiye", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Focus session me blocked apps timer par wapas laane ke liye Accessibility Service zaroori hai. " +
+                        "Settings me jaakar Smart Focus AI enable karein — wapas aate hi timer apne aap start ho jayega."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showA11yPrompt = false
+                    pendingStartAfterPermission = true
+                    AccessibilityHelper.openSettings(context)
+                }) { Text("Settings Kholein") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showA11yPrompt = false
+                    startFocusSession()
+                }) { Text("Bina Shield Start") }
+            }
+        )
     }
 
     // Smooth ticker while on the Focus tab
@@ -3036,6 +3067,27 @@ private fun FocusCompletionView(
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
             )
+
+            // Session over → remind the user to switch the Accessibility Service back off.
+            val completionCtx = LocalContext.current
+            if (AccessibilityHelper.isEnabled(completionCtx)) {
+                Surface(
+                    color = FocusPaper.Sand,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { AccessibilityHelper.openSettings(completionCtx) }
+                ) {
+                    Text(
+                        text = "Accessibility Service ab band kar dein — Settings → Accessibility → Smart Focus AI (tap to open)",
+                        color = FocusPaper.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
 
             Button(
                 onClick = onStartAnother,
