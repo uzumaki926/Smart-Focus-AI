@@ -369,8 +369,16 @@ internal fun FocusHubPage(
     }
 
     fun requestStartFocus() {
-        // Accessibility Service & App Blocking removed: Screen Pinning + Lock Overlay lock navigation directly.
         startFocusSession()
+        // Shield restored: blocking during a session needs the Accessibility Service enabled.
+        // Guide the user once per start instead of silently allowing every app.
+        if (!AccessibilityHelper.isEnabled(context)) {
+            android.widget.Toast.makeText(
+                context,
+                "Accessibility Shield is OFF — enable it in Settings → Accessibility → Smart Focus AI so blocked apps return to the timer.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     fun syncFromStore() {
