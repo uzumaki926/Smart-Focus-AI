@@ -119,9 +119,6 @@ private val restrictedPackages = setOf(
     "com.google.android.youtube"
 )
 
-private const val PRIVACY_POLICY_URL =
-    "https://github.com/uzumaki926/Smart-Focus-AI/blob/main/PRIVACY_POLICY.md"
-
 private fun pageIndex(page: String): Int = when (page) {
     "Focus" -> 0
     "Routine" -> 1
@@ -142,21 +139,6 @@ class MainActivity : ComponentActivity() {
             requestPermissions(
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                 200
-            )
-        }
-
-        // Alarms are cleared on reboot / force-stop. Re-arm the daily focus
-        // reminder on every launch so the schedule survives even if the boot
-        // receiver has not run yet.
-        val schedulePrefs = getSharedPreferences(
-            FocusSchedulePrefs.PREFS,
-            Context.MODE_PRIVATE
-        )
-        if (schedulePrefs.getBoolean(FocusSchedulePrefs.ENABLED, false)) {
-            scheduleDailyNotification(
-                this,
-                schedulePrefs.getInt(FocusSchedulePrefs.HOUR, 8),
-                schedulePrefs.getInt(FocusSchedulePrefs.MINUTE, 0)
             )
         }
 
@@ -754,7 +736,6 @@ private fun FocusHubPage(
     }
     var completionMinutes by remember { mutableIntStateOf(25) }
     var completionBlockedCount by remember { mutableIntStateOf(0) }
-    var lastServiceHealAtMs by remember { mutableLongStateOf(0L) }
 
     val selectedSlotPackages = slots.mapNotNull { it.firstOrNull() }.distinct()
     val blockedEstimatedCount = (installedApps.size - selectedSlotPackages.size).coerceAtLeast(0)
@@ -790,25 +771,6 @@ private fun FocusHubPage(
         }
     }
 
-    fun showCompletionBannerIfPending() {
-        val bannerPending = modePrefs.getBoolean(
-            AccessibilityHelper.KEY_COMPLETED_BANNER_PENDING,
-            false
-        )
-        if (!bannerPending) return
-
-        completionMinutes = modePrefs.getInt(
-            AccessibilityHelper.KEY_COMPLETED_LAST_MINUTES,
-            selectedMinutes
-        )
-        completionBlockedCount = modePrefs.getInt(
-            AccessibilityHelper.KEY_COMPLETED_LAST_BLOCKED_COUNT,
-            blockedEstimatedCount
-        )
-        AccessibilityHelper.clearCompletedBanner(context)
-        subScreen = "completed"
-    }
-
     LaunchedEffect(Unit) {
         while (true) {
             todayFocusSeconds = AccessibilityHelper.getTodayFocusSeconds(context)
@@ -832,53 +794,26 @@ private fun FocusHubPage(
                 remainingSeconds = modePrefs.getInt(AccessibilityHelper.KEY_PAUSED_REMAINING_SEC, selectedMinutes * 60)
             } else {
                 isRunning = false
-                val modeRemainingSec = AccessibilityHelper.getRemainingFocusSeconds(context)
-
-                when {
-                    // The session clock ran out but the service never recorded
-                    // completion (e.g. its process was killed). Complete it now
-                    // so stats, logs and the completion screen still work.
-                    modeActive && !modePaused && modeRemainingSec <= 0 -> {
-                        val finishedMin = modePrefs.getInt(
-                            AccessibilityHelper.KEY_SELECTED_DURATION_MIN,
-                            selectedMinutes
+                if (wasActiveBefore && !isPaused) {
+                    val finishedMin = modePrefs.getInt(
+                        AccessibilityHelper.KEY_COMPLETED_LAST_MINUTES,
+                        selectedMinutes
+                    )
+                    val bannerPending = modePrefs.getBoolean(
+                        AccessibilityHelper.KEY_COMPLETED_BANNER_PENDING,
+                        false
+                    )
+                    if (bannerPending) {
+                        completionMinutes = finishedMin
+                        completionBlockedCount = modePrefs.getInt(
+                            AccessibilityHelper.KEY_COMPLETED_LAST_BLOCKED_COUNT,
+                            blockedEstimatedCount
                         )
-                        AccessibilityHelper.completeFocusSessionState(
-                            context,
-                            finishedMin
-                        )
-                        todayFocusSeconds =
-                            AccessibilityHelper.getTodayFocusSeconds(context)
-                        todayCompletedSessions =
-                            AccessibilityHelper.getTodayCompletedSessions(context)
-                        showCompletionBannerIfPending()
-                        remainingSeconds = selectedMinutes * 60
-                        wasActiveBefore = false
+                        AccessibilityHelper.clearCompletedBanner(context)
+                        subScreen = "completed"
                     }
-
-                    // Focus mode is still active but the timer service is not
-                    // running: restart it (throttled) so the countdown stays in
-                    // sync with the blocking state.
-                    modeActive && !modePaused && modeRemainingSec > 0 -> {
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastServiceHealAtMs >= 4000L) {
-                            lastServiceHealAtMs = nowMs
-                            FocusTimerService.start(context, modeRemainingSec)
-                        }
-                        isRunning = true
-                        remainingSeconds = modeRemainingSec
-                        wasActiveBefore = true
-                    }
-
-                    else -> {
-                        // A completed session may have set the banner while the
-                        // user was on another tab - show it whenever pending.
-                        showCompletionBannerIfPending()
-                        if (wasActiveBefore && !isPaused) {
-                            remainingSeconds = selectedMinutes * 60
-                            wasActiveBefore = false
-                        }
-                    }
+                    remainingSeconds = selectedMinutes * 60
+                    wasActiveBefore = false
                 }
             }
 
@@ -1187,7 +1122,7 @@ private fun FocusHubPage(
                             OutlinedButton(
                                 onClick = {
                                     AccessibilityHelper.pauseFocusSessionState(context)
-                                    FocusTimerService.pauseSession(context)
+                                    FocusTimerService.exitSession(context)
                                     isRunning = false
                                     isPaused = true
                                 },
@@ -1233,12 +1168,8 @@ private fun FocusHubPage(
                         OutlinedButton(
                             onClick = {
                                 val elapsedMin = ((selectedMinutes * 60 - remainingSeconds) / 60)
-                                    .coerceAtLeast(0)
-                                if (isRunning) {
-                                    // Only stop the service if it is actually
-                                    // running; when paused it is already stopped.
-                                    FocusTimerService.exitSession(context)
-                                }
+                                    .coerceAtLeast(1)
+                                FocusTimerService.exitSession(context)
                                 AccessibilityHelper.cancelFocusSessionState(context, elapsedMin)
                                 isRunning = false
                                 isPaused = false
@@ -1545,8 +1476,6 @@ private fun AccessibilityPrivacyView(
     mutedColor: Color,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1588,28 +1517,6 @@ private fun AccessibilityPrivacyView(
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )
-
-                OutlinedButton(
-                    onClick = {
-                        try {
-                            context.startActivity(
-                                Intent(
-                                    Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(PRIVACY_POLICY_URL)
-                                )
-                            )
-                        } catch (_: Exception) {
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        "Open Full Privacy Policy",
-                        color = accent,
-                        fontSize = 12.sp
-                    )
-                }
 
                 Button(
                     onClick = onBack,

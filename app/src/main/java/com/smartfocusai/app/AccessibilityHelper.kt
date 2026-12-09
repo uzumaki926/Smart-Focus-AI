@@ -234,11 +234,6 @@ object AccessibilityHelper {
     fun completeFocusSessionState(context: Context, completedMinutes: Int) {
         refreshDailyRollover(context)
         val prefs = context.getSharedPreferences(FOCUS_MODE_PREFS, Context.MODE_PRIVATE)
-
-        // Guard against double counting: only an active session may complete,
-        // and completing clears the active flag below.
-        if (!prefs.getBoolean(KEY_SESSION_ACTIVE, false)) return
-
         val safeMin = completedMinutes.coerceAtLeast(1)
         val blockedCount = prefs.getInt(KEY_COMPLETED_LAST_BLOCKED_COUNT, 0)
 
@@ -270,11 +265,6 @@ object AccessibilityHelper {
     fun cancelFocusSessionState(context: Context, elapsedMinutes: Int) {
         refreshDailyRollover(context)
         val prefs = context.getSharedPreferences(FOCUS_MODE_PREFS, Context.MODE_PRIVATE)
-
-        // Guard against double counting when the user taps "End Session" right
-        // as the session is completing (the session may already be inactive).
-        if (!prefs.getBoolean(KEY_SESSION_ACTIVE, false)) return
-
         val safeMin = elapsedMinutes.coerceAtLeast(0)
         val blockedCount = prefs.getInt(KEY_COMPLETED_LAST_BLOCKED_COUNT, 0)
         val prevTodaySec = prefs.getInt(KEY_TODAY_FOCUS_SECONDS, 0)

@@ -152,136 +152,26 @@ private val GuruMuted = Color(0xFF9AA4B2)
 private val GuruSuccess = Color(0xFF75D69A)
 private val GuruError = Color(0xFFFF9999)
 
-private const val GURU_MAX_IMAGE_BYTES = 15L * 1024L * 1024L
-private const val GURU_IMAGE_MAX_DIMENSION = 1600
-private const val GURU_AI_IMAGE_MAX_BYTES = 2L * 1024L * 1024L
-
-/**
- * Decodes a byte array downsampled to [maxDimension] on its longest side.
- * Returns null (instead of crashing) when the data is not decodable or the
- * device runs out of memory - full-size decoding of camera photos was a main
- * cause of OutOfMemoryError crashes in the AI Tutor screen.
- */
-private fun decodeSampledBitmap(
-    bytes: ByteArray,
-    maxDimension: Int
-): Bitmap? {
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val width = bounds.outWidth
-        val height = bounds.outHeight
-        if (width <= 0 || height <= 0) return null
-
-        var sample = 1
-        while (width / sample > maxDimension || height / sample > maxDimension) {
-            sample *= 2
-        }
-
-        BitmapFactory.decodeByteArray(
-            bytes,
-            0,
-            bytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        )
-    } catch (_: OutOfMemoryError) {
-        null
-    } catch (_: Exception) {
-        null
-    }
-}
-
-/**
- * Same as [decodeSampledBitmap] but reads from a file path.
- */
-private fun decodeSampledBitmapFromFile(
-    path: String,
-    maxDimension: Int
-): Bitmap? {
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        val width = bounds.outWidth
-        val height = bounds.outHeight
-        if (width <= 0 || height <= 0) return null
-
-        var sample = 1
-        while (width / sample > maxDimension || height / sample > maxDimension) {
-            sample *= 2
-        }
-
-        BitmapFactory.decodeFile(
-            path,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        )
-    } catch (_: OutOfMemoryError) {
-        null
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun compressBitmapToJpegBytes(bitmap: Bitmap): ByteArray {
-    val output = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)
-    return output.toByteArray()
-}
-
-/**
- * Loads image bytes for an AI request. Files above 2 MB are re-encoded
- * (downscaled + JPEG) so base64 request bodies cannot trigger OOM or get
- * rejected by the provider for being too large.
- *
- * Returns the bytes together with an overriding MIME type ("" = keep the
- * original message MIME type).
- */
-private fun loadImageBytesForAi(file: File): Pair<ByteArray, String> {
-    return if (file.length() <= GURU_AI_IMAGE_MAX_BYTES) {
-        file.readBytes() to ""
-    } else {
-        val bitmap = decodeSampledBitmapFromFile(
-            file.absolutePath,
-            GURU_IMAGE_MAX_DIMENSION
-        ) ?: throw Exception("पुरानी photo file नहीं पढ़ी जा सकी।")
-        val bytes = compressBitmapToJpegBytes(bitmap)
-        bitmap.recycle()
-        bytes to "image/jpeg"
-    }
-}
-
 private fun saveGuruImage(
     context: Context,
     bytes: ByteArray,
     mimeType: String
 ): String {
-    if (bytes.size > GURU_MAX_IMAGE_BYTES) {
-        throw Exception("Photo 15 MB से बड़ी है। कृपया छोटी photo चुनें।")
-    }
-
     val directory = File(context.filesDir, "guru_images")
     if (!directory.exists()) directory.mkdirs()
 
+    val extension = when {
+        mimeType.contains("png") -> "png"
+        mimeType.contains("webp") -> "webp"
+        else -> "jpg"
+    }
+
     val file = File(
         directory,
-        "image_${System.currentTimeMillis()}.jpg"
+        "image_${System.currentTimeMillis()}.$extension"
     )
 
-    // Downscale + recompress so chat previews and AI uploads stay small and
-    // cannot cause OutOfMemoryError on low-RAM devices.
-    val sampled = decodeSampledBitmap(bytes, GURU_IMAGE_MAX_DIMENSION)
-    if (sampled != null) {
-        file.outputStream().use { output ->
-            output.write(compressBitmapToJpegBytes(sampled))
-        }
-        sampled.recycle()
-    } else {
-        file.outputStream().use { output -> output.write(bytes) }
-    }
-
-    if (!file.exists() || file.length() == 0L) {
-        throw Exception("Photo सेव नहीं हो पाई।")
-    }
-
+    file.writeBytes(bytes)
     return file.absolutePath
 }
 
@@ -474,36 +364,20 @@ fun AiTutorPage(accent: Color) {
     ) { uri: Uri? ->
         if (uri != null) {
             try {
-                // Read with a hard size cap instead of unbounded readBytes():
-                // huge camera images previously could OOM-crash the app here.
+                val mime = context.contentResolver.getType(uri)
+                    ?: "image/jpeg"
+
                 val bytes = context.contentResolver
                     .openInputStream(uri)
-                    ?.use { input ->
-                        val buffer = ByteArray(8192)
-                        val output = ByteArrayOutputStream()
-                        var total = 0L
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count == -1) break
-                            total += count
-                            if (total > GURU_MAX_IMAGE_BYTES) {
-                                throw Exception(
-                                    "Photo 15 MB से बड़ी है। कृपया छोटी photo चुनें।"
-                                )
-                            }
-                            output.write(buffer, 0, count)
-                        }
-                        output.toByteArray()
-                    }
+                    ?.use { it.readBytes() }
                     ?: throw Exception("Photo पढ़ी नहीं जा सकी।")
 
-                // saveGuruImage always stores a recompressed JPEG.
                 selectedImagePath = saveGuruImage(
                     context,
                     bytes,
-                    "image/jpeg"
+                    mime
                 )
-                selectedImageMime = "image/jpeg"
+                selectedImageMime = mime
                 selectedDocumentName = null
                 selectedDocumentText = null
                 statusMessage = ""
@@ -2626,10 +2500,7 @@ fun AiTutorPage(accent: Color) {
                                                 val path = message.imagePath
                                                 if (!path.isNullOrBlank()) {
                                                     val bitmap = remember(path) {
-                                                        decodeSampledBitmapFromFile(
-                                                            path,
-                                                            1080
-                                                        )
+                                                        BitmapFactory.decodeFile(path)
                                                     }
 
                                                     if (bitmap != null) {
@@ -2920,9 +2791,7 @@ fun AiTutorPage(accent: Color) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val preview = remember(selectedImagePath) {
-                                selectedImagePath?.let { path ->
-                                    decodeSampledBitmapFromFile(path, 512)
-                                }
+                                BitmapFactory.decodeFile(selectedImagePath)
                             }
 
                             if (preview != null) {
@@ -3055,12 +2924,7 @@ fun AiTutorPage(accent: Color) {
                                     },
                                     onClick = {
                                         showAttachmentMenu = false
-                                        try {
-                                            cameraLauncher.launch(null)
-                                        } catch (_: Exception) {
-                                            statusMessage =
-                                                "इस device पर camera उपलब्ध नहीं है।"
-                                        }
+                                        cameraLauncher.launch(null)
                                     }
                                 )
 
@@ -3381,9 +3245,7 @@ private fun loadGuruChats(json: String?): List<GuruChat> {
             )
         }
 
-        // Duplicate chat ids would crash LazyColumn ("Key was already used"),
-        // so de-duplicate defensively before returning.
-        result.distinctBy { it.id }.sortedByDescending { it.updatedAt }
+        result.sortedByDescending { it.updatedAt }
     } catch (_: Exception) {
         emptyList()
     }
@@ -3545,10 +3407,8 @@ private fun requestAiProvider(
                         throw Exception("पुरानी photo file नहीं मिली।")
                     }
 
-                    val (imageBytes, recompressedMime) =
-                        loadImageBytesForAi(imageFile)
                     val encoded = Base64.encodeToString(
-                        imageBytes,
+                        imageFile.readBytes(),
                         Base64.NO_WRAP
                     )
 
@@ -3559,9 +3419,7 @@ private fun requestAiProvider(
                                 JSONObject()
                                     .put(
                                         "mimeType",
-                                        recompressedMime.ifBlank {
-                                            message.imageMimeType ?: "image/jpeg"
-                                        }
+                                        message.imageMimeType ?: "image/jpeg"
                                     )
                                     .put("data", encoded)
                             )
@@ -3613,13 +3471,9 @@ private fun requestAiProvider(
                         throw Exception("पुरानी photo file नहीं मिली।")
                     }
 
-                    val (imageBytes, recompressedMime) =
-                        loadImageBytesForAi(imageFile)
-                    val mime = recompressedMime.ifBlank {
-                        message.imageMimeType ?: "image/jpeg"
-                    }
+                    val mime = message.imageMimeType ?: "image/jpeg"
                     val encoded = Base64.encodeToString(
-                        imageBytes,
+                        imageFile.readBytes(),
                         Base64.NO_WRAP
                     )
 
