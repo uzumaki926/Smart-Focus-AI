@@ -1279,16 +1279,16 @@ internal fun DailyRoutinePage(
                         val clean = taskText.trim()
                         if (clean.isNotEmpty()) {
                             if (statusFilter == "Done") statusFilter = "All"
-                                if (activeQuickAddSection == selectedSection) {
-                                    onAddTask(if (selectedDate.isEqual(todayDate)) "" else selectedDateKey)
-                                } else {
-                                    onAddTemplateTask(
-                                        activeQuickAddSection,
-                                        clean,
-                                        taskTimeLabel.trim(),
-                                        taskDurationMin,
-                                        if (selectedDate.isEqual(todayDate)) "" else selectedDateKey
-                                    )
+                            if (activeQuickAddSection == selectedSection) {
+                                onAddTask(if (selectedDate.isEqual(todayDate)) "" else selectedDateKey)
+                            } else {
+                                onAddTemplateTask(
+                                    activeQuickAddSection,
+                                    clean,
+                                    taskTimeLabel.trim(),
+                                    taskDurationMin,
+                                    if (selectedDate.isEqual(todayDate)) "" else selectedDateKey
+                                )
                                 onTaskTextChange("")
                                 onTaskTimeLabelChange("")
                             }
