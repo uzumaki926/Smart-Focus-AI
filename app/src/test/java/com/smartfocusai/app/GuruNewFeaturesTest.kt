@@ -675,8 +675,9 @@ class GuruNewFeaturesTest {
 
         val ids = GURU_PROVIDERS.map { it.id }
         assertTrue("cloudflare" in ids)
-        assertTrue("cerebras" in ids)
-        assertTrue("mistral" in ids)
+        assertTrue("nvidia" in ids)
+        assertTrue("cerebras" !in ids)
+        assertTrue("mistral" !in ids)
         val openRouter = GURU_PROVIDERS.first { it.id == "openrouter" }
         assertTrue(openRouter.defaultModel.endsWith(":free"))
 
