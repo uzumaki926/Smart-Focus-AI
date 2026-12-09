@@ -6,12 +6,16 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import androidx.core.app.NotificationCompat
 
 class TimerNotificationReceiver : BroadcastReceiver() {
 
-    override fun onReceive(context: Context, intent: Intent?) {
+    companion object {
+        const val REMINDER_CHANNEL_ID = "focus_reminder_channel"
+        const val REMINDER_NOTIFICATION_ID = 1001
+    }
 
+    override fun onReceive(context: Context, intent: Intent?) {
         val prefs = context.getSharedPreferences(
             FocusSchedulePrefs.PREFS,
             Context.MODE_PRIVATE
@@ -21,51 +25,55 @@ class TimerNotificationReceiver : BroadcastReceiver() {
             return
         }
 
-        val hour = prefs.getInt(FocusSchedulePrefs.HOUR, 8)
-        val minute = prefs.getInt(FocusSchedulePrefs.MINUTE, 0)
-        val duration = prefs.getInt(FocusSchedulePrefs.DURATION, 25)
+        val hour = prefs.getInt(FocusSchedulePrefs.HOUR, 8).coerceIn(0, 23)
+        val minute = prefs.getInt(FocusSchedulePrefs.MINUTE, 0).coerceIn(0, 59)
+        val duration = prefs.getInt(FocusSchedulePrefs.DURATION, 25).coerceIn(1, 360)
 
-        val manager = context.getSystemService(
-            Context.NOTIFICATION_SERVICE
-        ) as NotificationManager
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val channelId = "focus_timer_channel"
+        val channel = NotificationChannel(
+            REMINDER_CHANNEL_ID,
+            context.getString(R.string.channel_reminder_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.channel_reminder_desc)
+            enableVibration(true)
+        }
+        manager.createNotificationChannel(channel)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "Focus Timer",
-                NotificationManager.IMPORTANCE_HIGH
+        if (FocusTimerService.canPostNotifications(context)) {
+            val openApp = Intent(context, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                putExtra("open_tab", "Focus")
+                putExtra("preset_duration", duration)
+            }
+
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                REMINDER_NOTIFICATION_ID,
+                openApp,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            manager.createNotificationChannel(channel)
+
+            val notification = NotificationCompat.Builder(context, REMINDER_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_focus)
+                .setColor(0xFF38BDF8.toInt())
+                .setContentTitle(context.getString(R.string.reminder_notification_title))
+                .setContentText(context.getString(R.string.reminder_notification_body, duration))
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .build()
+
+            manager.notify(REMINDER_NOTIFICATION_ID, notification)
         }
 
-        val openApp = Intent(context, MainActivity::class.java)
-
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            1001,
-            openApp,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = android.app.Notification.Builder(
-            context,
-            channelId
-        )
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Smart Focus AI")
-            .setContentText(
-                "Tumhara $duration minute ka focus time aa gaya hai. App kholo aur Start dabao."
-            )
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-
-        manager.notify(1001, notification)
-
-        // Schedule the next day's notification.
+        // Schedule tomorrow's daily reminder.
         scheduleDailyNotification(context, hour, minute)
     }
 }

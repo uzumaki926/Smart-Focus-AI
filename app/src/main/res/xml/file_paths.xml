@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="guru_exports" path="guru_exports/" />
+    <files-path name="guru_images" path="guru_images/" />
+    <files-path name="guru_ai_images" path="guru_ai_images/" />
+    <cache-path name="shared_cache" path="." />
+</paths>

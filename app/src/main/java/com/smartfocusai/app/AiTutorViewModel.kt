@@ -1,0 +1,2512 @@
+package com.smartfocusai.app
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+private const val GURU_PREFS = "smart_focus_ai_tutor"
+private const val GURU_LEGACY_GEMINI_KEY = "gemini_api_key"
+private const val GURU_TAVILY_KEY = "tavily_search_api_key"
+private const val GURU_PROVIDERS_KEY = "multi_ai_providers"
+private const val GURU_SELECTED_KEY = "selected_ai_provider"
+private const val GURU_AUTO_MODEL_MIGRATED_KEY = "auto_model_migrated_v1"
+private const val GURU_IMAGE_API_KEY = "dedicated_image_api_key"
+private const val GURU_IMAGE_CF_ACCOUNT_KEY = "dedicated_image_cf_account_id"
+internal const val MAX_CHAT_ATTACHED_IMAGES = 6
+
+class AiTutorViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appCtx: Context get() = getApplication<Application>().applicationContext
+    private val metaPrefs = appCtx.getSharedPreferences(GURU_PREFS, Context.MODE_PRIVATE)
+
+    // Saved provider credentials (used for actual API calls & "Connected" status)
+    val savedKeys = mutableStateMapOf<String, String>()
+    val savedModels = mutableStateMapOf<String, String>()
+    var savedCustomName by mutableStateOf("Custom AI")
+        private set
+    var savedCustomUrl by mutableStateOf("")
+        private set
+    var savedTavilyKey by mutableStateOf("")
+        private set
+    var savedImageApiKey by mutableStateOf("")
+        private set
+    var savedImageCfAccountId by mutableStateOf("")
+        private set
+
+    // Editable draft values in Settings UI
+    val draftKeys = mutableStateMapOf<String, String>()
+    val draftModels = mutableStateMapOf<String, String>()
+    var draftCustomName by mutableStateOf("Custom AI")
+    var draftCustomUrl by mutableStateOf("")
+    var draftTavilyKey by mutableStateOf("")
+    var draftImageApiKey by mutableStateOf("")
+    var draftImageCfAccountId by mutableStateOf("")
+
+    var selectedProviderId by mutableStateOf(
+        metaPrefs.getString(GURU_SELECTED_KEY, "gemini") ?: "gemini"
+    )
+
+    var chats by mutableStateOf<List<GuruChat>>(emptyList())
+        private set
+    var currentChatId by mutableStateOf("")
+    var screen by mutableStateOf("dashboard")
+
+    var messageInput by mutableStateOf("")
+    // Each chat owns its generation, stream and cancellation token. Switching chats never
+    // transfers a stream to a different conversation or blocks a new request there.
+    private data class ChatGenerationState(
+        val cancelFlag: java.util.concurrent.atomic.AtomicBoolean,
+        val stage: String,
+        val partial: String = ""
+    )
+    private val activeChatGenerations = mutableStateMapOf<String, ChatGenerationState>()
+    private val generationJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    fun isChatGenerating(chatId: String): Boolean = activeChatGenerations.containsKey(chatId)
+    val loading: Boolean get() = isChatGenerating(currentChatId)
+    val loadingStage: String get() = activeChatGenerations[currentChatId]?.stage ?: "Thinking..."
+    val streamingReplyText: String get() = activeChatGenerations[currentChatId]?.partial.orEmpty()
+
+    private fun beginGeneration(chatId: String, stage: String): java.util.concurrent.atomic.AtomicBoolean {
+        check(!isChatGenerating(chatId))
+        return java.util.concurrent.atomic.AtomicBoolean(false).also {
+            activeChatGenerations[chatId] = ChatGenerationState(it, stage)
+        }
+    }
+
+    private fun updateGenerationStage(chatId: String, flag: java.util.concurrent.atomic.AtomicBoolean, stage: String) {
+        val current = activeChatGenerations[chatId]
+        if (current != null && current.cancelFlag === flag && !flag.get()) {
+            activeChatGenerations[chatId] = current.copy(stage = stage)
+        }
+    }
+
+    private fun updateGenerationPartial(chatId: String, flag: java.util.concurrent.atomic.AtomicBoolean, partial: String) {
+        val current = activeChatGenerations[chatId]
+        if (current != null && current.cancelFlag === flag && !flag.get()) {
+            activeChatGenerations[chatId] = current.copy(partial = partial)
+        }
+    }
+
+    private fun finishGeneration(chatId: String, flag: java.util.concurrent.atomic.AtomicBoolean) {
+        if (activeChatGenerations[chatId]?.cancelFlag === flag) {
+            activeChatGenerations.remove(chatId)
+            generationJobs.remove(chatId)
+        }
+    }
+
+    private fun cancelGeneration(chatId: String): String {
+        val state = activeChatGenerations.remove(chatId) ?: return ""
+        state.cancelFlag.set(true)
+        generationJobs.remove(chatId)?.cancel()
+        return state.partial.trim()
+    }
+
+    private fun launchGeneration(chatId: String, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        // LAZY registration prevents a synchronous completion from leaving a stale job behind.
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY, block = block)
+        generationJobs[chatId] = job
+        job.start()
+    }
+
+    var savedCloudflareAccountId by mutableStateOf("")
+        private set
+    var draftCloudflareAccountId by mutableStateOf("")
+
+    /** Live-discovered active model IDs per provider for the manual model chip row in Settings. */
+    val liveModelsByProvider = mutableStateMapOf<String, List<String>>()
+    val refreshingModelsForProvider = mutableStateMapOf<String, Boolean>()
+
+    fun refreshLiveModelsForProvider(providerId: String, forceRefresh: Boolean = true) {
+        if (!AiAutoModelRouter.supportsAutoMode(providerId)) return
+        if (refreshingModelsForProvider[providerId] == true) return
+        val key = draftKeys[providerId]?.trim().orEmpty().ifEmpty { savedKeys[providerId]?.trim().orEmpty() }
+        val cfAcc = draftCloudflareAccountId.trim().ifEmpty { savedCloudflareAccountId.trim() }
+        if (providerId != "openrouter" && key.isBlank()) {
+            if (forceRefresh) setInfoNotice("Pehle is provider ki API key paste karein, phir live active models sync honge.")
+            return
+        }
+        if (providerId == "cloudflare" && cfAcc.isBlank()) {
+            if (forceRefresh) setInfoNotice("Cloudflare Account ID bhi daalein live models sync karne ke liye.")
+            return
+        }
+        refreshingModelsForProvider[providerId] = true
+        viewModelScope.launch {
+            try {
+                val models = withContext(Dispatchers.IO) {
+                    AiAutoModelRouter.fetchAllActiveModelsForUi(
+                        providerId = providerId,
+                        apiKey = key,
+                        cloudflareAccountId = cfAcc,
+                        forceRefresh = forceRefresh
+                    )
+                }
+                if (models.isNotEmpty()) {
+                    liveModelsByProvider[providerId] = models
+                    if (forceRefresh) {
+                        setInfoNotice("${models.size} active models synced for ${providerId.replaceFirstChar { it.uppercase() }}.")
+                    }
+                }
+            } finally {
+                refreshingModelsForProvider[providerId] = false
+            }
+        }
+    }
+
+    var recentWebSearches by mutableStateOf<List<String>>(emptyList())
+        private set
+    private var webSearchJob: kotlinx.coroutines.Job? = null
+    private var pendingHiddenWebContext: String = ""
+    private var pendingHiddenWebSources: List<GuruWebSource> = emptyList()
+    private var pendingHiddenWebVideos: List<GuruVideoResult> = emptyList()
+
+    var readingDocument by mutableStateOf(false)
+        private set
+    var processingImage by mutableStateOf(false)
+        private set
+    var statusMessage by mutableStateOf("")
+    var statusIsInfo by mutableStateOf(false)
+
+    fun setInfoNotice(msg: String) {
+        statusIsInfo = true
+        statusMessage = msg
+    }
+
+    fun setErrorNotice(msg: String) {
+        statusIsInfo = false
+        statusMessage = msg
+    }
+
+    fun clearStatusNotice() {
+        statusIsInfo = false
+        statusMessage = ""
+    }
+
+    private val persistMutex = Mutex()
+    private val pendingPersistChats = java.util.concurrent.atomic.AtomicReference<List<GuruChat>?>(null)
+
+    override fun onCleared() {
+        activeChatGenerations.values.forEach { it.cancelFlag.set(true) }
+        generationJobs.values.forEach { it.cancel() }
+        activeChatGenerations.clear()
+        generationJobs.clear()
+        webSearchJob?.cancel()
+        super.onCleared()
+    }
+
+    var autoWebSearchEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebSearchEnabled(appCtx))
+        private set
+    var autoWebImagesEnabled by mutableStateOf(GoogleCloudConnector.isAutoWebImagesEnabled(appCtx))
+        private set
+    var createPdfMode by mutableStateOf(false)
+    var createImageMode by mutableStateOf(false)
+    var chatRouteMode by mutableStateOf(AiChatRouteMode.API_ONLY)
+        private set
+    var isGoogleDriveConnected by mutableStateOf(GoogleCloudConnector.getState(appCtx).isOAuthConnected)
+        private set
+    var googleAccountEmail by mutableStateOf(GoogleCloudConnector.getState(appCtx).email)
+        private set
+
+    var editingMessageIndex by mutableStateOf<Int?>(null)
+    var selectedImagePaths by mutableStateOf<List<String>>(emptyList())
+    var selectedImageMime by mutableStateOf<String?>(null)
+    var selectedDocumentName by mutableStateOf<String?>(null)
+    var selectedDocumentText by mutableStateOf<String?>(null)
+
+    var webQuery by mutableStateOf("")
+    var webSearching by mutableStateOf(false)
+        private set
+    var webError by mutableStateOf("")
+    var webProviderLabel by mutableStateOf("")
+    var webResults by mutableStateOf<List<GuruWebSource>>(emptyList())
+    var webImages by mutableStateOf<List<GuruWebImage>>(emptyList())
+    var webVideos by mutableStateOf<List<GuruVideoResult>>(emptyList())
+
+    val providerTestResults = mutableStateMapOf<String, String>()
+    val providerTesting = mutableStateMapOf<String, Boolean>()
+    var tavilyStatusMessage by mutableStateOf("")
+    var imageKeyStatusMessage by mutableStateOf("")
+
+    init {
+        loadSavedProviderConfigs()
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = AiTutorStorage.loadChats(appCtx)
+            val savedRecent = runCatching {
+                val arr = org.json.JSONArray(metaPrefs.getString("guru_recent_web_searches", "[]"))
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf { it.isNotEmpty() } }
+            }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) {
+                chats = loaded
+                recentWebSearches = savedRecent.take(8)
+            }
+        }
+    }
+
+    private fun loadSavedProviderConfigs() {
+        GURU_PROVIDERS.forEach {
+            savedKeys[it.id] = ""
+            savedModels[it.id] = AUTO_MODEL_ID
+            draftKeys[it.id] = ""
+            draftModels[it.id] = AUTO_MODEL_ID
+        }
+        savedKeys["custom"] = ""
+        savedModels["custom"] = ""
+        draftKeys["custom"] = ""
+        draftModels["custom"] = ""
+
+        val needsAutoMigration = !metaPrefs.getBoolean(GURU_AUTO_MODEL_MIGRATED_KEY, false)
+        var migratedAny = false
+
+        val providerJson = SecurePrefs.getString(appCtx, GURU_PROVIDERS_KEY)
+        if (providerJson.isNotBlank()) {
+            try {
+                val root = JSONObject(providerJson)
+                GURU_PROVIDERS.forEach { provider ->
+                    val obj = root.optJSONObject(provider.id)
+                    val key = normalizeSecretKey(obj?.optString("key", "").orEmpty())
+                    val rawModel = obj?.optString("model", "").orEmpty().trim()
+                    val isRetiredModel = AiAutoModelRouter.isRetiredOrUnavailableModel(provider.id, rawModel)
+                    val model = when {
+                        rawModel.isBlank() || rawModel.equals(AUTO_MODEL_ID, ignoreCase = true) -> AUTO_MODEL_ID
+                        isRetiredModel -> {
+                            migratedAny = true
+                            AUTO_MODEL_ID
+                        }
+                        needsAutoMigration && AiAutoModelRouter.isLegacyUntouchedDefault(provider.id, rawModel) -> {
+                            migratedAny = true
+                            AUTO_MODEL_ID
+                        }
+                        else -> rawModel
+                    }
+                    savedKeys[provider.id] = key
+                    savedModels[provider.id] = model
+                    draftKeys[provider.id] = key
+                    draftModels[provider.id] = model
+                    if (provider.id == "cloudflare") {
+                        val cfAcc = obj?.optString("accountId", "").orEmpty().trim()
+                        savedCloudflareAccountId = cfAcc
+                        draftCloudflareAccountId = cfAcc
+                    }
+                }
+                val customObj = root.optJSONObject("custom")
+                if (customObj != null) {
+                    val key = normalizeSecretKey(customObj.optString("key", ""))
+                    val model = customObj.optString("model", "").trim()
+                    val name = customObj.optString("name", "Custom AI").ifBlank { "Custom AI" }
+                    val url = customObj.optString("url", "").trim()
+                    savedKeys["custom"] = key
+                    savedModels["custom"] = model
+                    savedCustomName = name
+                    savedCustomUrl = url
+                    draftKeys["custom"] = key
+                    draftModels["custom"] = model
+                    draftCustomName = name
+                    draftCustomUrl = url
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        if (needsAutoMigration || migratedAny) {
+            metaPrefs.edit().putBoolean(GURU_AUTO_MODEL_MIGRATED_KEY, true).apply()
+            if (migratedAny) {
+                persistEncryptedConfigs()
+            }
+        }
+
+        // Migrate legacy single Gemini key if present
+        val legacyGemini = normalizeSecretKey(
+            SecurePrefs.getString(appCtx, GURU_LEGACY_GEMINI_KEY)
+        )
+        if (savedKeys["gemini"].isNullOrBlank() && legacyGemini.isNotBlank()) {
+            savedKeys["gemini"] = legacyGemini
+            draftKeys["gemini"] = legacyGemini
+            persistEncryptedConfigs()
+        }
+        SecurePrefs.scrubLegacyKeys(
+            appCtx,
+            GURU_LEGACY_GEMINI_KEY,
+            GURU_PROVIDERS_KEY,
+            GURU_TAVILY_KEY,
+            GURU_IMAGE_API_KEY,
+            GURU_IMAGE_CF_ACCOUNT_KEY
+        )
+
+        val tavily = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_TAVILY_KEY))
+        savedTavilyKey = tavily
+        draftTavilyKey = tavily
+
+        val imgKey = normalizeSecretKey(SecurePrefs.getString(appCtx, GURU_IMAGE_API_KEY))
+        val imgCfAcc = SecurePrefs.getString(appCtx, GURU_IMAGE_CF_ACCOUNT_KEY).trim()
+        savedImageApiKey = imgKey
+        draftImageApiKey = imgKey
+        savedImageCfAccountId = imgCfAcc
+        draftImageCfAccountId = imgCfAcc
+
+        // Always enforce API Key Only routing (built-in keyless AI engines removed)
+        chatRouteMode = AiChatRouteMode.API_ONLY
+        InAppAiPrefs.setChatRouteMode(appCtx, AiChatRouteMode.API_ONLY)
+    }
+
+    private fun persistEncryptedConfigs() {
+        val json = JSONObject()
+        GURU_PROVIDERS.forEach { provider ->
+            val cleanModel = savedModels[provider.id].orEmpty().trim()
+                .ifBlank { AUTO_MODEL_ID }
+                .let { if (it.equals(AUTO_MODEL_ID, ignoreCase = true)) AUTO_MODEL_ID else it }
+            val pObj = JSONObject()
+                .put("key", savedKeys[provider.id].orEmpty())
+                .put("model", cleanModel)
+            if (provider.id == "cloudflare") {
+                pObj.put("accountId", savedCloudflareAccountId.trim())
+            }
+            json.put(provider.id, pObj)
+        }
+        json.put(
+            "custom",
+            JSONObject()
+                .put("name", savedCustomName.ifBlank { "Custom AI" })
+                .put("key", savedKeys["custom"].orEmpty())
+                .put("model", savedModels["custom"].orEmpty())
+                .put("url", savedCustomUrl)
+        )
+
+        SecurePrefs.putString(appCtx, GURU_PROVIDERS_KEY, json.toString())
+        SecurePrefs.putString(appCtx, GURU_TAVILY_KEY, savedTavilyKey)
+        SecurePrefs.putString(appCtx, GURU_IMAGE_API_KEY, savedImageApiKey)
+        SecurePrefs.putString(appCtx, GURU_IMAGE_CF_ACCOUNT_KEY, savedImageCfAccountId.trim())
+        metaPrefs.edit().putString(GURU_SELECTED_KEY, selectedProviderId).apply()
+    }
+
+    fun hasAnyImageGenApiKey(): Boolean =
+        GuruApiImageGenerator.hasAnyImageCapableApiKey(
+            dedicatedImageKey = savedImageApiKey,
+            dedicatedCfAccountId = savedImageCfAccountId,
+            savedKeys = savedKeys.toMap(),
+            savedChatCfAccountId = savedCloudflareAccountId
+        )
+
+    fun saveDedicatedImageApiKey(): Boolean {
+        val cleanKey = normalizeSecretKey(draftImageApiKey)
+        val cleanAcc = draftImageCfAccountId.trim()
+        if (cleanKey.isBlank()) {
+            if (savedImageApiKey.isNotBlank()) {
+                savedImageApiKey = ""
+                savedImageCfAccountId = ""
+                persistEncryptedConfigs()
+                imageKeyStatusMessage = "Removed dedicated Image API key."
+            }
+            return true
+        }
+        val parsed = GuruApiImageGenerator.parseDedicatedImageApiConfig(cleanKey, cleanAcc)
+        if (parsed == null) {
+            imageKeyStatusMessage = "Please enter a valid Image API key."
+            return false
+        }
+        if (parsed.needsAccountId) {
+            imageKeyStatusMessage = "Cloudflare Workers AI token needs your Account ID (or paste accountId:token)."
+            return false
+        }
+        savedImageApiKey = cleanKey
+        savedImageCfAccountId = parsed.accountId
+        draftImageApiKey = cleanKey
+        draftImageCfAccountId = parsed.accountId
+        persistEncryptedConfigs()
+        imageKeyStatusMessage = "Saved ${parsed.provider.displayName} key (${parsed.provider.autoModelSummary})."
+        return true
+    }
+
+    fun removeDedicatedImageApiKey() {
+        savedImageApiKey = ""
+        savedImageCfAccountId = ""
+        draftImageApiKey = ""
+        draftImageCfAccountId = ""
+        persistEncryptedConfigs()
+        imageKeyStatusMessage = "Removed dedicated Image API key."
+    }
+
+    fun allProviders(): List<GuruProvider> =
+        GURU_PROVIDERS + GuruProvider(
+            id = "custom",
+            name = savedCustomName.ifBlank { "Custom AI" },
+            defaultModel = "",
+            website = "",
+            defaultUrl = savedCustomUrl
+        )
+
+    fun isProviderSavedConnected(providerId: String): Boolean {
+        val hasKey = !savedKeys[providerId].isNullOrBlank()
+        if (!hasKey) return false
+        return when (providerId) {
+            "custom" -> savedCustomUrl.isNotBlank() && !savedModels["custom"].isNullOrBlank()
+            "cloudflare" -> savedCloudflareAccountId.isNotBlank()
+            else -> true
+        }
+    }
+
+    fun availableProviders(): List<GuruProvider> =
+        allProviders().filter { isProviderSavedConnected(it.id) }
+
+    fun setActiveProvider(providerId: String) {
+        if (!isProviderSavedConnected(providerId)) return
+        selectedProviderId = providerId
+        metaPrefs.edit().putString(GURU_SELECTED_KEY, providerId).apply()
+        clearStatusNotice()
+    }
+
+    /** Switches active API key provider from the in-chat top bar dropdown. */
+    fun selectApiProviderFromChatBar(providerId: String) {
+        if (!isProviderSavedConnected(providerId)) return
+        selectedProviderId = providerId
+        metaPrefs.edit().putString(GURU_SELECTED_KEY, providerId).apply()
+        val pName = allProviders().firstOrNull { it.id == providerId }?.name ?: providerId
+        setInfoNotice("Switched to $pName (API Key).")
+    }
+
+    /** Formats an entire chat conversation as clean plain text for 1-tap Copy / Share. */
+    fun formatWholeChatForCopy(chat: GuruChat): String = buildString {
+        append(chat.title.ifBlank { "Smart Focus AI Chat" })
+        if (chat.subjectTag.isNotBlank()) append(" [${chat.subjectTag}]")
+        append("\n")
+        append("─".repeat(32))
+        append("\n\n")
+        chat.messages.forEach { msg ->
+            append(if (msg.isUser) "You:\n" else "AI Tutor:\n")
+            append(GuruMathAndMarkdown.toCleanPlainText(msg.text))
+            append("\n\n")
+        }
+    }.trim()
+
+    fun saveProvider(provider: GuruProvider): Boolean {
+        val key = normalizeSecretKey(draftKeys[provider.id].orEmpty())
+        if (key.isBlank()) {
+            providerTestResults[provider.id] = "Please enter an API key first."
+            return false
+        }
+        val rawDraftModel = draftModels[provider.id].orEmpty().trim()
+        val model = if (provider.id == "custom") {
+            rawDraftModel
+        } else {
+            if (rawDraftModel.isBlank() || rawDraftModel.equals(AUTO_MODEL_ID, ignoreCase = true)) {
+                AUTO_MODEL_ID
+            } else {
+                rawDraftModel
+            }
+        }
+        if (provider.id == "custom") {
+            val urlValidation = validateCustomApiEndpoint(draftCustomUrl)
+            if (urlValidation.isFailure) {
+                providerTestResults["custom"] =
+                    urlValidation.exceptionOrNull()?.message ?: "Invalid custom API URL."
+                return false
+            }
+            if (model.isBlank()) {
+                providerTestResults["custom"] = "Custom Model ID is required."
+                return false
+            }
+            savedCustomName = draftCustomName.trim().ifBlank { "Custom AI" }
+            savedCustomUrl = urlValidation.getOrThrow()
+            draftCustomName = savedCustomName
+            draftCustomUrl = savedCustomUrl
+        }
+        if (provider.id == "cloudflare") {
+            val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
+            if (cfCheck.isFailure) {
+                providerTestResults["cloudflare"] =
+                    cfCheck.exceptionOrNull()?.message ?: "Enter your Cloudflare Account ID."
+                return false
+            }
+            savedCloudflareAccountId = draftCloudflareAccountId.trim()
+            draftCloudflareAccountId = savedCloudflareAccountId
+        }
+
+        savedKeys[provider.id] = key
+        savedModels[provider.id] = model
+        draftKeys[provider.id] = key
+        draftModels[provider.id] = model
+
+        if (!isProviderSavedConnected(selectedProviderId)) {
+            selectedProviderId = provider.id
+        }
+        chatRouteMode = AiChatRouteMode.API_ONLY
+        InAppAiPrefs.setChatRouteMode(appCtx, AiChatRouteMode.API_ONLY)
+        persistEncryptedConfigs()
+        providerTestResults[provider.id] = "Saved securely on device."
+        return true
+    }
+
+    fun saveTavilyKey(showFeedback: Boolean = false) {
+        val cleaned = normalizeSecretKey(draftTavilyKey)
+        if (showFeedback && cleaned.isBlank()) {
+            tavilyStatusMessage = "Please enter or paste a Tavily API key first."
+            return
+        }
+        savedTavilyKey = cleaned
+        draftTavilyKey = cleaned
+        persistEncryptedConfigs()
+        if (showFeedback) {
+            tavilyStatusMessage = "Saved securely on device."
+        }
+    }
+
+    fun removeTavilyKey() {
+        savedTavilyKey = ""
+        draftTavilyKey = ""
+        persistEncryptedConfigs()
+        tavilyStatusMessage = "Removed Tavily API key."
+    }
+
+    fun finishSettings(): Boolean {
+        saveTavilyKey()
+        val cleanImgDraft = normalizeSecretKey(draftImageApiKey)
+        val imgDraftChanged = cleanImgDraft != savedImageApiKey ||
+            draftImageCfAccountId.trim() != savedImageCfAccountId
+        if (imgDraftChanged) {
+            if (cleanImgDraft.isNotBlank()) {
+                if (!saveDedicatedImageApiKey()) {
+                    setErrorNotice(imageKeyStatusMessage)
+                    return false
+                }
+            } else if (savedImageApiKey.isNotBlank()) {
+                removeDedicatedImageApiKey()
+            }
+        }
+        // Validate and persist any provider where the user entered, changed, or cleared a draft key
+        allProviders().forEach { provider ->
+            val draft = normalizeSecretKey(draftKeys[provider.id].orEmpty())
+            val existing = savedKeys[provider.id].orEmpty()
+            val draftChanged = draft != existing ||
+                draftModels[provider.id].orEmpty().trim() != savedModels[provider.id].orEmpty() ||
+                (provider.id == "cloudflare" && draftCloudflareAccountId.trim() != savedCloudflareAccountId) ||
+                (provider.id == "custom" && (draftCustomUrl.trim() != savedCustomUrl || draftCustomName.trim() != savedCustomName))
+            if (draft.isNotBlank() && draftChanged) {
+                if (!saveProvider(provider)) {
+                    statusIsInfo = false
+                    statusMessage = providerTestResults[provider.id].orEmpty()
+                    return false
+                }
+            } else if (draft.isBlank() && existing.isNotBlank()) {
+                deleteProvider(provider)
+            }
+        }
+
+        val firstAvailable = availableProviders().firstOrNull()
+        if (firstAvailable != null && !isProviderSavedConnected(selectedProviderId)) {
+            selectedProviderId = firstAvailable.id
+            persistEncryptedConfigs()
+        }
+        clearStatusNotice()
+        screen = "dashboard"
+        return true
+    }
+
+    fun deleteProvider(provider: GuruProvider) {
+        savedKeys[provider.id] = ""
+        draftKeys[provider.id] = ""
+        if (provider.id == "cloudflare") {
+            savedCloudflareAccountId = ""
+            draftCloudflareAccountId = ""
+        }
+        if (provider.id == "custom") {
+            savedCustomUrl = ""
+            draftCustomUrl = ""
+            savedModels["custom"] = ""
+            draftModels["custom"] = ""
+        }
+        providerTestResults[provider.id] = "Removed API key."
+        if (selectedProviderId == provider.id) {
+            selectedProviderId = availableProviders().firstOrNull()?.id ?: "gemini"
+        }
+        persistEncryptedConfigs()
+    }
+
+    fun testProvider(provider: GuruProvider) {
+        val key = normalizeSecretKey(draftKeys[provider.id].orEmpty())
+        if (key.isBlank()) {
+            providerTestResults[provider.id] = "Please enter an API key first."
+            return
+        }
+        val rawDraftModel = draftModels[provider.id].orEmpty().trim()
+        val model = if (provider.id == "custom") {
+            rawDraftModel
+        } else {
+            if (rawDraftModel.isBlank() || rawDraftModel.equals(AUTO_MODEL_ID, ignoreCase = true)) {
+                AUTO_MODEL_ID
+            } else {
+                rawDraftModel
+            }
+        }
+        val customUrl = when (provider.id) {
+            "custom" -> {
+                val check = validateCustomApiEndpoint(draftCustomUrl)
+                if (check.isFailure) {
+                    providerTestResults["custom"] = check.exceptionOrNull()?.message ?: "Invalid URL."
+                    return
+                }
+                if (model.isBlank()) {
+                    providerTestResults["custom"] = "Custom Model ID is required."
+                    return
+                }
+                check.getOrThrow()
+            }
+            "cloudflare" -> {
+                val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
+                if (cfCheck.isFailure) {
+                    providerTestResults["cloudflare"] = cfCheck.exceptionOrNull()?.message ?: "Invalid Cloudflare Account ID."
+                    return
+                }
+                draftCloudflareAccountId.trim()
+            }
+            else -> ""
+        }
+
+        val isAuto = AiAutoModelRouter.isAutoModelSelection(provider.id, model)
+        providerTesting[provider.id] = true
+        providerTestResults[provider.id] = if (isAuto) {
+            "Finding best model & testing..."
+        } else {
+            "Testing connection..."
+        }
+
+        viewModelScope.launch {
+            val (ok, usedModel, errMsg) = withContext(Dispatchers.IO) {
+                val resolved = AiAutoModelRouter.resolveCandidates(
+                    providerId = provider.id,
+                    configuredModel = model,
+                    apiKey = key,
+                    taskKind = AiTaskKind.CHAT,
+                    allowLiveDiscovery = true,
+                    maxCandidates = if (isAuto) 4 else 1,
+                    cloudflareAccountId = if (provider.id == "cloudflare") customUrl else ""
+                )
+                val candidates = resolved.candidates.ifEmpty { listOf(provider.defaultModel).filter { it.isNotBlank() } }
+                var lastErr = "No available model found."
+                for (candidate in candidates) {
+                    val res = requestAiProvider(
+                        providerId = provider.id,
+                        apiKey = key,
+                        model = candidate,
+                        messages = listOf(GuruChatMessage("Reply with OK to confirm connection.", true)),
+                        customApiUrl = customUrl,
+                        includeImages = false
+                    )
+                    if (res.isSuccess) {
+                        return@withContext Triple(true, candidate, "")
+                    }
+                    lastErr = res.exceptionOrNull()?.message ?: "Unknown error"
+                    if (AiAutoModelRouter.isAuthOrKeyError(lastErr)) break
+                }
+                Triple(false, "", lastErr)
+            }
+            providerTesting[provider.id] = false
+            providerTestResults[provider.id] = if (ok) {
+                if (isAuto) {
+                    "Connection successful · Auto picked ${AiAutoModelRouter.shortModelName(usedModel)}"
+                } else {
+                    "Connection successful"
+                }
+            } else {
+                "Connection failed: $errMsg"
+            }
+        }
+    }
+
+    private fun updateAndPersistChats(updated: List<GuruChat>) {
+        chats = updated
+        // Atomic latest-wins serialized write prevents out-of-order disk overwrites
+        // when two state mutations (e.g. rename + tag) fire back-to-back.
+        pendingPersistChats.set(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            persistMutex.withLock {
+                val snapshot = pendingPersistChats.getAndSet(null) ?: return@withLock
+                AiTutorStorage.saveChats(appCtx, snapshot)
+            }
+        }
+    }
+
+    fun clearPendingImage(deleteIfUnused: Boolean = true) {
+        val oldPaths = selectedImagePaths
+        selectedImagePaths = emptyList()
+        selectedImageMime = null
+        if (deleteIfUnused && oldPaths.isNotEmpty()) {
+            val currentChats = chats
+            viewModelScope.launch(Dispatchers.IO) {
+                oldPaths.distinct().forEach { oldPath ->
+                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                }
+            }
+        }
+    }
+
+    fun removePendingImageAt(index: Int, deleteIfUnused: Boolean = true) {
+        val current = selectedImagePaths
+        if (index !in current.indices) return
+        val removed = current[index]
+        val updated = current.toMutableList().apply { removeAt(index) }
+        selectedImagePaths = updated
+        if (updated.isEmpty()) selectedImageMime = null
+        if (deleteIfUnused && removed.isNotBlank() && removed !in updated) {
+            val currentChats = chats
+            viewModelScope.launch(Dispatchers.IO) {
+                AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, removed, currentChats)
+            }
+        }
+    }
+
+    /**
+     * Imports a full-resolution camera photo from a temporary [FileProvider] capture path,
+     * applying EXIF upright auto-rotation and crisp 2048px JPEG compression, then deletes the temp file.
+     */
+    fun attachCameraFile(tempFilePath: String) {
+        if (tempFilePath.isBlank()) return
+        val tempFile = File(tempFilePath)
+        if (processingImage) {
+            viewModelScope.launch(Dispatchers.IO) { runCatching { tempFile.delete() } }
+            return
+        }
+        if (selectedImagePaths.size >= MAX_CHAT_ATTACHED_IMAGES) {
+            viewModelScope.launch(Dispatchers.IO) { runCatching { tempFile.delete() } }
+            setErrorNotice("Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once.")
+            return
+        }
+        processingImage = true
+        clearStatusNotice()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    if (!tempFile.exists() || tempFile.length() <= 0L) {
+                        throw Exception("Captured photo was empty. Please try again.")
+                    }
+                    runCatching { AiTutorStorage.saveCompressedImageFromUri(appCtx, Uri.fromFile(tempFile)) }
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+            }
+            processingImage = false
+            if (result.isSuccess) {
+                val (savedPath, mime) = result.getOrThrow()
+                selectedImagePaths = (selectedImagePaths + savedPath).distinct().take(MAX_CHAT_ATTACHED_IMAGES)
+                selectedImageMime = mime
+                selectedDocumentName = null
+                selectedDocumentText = null
+            } else {
+                setErrorNotice("Could not save camera photo: ${result.exceptionOrNull()?.message ?: "Unknown error"}")
+            }
+        }
+    }
+
+    fun attachCameraBitmap(bitmap: Bitmap) {
+        if (processingImage) return
+        if (selectedImagePaths.size >= MAX_CHAT_ATTACHED_IMAGES) {
+            statusIsInfo = false
+            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
+            return
+        }
+        processingImage = true
+        clearStatusNotice()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AiTutorStorage.saveCompressedBitmap(appCtx, bitmap) }
+            }
+            processingImage = false
+            if (result.isSuccess) {
+                selectedImagePaths = (selectedImagePaths + result.getOrThrow()).take(MAX_CHAT_ATTACHED_IMAGES)
+                selectedImageMime = "image/jpeg"
+                selectedDocumentName = null
+                selectedDocumentText = null
+            } else {
+                statusIsInfo = false
+                statusMessage = "Could not save photo: ${result.exceptionOrNull()?.message}"
+            }
+        }
+    }
+
+    fun attachGalleryUris(uris: List<Uri>) {
+        if (processingImage || uris.isEmpty()) return
+        val remaining = MAX_CHAT_ATTACHED_IMAGES - selectedImagePaths.size
+        if (remaining <= 0) {
+            statusIsInfo = false
+            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
+            return
+        }
+        val toProcess = uris.take(remaining)
+        val skippedByCap = (uris.size - toProcess.size).coerceAtLeast(0)
+        processingImage = true
+        clearStatusNotice()
+        viewModelScope.launch {
+            val (savedPaths, firstMime, failedCount) = withContext(Dispatchers.IO) {
+                val paths = mutableListOf<String>()
+                var mime: String? = null
+                var failed = 0
+                for (uri in toProcess) {
+                    val res = runCatching { AiTutorStorage.saveCompressedImageFromUri(appCtx, uri) }
+                    if (res.isSuccess) {
+                        val (p, m) = res.getOrThrow()
+                        paths.add(p)
+                        if (mime == null) mime = m
+                    } else {
+                        failed++
+                    }
+                }
+                Triple(paths, mime, failed)
+            }
+            processingImage = false
+            if (savedPaths.isNotEmpty()) {
+                selectedImagePaths = (selectedImagePaths + savedPaths).distinct().take(MAX_CHAT_ATTACHED_IMAGES)
+                selectedImageMime = firstMime ?: selectedImageMime ?: "image/jpeg"
+                selectedDocumentName = null
+                selectedDocumentText = null
+                when {
+                    skippedByCap > 0 && failedCount > 0 ->
+                        setErrorNotice("Attached ${savedPaths.size} image(s). Max $MAX_CHAT_ATTACHED_IMAGES allowed; $failedCount could not be loaded.")
+                    failedCount > 0 ->
+                        setErrorNotice("Attached ${savedPaths.size} image(s); $failedCount photo(s) could not be loaded.")
+                    skippedByCap > 0 ->
+                        setInfoNotice("Attached ${savedPaths.size} image(s) (max $MAX_CHAT_ATTACHED_IMAGES images per message).")
+                    else -> clearStatusNotice()
+                }
+            } else {
+                setErrorNotice("Could not load selected photo(s).")
+            }
+        }
+    }
+
+    /** Replaces one pending attached photo with a crisp cropped / rotated version and deletes old unused copy. */
+    fun replacePendingImageWithCrop(
+        index: Int,
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float,
+        rotateDegrees: Int
+    ) {
+        if (processingImage || index !in selectedImagePaths.indices) return
+        val oldPath = selectedImagePaths[index]
+        processingImage = true
+        clearStatusNotice()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    AiTutorStorage.saveCroppedOrRotatedImage(
+                        context = appCtx,
+                        sourcePath = oldPath,
+                        leftFrac = leftFrac,
+                        topFrac = topFrac,
+                        rightFrac = rightFrac,
+                        bottomFrac = bottomFrac,
+                        rotateDegrees = rotateDegrees
+                    )
+                }
+            }
+            processingImage = false
+            if (res.isSuccess && index in selectedImagePaths.indices && selectedImagePaths[index] == oldPath) {
+                val newPath = res.getOrThrow()
+                val updated = selectedImagePaths.toMutableList()
+                updated[index] = newPath
+                selectedImagePaths = updated
+                setInfoNotice("Photo cropped & sharpened for HD AI reading.")
+                val currentChats = chats
+                viewModelScope.launch(Dispatchers.IO) {
+                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                }
+            } else if (res.isFailure) {
+                setErrorNotice("Could not crop photo: ${res.exceptionOrNull()?.message ?: "Unknown error"}")
+            }
+        }
+    }
+
+    fun attachGalleryUri(uri: Uri) = attachGalleryUris(listOf(uri))
+
+    fun attachDocumentUri(uri: Uri, mimeType: String) {
+        if (readingDocument || loading) return
+        readingDocument = true
+        clearStatusNotice()
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                var savedFile: File? = null
+                try {
+                    val docName = getGuruDocumentName(appCtx, uri)
+                    val file = saveGuruDocument(appCtx, uri)
+                    savedFile = file
+                    val isPdf = mimeType.contains("pdf", ignoreCase = true) ||
+                        file.extension.equals("pdf", true) ||
+                        docName.endsWith(".pdf", ignoreCase = true)
+                    val pageCount = if (isPdf) getPdfPageCount(file) else 1
+                    val extractedResult = runCatching { extractGuruDocumentText(appCtx, file, mimeType) }
+                    val extracted = extractedResult.getOrNull()
+                    val isScanned = isPdf && (extracted == null || isLikelyScannedPdfText(extracted, pageCount))
+                    if (isScanned) {
+                        val maxScan = minOf(4, MAX_CHAT_ATTACHED_IMAGES)
+                        val renderedPages = renderPdfPagesToVisionImages(appCtx, file, maxPages = maxScan)
+                        if (renderedPages.isNotEmpty()) {
+                            Result.success(Triple("$docName ($pageCount p)", null as String?, renderedPages))
+                        } else {
+                            Result.failure(
+                                extractedResult.exceptionOrNull()
+                                    ?: Exception("Scanned PDF detected, could not render pages.")
+                            )
+                        }
+                    } else if (extracted != null) {
+                        Result.success(Triple(docName, extracted, emptyList<Pair<String, String>>()))
+                    } else {
+                        Result.failure(extractedResult.exceptionOrNull() ?: Exception("Could not read document."))
+                    }
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    runCatching { savedFile?.delete() }
+                }
+            }
+            readingDocument = false
+            if (outcome.isSuccess) {
+                val (docName, extracted, renderedPages) = outcome.getOrThrow()
+                if (renderedPages.isNotEmpty()) {
+                    clearPendingImage(deleteIfUnused = true)
+                    selectedDocumentName = null
+                    selectedDocumentText = null
+                    selectedImagePaths = renderedPages.map { it.first }.take(MAX_CHAT_ATTACHED_IMAGES)
+                    selectedImageMime = "image/jpeg"
+                    setInfoNotice("Scanned/handwritten PDF detected ($docName) — converted first ${renderedPages.size} page(s) to images for Vision AI.")
+                } else {
+                    clearPendingImage(deleteIfUnused = true)
+                    selectedDocumentName = docName
+                    selectedDocumentText = extracted
+                    clearStatusNotice()
+                }
+            } else {
+                statusIsInfo = false
+                statusMessage = outcome.exceptionOrNull()?.message ?: "Could not read document."
+            }
+        }
+    }
+
+    fun createNewChat(keepDocument: Boolean = false, initialInput: String = "") {
+        currentChatId = ""
+        updateMessageInputClamped(initialInput)
+        clearPendingImage(deleteIfUnused = true)
+        if (!keepDocument) {
+            selectedDocumentName = null
+            selectedDocumentText = null
+        }
+        editingMessageIndex = null
+        clearStatusNotice()
+        screen = "chat"
+    }
+
+    fun openExistingChat(chatId: String) {
+        currentChatId = chatId
+        editingMessageIndex = null
+        messageInput = ""
+        clearPendingImage(deleteIfUnused = true)
+        selectedDocumentName = null
+        selectedDocumentText = null
+        clearStatusNotice()
+        screen = "chat"
+    }
+
+    fun startEditingMessage(index: Int, message: GuruChatMessage) {
+        if (loading || readingDocument || processingImage) return
+        clearPendingImage(deleteIfUnused = true)
+        editingMessageIndex = index
+        updateMessageInputClamped(message.text)
+        // Preserve existing photo(s) and document attachments when editing a message!
+        selectedImagePaths = message.allImagePaths.take(MAX_CHAT_ATTACHED_IMAGES)
+        selectedImageMime = message.imageMimeType
+        selectedDocumentName = message.documentName
+        selectedDocumentText = message.documentText
+    }
+
+    fun cancelEditing() {
+        editingMessageIndex = null
+        messageInput = ""
+        clearPendingImage(deleteIfUnused = true)
+        selectedDocumentName = null
+        selectedDocumentText = null
+    }
+
+    fun deleteChat(chatId: String) {
+        cancelGeneration(chatId)
+        val removed = chats.firstOrNull { it.id == chatId }
+        val remaining = chats.filterNot { it.id == chatId }
+        updateAndPersistChats(remaining)
+        if (currentChatId == chatId) {
+            currentChatId = ""
+        }
+        if (removed != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                AiTutorStorage.deleteAttachmentsForChat(appCtx, removed, remaining)
+            }
+        }
+    }
+
+    fun deleteMessageFromChat(chatId: String, messageIndex: Int) {
+        if (isChatGenerating(chatId)) return
+        val target = chats.firstOrNull { it.id == chatId } ?: return
+        if (messageIndex !in target.messages.indices) return
+        val removedMsg = target.messages[messageIndex]
+        val updatedMsgs = target.messages.toMutableList().apply { removeAt(messageIndex) }
+        val updatedChats = chats.map { c ->
+            if (c.id == chatId) c.copy(messages = updatedMsgs, updatedAt = System.currentTimeMillis()) else c
+        }
+        updateAndPersistChats(updatedChats)
+        val removedPaths = removedMsg.allImagePaths + listOfNotNull(removedMsg.pdfFilePath, removedMsg.slidesFilePath)
+        if (removedPaths.isNotEmpty()) {
+            val stillReferenced = updatedChats.flatMap { c ->
+                c.messages.flatMap { m -> m.allImagePaths + listOfNotNull(m.pdfFilePath, m.slidesFilePath) }
+            }.toSet()
+            viewModelScope.launch(Dispatchers.IO) {
+                removedPaths.filter { it.isNotBlank() && it !in stillReferenced }.forEach { path ->
+                    runCatching { File(path).delete() }
+                }
+            }
+        }
+    }
+
+    fun togglePinChat(chatId: String) {
+        val updated = chats.map { c ->
+            if (c.id == chatId) c.copy(isPinned = !c.isPinned) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    fun renameChat(chatId: String, newTitle: String) {
+        val clean = newTitle.trim().take(80)
+        if (clean.isEmpty()) return
+        val updated = chats.map { c ->
+            if (c.id == chatId) c.copy(title = clean) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    fun setChatSubjectTag(chatId: String, tag: String) {
+        val clean = tag.trim().take(24)
+        val updated = chats.map { c ->
+            if (c.id == chatId) c.copy(subjectTag = clean) else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    /** Atomically updates both chat title and subject tag in a single state & disk write. */
+    fun renameAndTagChat(chatId: String, newTitle: String, tag: String) {
+        val cleanTitle = newTitle.trim().take(80)
+        val cleanTag = tag.trim().take(24)
+        val updated = chats.map { c ->
+            if (c.id == chatId) {
+                c.copy(
+                    title = cleanTitle.ifBlank { c.title },
+                    subjectTag = cleanTag
+                )
+            } else c
+        }
+        updateAndPersistChats(updated)
+    }
+
+    fun stopGenerating(chatId: String = currentChatId) {
+        if (!isChatGenerating(chatId)) return
+        val partial = cancelGeneration(chatId)
+        if (partial.isNotEmpty()) {
+            val latest = chats.firstOrNull { it.id == chatId }
+            if (latest != null) {
+                val stoppedMsg = GuruChatMessage(text = "$partial\n\n*(Stopped)*", isUser = false)
+                val finalChat = latest.copy(updatedAt = System.currentTimeMillis(), messages = latest.messages + stoppedMsg)
+                updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == chatId })
+            }
+        }
+        if (chatId == currentChatId) {
+            setInfoNotice(if (partial.isNotEmpty()) "Stopped — partial reply kept." else "Generation stopped.")
+        }
+    }
+
+    fun cancelWebSearch() {
+        webSearchJob?.cancel()
+        webSearchJob = null
+        webSearching = false
+        webError = ""
+    }
+
+    fun clearRecentWebSearches() {
+        recentWebSearches = emptyList()
+        metaPrefs.edit().putString("guru_recent_web_searches", "[]").apply()
+    }
+
+    private fun recordRecentWebSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val next = (listOf(clean) + recentWebSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+        recentWebSearches = next
+        val arr = org.json.JSONArray()
+        next.forEach { arr.put(it) }
+        metaPrefs.edit().putString("guru_recent_web_searches", arr.toString()).apply()
+    }
+
+    fun summarizeCurrentWebResultsInChat() {
+        val q = webQuery.trim().ifBlank { "latest search results" }
+        if (webResults.isEmpty() && webVideos.isEmpty()) return
+        // Keep the visible chat bubble short & clean while passing full search snippets silently as hidden context!
+        val digest = buildString {
+            append("Live Web Search Results gathered by user for \"$q\" — summarize into crisp, exam-ready bullet points with source links:\n\n")
+            webResults.take(6).forEachIndexed { idx, s ->
+                append("${idx + 1}. ${s.title} (${s.url}): ${s.snippet.take(320)}\n")
+            }
+            if (webVideos.isNotEmpty()) {
+                append("\nStudy Videos found:\n")
+                webVideos.take(4).forEach { v ->
+                    append("- ${v.title} (${v.platform} · ${v.channelOrHost} · ${v.url})\n")
+                }
+            }
+        }
+        pendingHiddenWebContext = digest.take(4500)
+        pendingHiddenWebSources = webResults.take(6)
+        pendingHiddenWebVideos = webVideos.take(4)
+        createNewChat(initialInput = "Summarize web results for: \"$q\"")
+        sendMessage()
+    }
+
+    fun toggleAutoWebSearch(enabled: Boolean) {
+        autoWebSearchEnabled = enabled
+        GoogleCloudConnector.setAutoWebSearchEnabled(appCtx, enabled)
+    }
+
+    fun toggleAutoWebImages(enabled: Boolean) {
+        autoWebImagesEnabled = enabled
+        GoogleCloudConnector.setAutoWebImagesEnabled(appCtx, enabled)
+    }
+
+    /** Updates chat input while strictly enforcing the 2,000-word maximum limit. Returns true if trimmed. */
+    fun updateMessageInputClamped(raw: String): Boolean {
+        val (clamped, trimmed) = GuruWordLimit.clampToMaxWords(raw, GuruWordLimit.MAX_USER_PROMPT_WORDS)
+        messageInput = clamped
+        return trimmed
+    }
+
+    /** Sends a 1-tap follow-up prompt inside the active chat (e.g. Videos / Simpler / Deep Dive). */
+    fun quickSendFollowUp(prompt: String) {
+        if (loading || readingDocument || processingImage) return
+        updateMessageInputClamped(prompt)
+        sendMessage()
+    }
+
+    fun refreshConnectorState() {
+        val st = GoogleCloudConnector.getState(appCtx)
+        isGoogleDriveConnected = st.isOAuthConnected
+        googleAccountEmail = st.email
+    }
+
+    fun mergeRestoredChats(restored: List<GuruChat>): Int {
+        if (restored.isEmpty()) return 0
+        val byId = LinkedHashMap<String, GuruChat>()
+        chats.forEach { byId[it.id] = it }
+        var addedOrUpdated = 0
+        restored.forEach { rc ->
+            val existing = byId[rc.id]
+            if (existing == null || rc.updatedAt > existing.updatedAt) {
+                byId[rc.id] = rc
+                addedOrUpdated++
+            }
+        }
+        val merged = byId.values.sortedByDescending { it.updatedAt }
+        updateAndPersistChats(merged)
+        return addedOrUpdated
+    }
+
+    fun performWebSearch(queryText: String) {
+        val trimmed = queryText.trim()
+        if (trimmed.isEmpty() || webSearching) return
+        webQuery = trimmed
+        recordRecentWebSearch(trimmed)
+        webSearching = true
+        webError = ""
+        webResults = emptyList()
+        webImages = emptyList()
+        webVideos = emptyList()
+        webProviderLabel = ""
+
+        val keyCopy = savedTavilyKey
+        webSearchJob?.cancel()
+        webSearchJob = viewModelScope.launch {
+            val webDeferred = withContext(Dispatchers.IO) {
+                val webRes = searchGuruWeb(apiKey = keyCopy, query = trimmed, maxResults = 6, includeImages = true)
+                val vids = if (GuruIntentRouter.isStudyVideoRequest(trimmed)) {
+                    runCatching { searchStudyVideos(keyCopy, trimmed, maxVideos = 4) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                webRes to vids
+            }
+            val (result, vids) = webDeferred
+            webSearching = false
+            webVideos = vids
+            if (result.isSuccess) {
+                val resp = result.getOrThrow()
+                webProviderLabel = resp.providerLabel
+                webResults = resp.sources
+                webImages = resp.images
+                if (resp.sources.isEmpty() && resp.images.isEmpty() && vids.isEmpty()) {
+                    webError = if (keyCopy.isBlank()) {
+                        "No instant summary found for this topic. Try broader terms, or add an optional free Tavily key in Settings for full web search."
+                    } else {
+                        "No results found. Try different search keywords."
+                    }
+                }
+            } else if (vids.isEmpty()) {
+                webError = result.exceptionOrNull()?.message ?: "Web search failed."
+            }
+        }
+    }
+
+    private fun buildChatTitle(question: String, imagePaths: List<String>, documentName: String?): String {
+        val clean = question.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
+        return when {
+            clean.isNotBlank() -> clean.take(40)
+            !documentName.isNullOrBlank() -> documentName.take(40)
+            imagePaths.size > 1 -> "${imagePaths.size} Photos Question"
+            imagePaths.isNotEmpty() -> "Photo Question"
+            else -> "Untitled Chat"
+        }
+    }
+
+    fun sendMessage() {
+        val editIdx = editingMessageIndex
+        val (clampedQuestion, _) = GuruWordLimit.clampToMaxWords(messageInput.trim(), GuruWordLimit.MAX_USER_PROMPT_WORDS)
+        val question = clampedQuestion.trim()
+        val imagePaths = selectedImagePaths.toList()
+        val imagePath = imagePaths.firstOrNull()
+        val hasImages = imagePaths.isNotEmpty()
+        val imageMime = selectedImageMime
+        val docName = selectedDocumentName
+        val docText = selectedDocumentText
+
+        val hasAttachment = hasImages || !docText.isNullOrBlank()
+        val existingChat = chats.firstOrNull { it.id == currentChatId }
+        val baseMessagesPreview = if (editIdx != null && existingChat != null) {
+            existingChat.messages.take(editIdx)
+        } else {
+            existingChat?.messages.orEmpty()
+        }
+        val lastAssistantMsg = baseMessagesPreview.lastOrNull { !it.isUser && it.text.isNotBlank() }
+
+        val pdfModeActive = createPdfMode
+        val imageModeActive = createImageMode
+        val emptyQuickPdf = question.isEmpty() && !hasAttachment && pdfModeActive && lastAssistantMsg != null
+
+        if (question.isEmpty() && !hasAttachment && !emptyQuickPdf) return
+        if (loading || readingDocument || processingImage) return
+
+        val effectiveQuestion = if (emptyQuickPdf) "Make a PDF of the previous answer" else question
+
+        // Instant in-chat PDF export for whole chat or follow-up ("iska pdf bana do" / "is chat ka pdf bana do")
+        val isWholeChatPdf = !hasAttachment &&
+            baseMessagesPreview.isNotEmpty() && GuruIntentRouter.isWholeChatPdfRequest(effectiveQuestion)
+        val isPrevAnswerPdf = !hasAttachment && !isWholeChatPdf &&
+            lastAssistantMsg != null && (emptyQuickPdf || GuruIntentRouter.isPreviousAnswerPdfRequest(effectiveQuestion))
+
+        // Direct API-key-only Study Diagram / Math Graph generation (toggle button or explicit prompt)
+        val wantsImageGen = !hasAttachment && !isWholeChatPdf && !isPrevAnswerPdf && !pdfModeActive &&
+            effectiveQuestion.isNotBlank() &&
+            (imageModeActive || GuruIntentRouter.isExplicitImageGenerationRequest(effectiveQuestion))
+
+        if (wantsImageGen) {
+            val previewPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
+            val preCheck = GuruStudyImagePolicy.evaluateStudyPrompt(previewPrompt)
+            if (!preCheck.allowed && !preCheck.needsLlmCheck) {
+                // Clearly non-study prompt: inform politely right away instead of sending the user to Settings
+                setErrorNotice(
+                    preCheck.rejectionReason.ifBlank {
+                        "Sirf educational study diagrams, ray diagrams, flowcharts, timelines aur math graphs (≤720p) allow hain."
+                    }
+                )
+                return
+            }
+        }
+
+        val canRunImageReq = hasAnyImageGenApiKey() ||
+            (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(effectiveQuestion))
+        if (wantsImageGen && !canRunImageReq) {
+            setErrorNotice(
+                "Study diagram banane ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
+            )
+            screen = "settings"
+            return
+        }
+
+        val savedProv = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
+            ?: availableProviders().firstOrNull()
+        val effectiveProvider = savedProv
+            ?: (allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first())
+        if (savedProv != null && selectedProviderId != savedProv.id) {
+            selectedProviderId = savedProv.id
+        }
+        val recentHistoryImages = collectRecentActiveImagePaths(baseMessagesPreview, windowSize = 5)
+        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
+        if (!isWholeChatPdf && !isPrevAnswerPdf && !wantsImageGen && !providerConnected) {
+            setErrorNotice(
+                when {
+                    hasImages -> "Photo reading ke liye Settings me apni API key add karein (OpenRouter, Gemini, Groq, Cloudflare, Mistral ya OpenAI)."
+                    !docText.isNullOrBlank() -> "Document reading ke liye Settings me apni API key add karein."
+                    else -> "API Key required — Settings me apni API key connect karein (OpenRouter, Gemini, Groq, Cloudflare, Mistral, Cerebras ya OpenAI)."
+                }
+            )
+            screen = "settings"
+            return
+        }
+
+        val apiKey = savedKeys[effectiveProvider.id].orEmpty()
+        val model = savedModels[effectiveProvider.id].orEmpty().trim()
+            .ifBlank { if (effectiveProvider.id == "custom") "" else AUTO_MODEL_ID }
+        val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
+        val tavilyKeyCopy = savedTavilyKey
+        val hiddenWebCtx = pendingHiddenWebContext
+        val hiddenWebSrcs = pendingHiddenWebSources
+        val hiddenWebVids = pendingHiddenWebVideos
+        pendingHiddenWebContext = ""
+        pendingHiddenWebSources = emptyList()
+        pendingHiddenWebVideos = emptyList()
+
+        val isPhotoFollowUp = !hasImages && recentHistoryImages.isNotEmpty() &&
+            GuruIntentRouter.looksLikePhotoFollowUp(effectiveQuestion)
+        val shouldAutoWeb = hiddenWebCtx.isBlank() && autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
+            effectiveQuestion,
+            hasAttachedDocument = !docText.isNullOrBlank(),
+            hasAttachedImage = hasImages || isPhotoFollowUp
+        )
+        val effectiveDocName = docName ?: if (hiddenWebCtx.isNotBlank()) "Web Search Results" else null
+        val effectiveDocText = docText ?: hiddenWebCtx.takeIf { it.isNotBlank() }
+        val shouldAttachWebImages = autoWebImagesEnabled
+        val wantsPdf = pdfModeActive || GuruIntentRouter.isPdfExportRequest(effectiveQuestion)
+        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(effectiveQuestion)
+        val wantsVideos = !hasImages && GuruIntentRouter.isStudyVideoRequest(effectiveQuestion)
+
+        val chat = existingChat ?: GuruChat(
+            id = UUID.randomUUID().toString(),
+            title = buildChatTitle(effectiveQuestion, imagePaths, docName),
+            updatedAt = System.currentTimeMillis(),
+            messages = emptyList()
+        ).also { currentChatId = it.id }
+
+        val discardedMessages = if (editIdx != null && editIdx < chat.messages.size) {
+            chat.messages.drop(editIdx)
+        } else {
+            emptyList()
+        }
+        val baseMessages = if (editIdx != null) chat.messages.take(editIdx) else chat.messages
+
+        val updatedMessages = baseMessages + GuruChatMessage(
+            text = effectiveQuestion,
+            isUser = true,
+            imagePath = imagePath,
+            imageMimeType = imageMime,
+            imagePaths = if (imagePaths.size > 1) imagePaths else emptyList(),
+            documentName = docName,
+            documentText = docText
+        )
+
+        val updatedChat = chat.copy(
+            title = if (editIdx == 0 || chat.messages.isEmpty()) {
+                buildChatTitle(effectiveQuestion, imagePaths, docName)
+            } else {
+                chat.title
+            },
+            updatedAt = System.currentTimeMillis(),
+            messages = updatedMessages
+        )
+
+        val newChatList = listOf(updatedChat) + chats.filterNot { it.id == updatedChat.id }
+        updateAndPersistChats(newChatList)
+
+        // Clean up any images, generated diagrams, PDFs, and PPTX slides from truncated/replaced messages
+        if (discardedMessages.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                AiTutorStorage.deleteAttachmentsForMessages(appCtx, discardedMessages, newChatList)
+            }
+        }
+
+        val targetChatId = updatedChat.id
+        val chatTitleHint = updatedChat.title
+        messageInput = ""
+        selectedImagePaths = emptyList()
+        selectedImageMime = null
+        selectedDocumentName = null
+        selectedDocumentText = null
+        editingMessageIndex = null
+        createPdfMode = false
+        createImageMode = false
+        clearStatusNotice()
+        val initialStage = when {
+            wantsImageGen -> "Preparing study diagram (≤720p)..."
+            isWholeChatPdf || isPrevAnswerPdf -> "Creating PDF..."
+            hasImages -> "${effectiveProvider.name} · reading photo..."
+            wantsVideos -> "Finding verified study videos..."
+            shouldAutoWeb -> "${effectiveProvider.name} · searching web..."
+            else -> "${effectiveProvider.name} is thinking..."
+        }
+        val cancelFlag = beginGeneration(targetChatId, initialStage)
+
+        if (wantsImageGen) {
+            val cleanImgPrompt = GuruIntentRouter.extractImageGenerationPrompt(effectiveQuestion)
+            val prefProvId = selectedProviderId
+            val dedKey = savedImageApiKey
+            val dedCfAcc = savedImageCfAccountId
+            val keysSnapshot = savedKeys.toMap()
+            val chatCfAcc = savedCloudflareAccountId
+            launchGeneration(targetChatId) {
+                try {
+                    val imgRes = withContext(Dispatchers.IO) {
+                        GuruApiImageGenerator.generate(
+                            context = appCtx,
+                            prompt = cleanImgPrompt,
+                            preferredProviderId = prefProvId,
+                            dedicatedImageKey = dedKey,
+                            dedicatedCfAccountId = dedCfAcc,
+                            savedKeys = keysSnapshot,
+                            savedChatCfAccountId = chatCfAcc,
+                            onStageUpdate = { stage ->
+                                viewModelScope.launch {
+                                    updateGenerationStage(targetChatId, cancelFlag, stage)
+                                }
+                            },
+                            isCancelled = { cancelFlag.get() }
+                        )
+                    }
+                    if (cancelFlag.get()) return@launchGeneration
+                    val latestChat = chats.firstOrNull { it.id == targetChatId }
+                    if (imgRes.isSuccess && latestChat != null) {
+                        val gen = imgRes.getOrThrow()
+                        val caption = gen.revisedPrompt.takeIf { it.isNotBlank() }
+                            ?: "Study diagram for: **${cleanImgPrompt.take(180)}**"
+                        val mime = if (gen.localPath.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
+                        val finalChat = latestChat.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latestChat.messages + GuruChatMessage(
+                                text = caption,
+                                isUser = false,
+                                imagePath = gen.localPath,
+                                imageMimeType = mime,
+                                isGeneratedImage = true,
+                                imageEngineLabel = gen.engineLabel,
+                                imagePromptUsed = cleanImgPrompt
+                            )
+                        )
+                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                        setInfoNotice("Created via ${gen.engineLabel}.")
+                    } else {
+                        val err = imgRes.exceptionOrNull()
+                        if (err is StudyImagePolicyBlockedException && latestChat != null) {
+                            val blockedChat = latestChat.copy(
+                                updatedAt = System.currentTimeMillis(),
+                                messages = latestChat.messages + GuruChatMessage(
+                                    text = err.message.orEmpty(),
+                                    isUser = false
+                                )
+                            )
+                            updateAndPersistChats(listOf(blockedChat) + chats.filterNot { it.id == targetChatId })
+                            setInfoNotice("Only educational / study diagrams & graphs are allowed.")
+                        } else {
+                            setErrorNotice(
+                                "Diagram generation failed: ${err?.message ?: "Unknown error"}"
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice("Diagram generation failed: ${e.message ?: "Unknown error"}")
+                    }
+                } finally {
+                    finishGeneration(targetChatId, cancelFlag)
+                }
+            }
+            return
+        }
+
+        if (isWholeChatPdf || isPrevAnswerPdf) {
+            val snapshotForChat = chat.copy(messages = baseMessages)
+            val prevMsg = lastAssistantMsg
+            launchGeneration(targetChatId) {
+                try {
+                    val pdfOut = withContext(Dispatchers.IO) {
+                        val res = if (isWholeChatPdf || prevMsg == null) {
+                            GuruPdfGenerator.createChatTranscriptPdf(appCtx, snapshotForChat)
+                        } else {
+                            val titleFromPrevUser = baseMessages
+                                .dropLastWhile { !it.isUser }
+                                .lastOrNull()?.text?.take(56)
+                                ?.ifBlank { chatTitleHint }
+                                ?: chatTitleHint
+                            GuruPdfGenerator.createNotesPdf(
+                                context = appCtx,
+                                title = titleFromPrevUser.ifBlank { "Study Notes" },
+                                markdownBody = prevMsg.text,
+                                localImagePaths = prevMsg.allImagePaths,
+                                remoteImages = prevMsg.webImages.take(2),
+                                sources = prevMsg.webSources
+                            )
+                        }
+                        if (res.isFailure) return@withContext Result.failure<Pair<File, String>>(res.exceptionOrNull()!!)
+                        val file = res.getOrThrow()
+                        val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
+                            .getOrDefault("Downloads/SmartFocusAI/${file.name}")
+                        Result.success(file to savedWhere)
+                    }
+                    if (cancelFlag.get()) return@launchGeneration
+                    val latestChat = chats.firstOrNull { it.id == targetChatId }
+                    if (pdfOut.isSuccess && latestChat != null) {
+                        val (file, savedWhere) = pdfOut.getOrThrow()
+                        val label = if (isWholeChatPdf) "full chat" else "previous answer"
+                        val finalChat = latestChat.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latestChat.messages + GuruChatMessage(
+                                text = "Here is the PDF of the **$label** (saved to `$savedWhere`).",
+                                isUser = false,
+                                pdfFilePath = file.absolutePath,
+                                pdfTitle = file.name
+                            )
+                        )
+                        updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                    } else if (pdfOut.isFailure) {
+                        setErrorNotice("PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}")
+                    }
+                } catch (e: Exception) {
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice("PDF failed: ${e.message ?: "Unknown error"}")
+                    }
+                } finally {
+                    finishGeneration(targetChatId, cancelFlag)
+                }
+            }
+            return
+        }
+
+        val activeImagePaths = if (hasImages) imagePaths else collectRecentActiveImagePaths(updatedMessages, windowSize = 6)
+
+        launchGeneration(targetChatId) {
+            try {
+                val outcome = executeEnrichedAiTurn(
+                    chatId = targetChatId,
+                    providerId = effectiveProvider.id,
+                    apiKey = apiKey,
+                    model = model,
+                    customEndpoint = customEndpoint,
+                    tavilyKey = tavilyKeyCopy,
+                    conversation = updatedMessages,
+                    userQuestion = effectiveQuestion,
+                    titleHint = chatTitleHint,
+                    runAutoWeb = shouldAutoWeb,
+                    fetchRealImages = shouldAttachWebImages && !hasImages,
+                    wantsVideos = wantsVideos,
+                    wantsPdf = wantsPdf,
+                    wantsSlides = wantsSlides,
+                    extraWebContext = hiddenWebCtx,
+                    activeImagePaths = activeImagePaths,
+                    currentTurnHasImages = hasImages,
+                    cancelFlag = cancelFlag
+                )
+                if (cancelFlag.get()) return@launchGeneration
+                val latestChat = chats.firstOrNull { it.id == targetChatId }
+                if (outcome.isSuccess && latestChat != null) {
+                    val (baseMsg, routingNotice) = outcome.getOrThrow()
+                    val enriched = if (hiddenWebSrcs.isNotEmpty() || hiddenWebVids.isNotEmpty()) {
+                        baseMsg.copy(
+                            webSources = (baseMsg.webSources + hiddenWebSrcs).distinctBy { it.url },
+                            webVideos = (baseMsg.webVideos + hiddenWebVids).distinctBy { it.url }
+                        )
+                    } else baseMsg
+                    val finalChat = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + enriched
+                    )
+                    updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == targetChatId })
+                    if (!routingNotice.isNullOrBlank()) {
+                        setInfoNotice(routingNotice)
+                    } else {
+                        clearStatusNotice()
+                    }
+                } else if (outcome.isFailure) {
+                    val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
+                    setErrorNotice("Failed to get response: $errMsg")
+                }
+            } finally {
+                finishGeneration(targetChatId, cancelFlag)
+            }
+        }
+    }
+
+    /** Attaches an image shared into Smart Focus AI from another Android app via ACTION_SEND. */
+    fun importSharedImageUri(uri: Uri) {
+        attachGalleryUris(listOf(uri))
+        screen = "chat"
+    }
+
+    /** Pre-fills text shared into Smart Focus AI from another Android app via ACTION_SEND (clamped to 2,000 words). */
+    fun importSharedText(rawText: String) {
+        val clean = rawText.trim()
+        if (clean.isBlank()) return
+        val combined = if (messageInput.isBlank()) clean else "${messageInput.trim()}\n\n$clean"
+        updateMessageInputClamped(combined)
+        screen = "chat"
+    }
+
+    private fun collectRecentActiveImagePaths(
+        messages: List<GuruChatMessage>,
+        windowSize: Int = 6
+    ): List<String> {
+        return messages.takeLast(windowSize)
+            .filter { it.isUser && it.allImagePaths.isNotEmpty() }
+            .takeLast(2)
+            .flatMap { it.allImagePaths }
+            .distinct()
+            .filter { path ->
+                runCatching {
+                    val f = File(path)
+                    f.exists() && f.isFile && f.length() > 0L
+                }.getOrDefault(false)
+            }
+    }
+
+    private fun findBestConnectedVisionProvider(
+        preferredId: String? = null,
+        excludeId: String? = null
+    ): GuruProvider? {
+        val orderedIds = buildList {
+            if (!preferredId.isNullOrBlank() &&
+                preferredId != excludeId &&
+                AiAutoModelRouter.isProviderVisionCapable(preferredId)
+            ) {
+                add(preferredId)
+            }
+            AiAutoModelRouter.VISION_PROVIDER_FALLBACK_ORDER.forEach { id ->
+                if (id != excludeId && id !in this) add(id)
+            }
+        }
+        val providers = allProviders().associateBy { it.id }
+        for (id in orderedIds) {
+            if (isProviderSavedConnected(id)) {
+                return providers[id]
+            }
+        }
+        return null
+    }
+
+    /**
+     * Executes an API request with:
+     * 1. Automatic task-aware model selection (`AUTO_MODEL_ID` / live OpenRouter `:free` + Groq discovery)
+     * 2. Vision safety-net replacement if a manual text-only model is given an image
+     * 3. Multi-candidate sequential retry on 429/404/400/503 (stops immediately on 401/403 auth errors)
+     * 4. Backup connected vision provider routing (e.g. Cerebras → saved Gemini/OpenRouter/Mistral)
+     * 5. Offline on-device ML Kit OCR + fast text model fallback when no vision model is available
+     * 6. Poisoned-history guard (`includeImages = false` whenever calling a text-only model)
+     */
+    private suspend fun executeSmartApiRequest(
+        chatId: String,
+        primaryProviderId: String,
+        primaryApiKey: String,
+        configuredModel: String,
+        primaryCustomEndpoint: String,
+        conversation: List<GuruChatMessage>,
+        userQuestion: String,
+        webContext: String,
+        videoContext: String,
+        activeImagePaths: List<String>,
+        currentTurnHasImages: Boolean,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean
+    ): Result<Pair<String, String?>> {
+        val providerMap = allProviders().associateBy { it.id }
+        val primaryName = providerMap[primaryProviderId]?.name ?: primaryProviderId
+        val hasVisionInput = activeImagePaths.isNotEmpty()
+        val taskKind = AiAutoModelRouter.detectTaskKind(conversation, userQuestion, hasVisionInput)
+
+        val isAutoPrimary = AiAutoModelRouter.isAutoModelSelection(primaryProviderId, configuredModel)
+        if (isAutoPrimary && (primaryProviderId == "openrouter" || primaryProviderId == "groq")) {
+            updateGenerationStage(chatId, cancelFlag, when (taskKind) {
+                AiTaskKind.VISION -> "$primaryName · finding best free vision model..."
+                AiTaskKind.DOCUMENT -> "$primaryName · finding best doc reader..."
+                else -> "$primaryName · selecting best model..."
+            })
+        }
+
+        val resolution = withContext(Dispatchers.IO) {
+            AiAutoModelRouter.resolveCandidates(
+                providerId = primaryProviderId,
+                configuredModel = configuredModel,
+                apiKey = primaryApiKey,
+                taskKind = taskKind,
+                allowLiveDiscovery = true,
+                maxCandidates = 5,
+                cloudflareAccountId = if (primaryProviderId == "cloudflare") savedCloudflareAccountId else ""
+            )
+        }
+        if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+
+        var lastError = ""
+        var primaryHadAuthError = false
+        var cachedOcrResult: OcrExtractionResult? = null
+        var hybridVisionOcrHint = ""
+        var fallbackLowResReply: Pair<String, String?>? = null
+
+        // Never wait for OCR on the normal vision path. Attachment import warms it in the
+        // background; text-only models or an unreadable-photo retry can explicitly wait for it.
+        if (hasVisionInput && !cancelFlag.get()) {
+            cachedOcrResult = GuruImageOcr.getCachedTextOnly(activeImagePaths)
+            if (cachedOcrResult?.hasReadableText == true) {
+                hybridVisionOcrHint = GuruImageOcr.formatHybridVisionOcrHint(cachedOcrResult!!)
+            }
+        }
+
+        suspend fun loadOcrForFallback(): OcrExtractionResult {
+            val result = withContext(Dispatchers.IO) {
+                GuruImageOcr.extractTextFromImages(
+                    context = appCtx,
+                    imagePaths = activeImagePaths,
+                    isCancelled = { cancelFlag.get() }
+                )
+            }
+            cachedOcrResult = result
+            if (result.hasReadableText) hybridVisionOcrHint = GuruImageOcr.formatHybridVisionOcrHint(result)
+            return result
+        }
+
+        suspend fun runCandidateCall(
+            pId: String,
+            pKey: String,
+            pEndpoint: String,
+            candidateModel: String,
+            includeImgs: Boolean,
+            ocrCtx: String = "",
+            highRes: Boolean = false,
+            isBackup: Boolean = false
+        ): Result<String> {
+            updateGenerationPartial(chatId, cancelFlag, "")
+            return withContext(Dispatchers.IO) {
+                requestAiProvider(
+                    providerId = pId,
+                    apiKey = pKey,
+                    model = candidateModel,
+                    messages = conversation,
+                    customApiUrl = pEndpoint,
+                    webSearchContext = webContext,
+                    videoSearchContext = videoContext,
+                    ocrPhotoContext = ocrCtx,
+                    includeImages = includeImgs,
+                    highResVision = highRes,
+                    connectTimeoutMs = 12_000,
+                    readTimeoutMs = if (isBackup) 55_000 else 110_000,
+                    onPartialText = { partial ->
+                        if (!cancelFlag.get()) {
+                            viewModelScope.launch(Dispatchers.Main) {
+                                updateGenerationPartial(chatId, cancelFlag, partial)
+                            }
+                        }
+                    },
+                    isCancelled = { cancelFlag.get() }
+                )
+            }
+        }
+
+        // Tier 1: Try resolved candidate models on the primary selected provider
+        for ((idx, candidateModel) in resolution.candidates.withIndex()) {
+            if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+            val shortName = AiAutoModelRouter.shortModelName(candidateModel)
+            updateGenerationStage(chatId, cancelFlag, when {
+                fallbackLowResReply != null -> "$primaryName · retrying sharper model ($shortName)..."
+                idx > 0 -> "$primaryName · trying backup ($shortName)..."
+                taskKind == AiTaskKind.VISION -> "$primaryName · reading photo ($shortName)..."
+                taskKind == AiTaskKind.DOCUMENT -> "$primaryName · reading doc ($shortName)..."
+                isAutoPrimary -> "$primaryName · $shortName..."
+                GuruIntentRouter.wantsLongDetailedAnswer(userQuestion) -> "Writing detailed explanation..."
+                else -> "$primaryName is thinking..."
+            })
+            val allowBinaryImages = hasVisionInput &&
+                !AiAutoModelRouter.isKnownTextOnlyModel(primaryProviderId, candidateModel)
+            if (hasVisionInput && !allowBinaryImages) {
+                updateGenerationStage(chatId, cancelFlag, "Reading photo text offline (OCR)...")
+                loadOcrForFallback()
+                if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+            }
+            val tier1OcrCtx = when {
+                allowBinaryImages -> hybridVisionOcrHint
+                hasVisionInput && cachedOcrResult?.hasReadableText == true ->
+                    GuruImageOcr.formatOcrContextForPrompt(cachedOcrResult!!)
+                else -> ""
+            }
+
+            val res = runCandidateCall(
+                pId = primaryProviderId,
+                pKey = primaryApiKey,
+                pEndpoint = primaryCustomEndpoint,
+                candidateModel = candidateModel,
+                includeImgs = allowBinaryImages,
+                ocrCtx = tier1OcrCtx,
+                isBackup = idx > 0
+            )
+            if (res.isSuccess) {
+                var replyText = res.getOrThrow()
+                val isFreeTag = if (candidateModel.endsWith(":free")) " (free)" else ""
+                // If the fast upload was not legible, retry this same model once with a sharper
+                // image and OCR before switching models. This also works with a single candidate.
+                if (hasVisionInput && allowBinaryImages && AiAutoModelRouter.isLowResolutionRefusalReply(replyText)) {
+                    fallbackLowResReply = replyText to "Tip: Photo ke Crop icon se zaroori question zoom-crop karke bhejein."
+                    updateGenerationStage(chatId, cancelFlag, "$primaryName · retrying clearer photo...")
+                    val ocr = loadOcrForFallback()
+                    if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+                    val retry = runCandidateCall(
+                        pId = primaryProviderId,
+                        pKey = primaryApiKey,
+                        pEndpoint = primaryCustomEndpoint,
+                        candidateModel = candidateModel,
+                        includeImgs = true,
+                        ocrCtx = if (ocr.hasReadableText) GuruImageOcr.formatHybridVisionOcrHint(ocr) else "",
+                        highRes = true,
+                        isBackup = true
+                    )
+                    if (retry.isSuccess && !AiAutoModelRouter.isLowResolutionRefusalReply(retry.getOrThrow())) {
+                        replyText = retry.getOrThrow()
+                    } else {
+                        lastError = retry.exceptionOrNull()?.message ?: "Photo unclear for $shortName."
+                        continue
+                    }
+                }
+                val usedHybridTag = if (allowBinaryImages && hybridVisionOcrHint.isNotEmpty()) " + HD OCR" else ""
+                val notice = when {
+                    fallbackLowResReply != null ->
+                        "Sharper Vision model se solve kiya: $shortName$isFreeTag$usedHybridTag."
+                    resolution.replacedTextOnlyManualModel ->
+                        "Photo read via Auto Vision: $shortName$isFreeTag$usedHybridTag ($primaryName)."
+                    idx > 0 && taskKind == AiTaskKind.VISION ->
+                        "Auto Vision fallback: $shortName$isFreeTag$usedHybridTag."
+                    idx > 0 ->
+                        "Primary model busy — switched to $shortName$isFreeTag."
+                    resolution.isAuto && currentTurnHasImages ->
+                        "Auto Vision: $shortName$isFreeTag$usedHybridTag"
+                    resolution.isAuto && taskKind == AiTaskKind.DOCUMENT ->
+                        "Auto Doc Reader: $shortName$isFreeTag"
+                    else -> null
+                }
+                return Result.success(replyText to notice)
+            }
+
+            val err = res.exceptionOrNull()?.message ?: "Request failed."
+            lastError = err
+            if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+            if (AiAutoModelRouter.isAuthOrKeyError(err)) {
+                primaryHadAuthError = true
+                break
+            }
+            if (!AiAutoModelRouter.isRetryableModelError(err) && !resolution.isAuto && taskKind != AiTaskKind.VISION) {
+                break
+            }
+        }
+
+        // Tier 2 (Vision only): Try any other connected vision-capable API provider automatically
+        if (hasVisionInput && !cancelFlag.get()) {
+            val backupIds = AiAutoModelRouter.VISION_PROVIDER_FALLBACK_ORDER
+                .filter { it != primaryProviderId && isProviderSavedConnected(it) }
+            for (backupId in backupIds) {
+                if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+                val bKey = savedKeys[backupId].orEmpty()
+                val bEndpoint = if (backupId == "cloudflare") savedCloudflareAccountId else savedCustomUrl
+                val bName = providerMap[backupId]?.name ?: backupId
+                val bRes = withContext(Dispatchers.IO) {
+                    AiAutoModelRouter.resolveCandidates(
+                        providerId = backupId,
+                        configuredModel = AUTO_MODEL_ID,
+                        apiKey = bKey,
+                        taskKind = AiTaskKind.VISION,
+                        allowLiveDiscovery = true,
+                        maxCandidates = 2,
+                        cloudflareAccountId = if (backupId == "cloudflare") savedCloudflareAccountId else ""
+                    )
+                }
+                for (bModel in bRes.candidates) {
+                    if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+                    val bShort = AiAutoModelRouter.shortModelName(bModel)
+                    updateGenerationStage(chatId, cancelFlag, "Reading photo via $bName ($bShort)...")
+                    val attempt = runCandidateCall(
+                        pId = backupId,
+                        pKey = bKey,
+                        pEndpoint = bEndpoint,
+                        candidateModel = bModel,
+                        includeImgs = true,
+                        ocrCtx = hybridVisionOcrHint,
+                        highRes = fallbackLowResReply != null,
+                        isBackup = true
+                    )
+                    if (attempt.isSuccess) {
+                        val bReply = attempt.getOrThrow()
+                        if (AiAutoModelRouter.isLowResolutionRefusalReply(bReply)) {
+                            if (fallbackLowResReply == null) {
+                                fallbackLowResReply = bReply to "Tip: Photo ke Crop icon se sirf zaroori question crop karke bhejein."
+                            }
+                            continue
+                        }
+                        val notice = "$primaryName vision unavailable/low-res — photo read via $bName ($bShort)."
+                        return Result.success(bReply to notice)
+                    }
+                    val bErr = attempt.exceptionOrNull()?.message.orEmpty()
+                    if (AiAutoModelRouter.isAuthOrKeyError(bErr)) break
+                }
+            }
+        }
+
+        // Tier 3 (Vision fallback on text-only / busy / low-res-refusing vision providers): Offline ML Kit OCR + fast text model
+        if (hasVisionInput && !primaryHadAuthError && !cancelFlag.get()) {
+            updateGenerationStage(chatId, cancelFlag, "Reading photo text offline (OCR)...")
+            val ocr = loadOcrForFallback()
+            if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+            if (ocr.hasReadableText) {
+                val ocrPrompt = GuruImageOcr.formatOcrContextForPrompt(ocr)
+                val textPool = withContext(Dispatchers.IO) {
+                    AiAutoModelRouter.resolveCandidates(
+                        providerId = primaryProviderId,
+                        configuredModel = configuredModel,
+                        apiKey = primaryApiKey,
+                        taskKind = AiTaskKind.CHAT,
+                        allowLiveDiscovery = true,
+                        maxCandidates = 3,
+                        cloudflareAccountId = if (primaryProviderId == "cloudflare") savedCloudflareAccountId else ""
+                    )
+                }
+                for (tModel in textPool.candidates) {
+                    if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+                    val tShort = AiAutoModelRouter.shortModelName(tModel)
+                    updateGenerationStage(chatId, cancelFlag, "$primaryName · solving from photo ($tShort)...")
+                    val attempt = runCandidateCall(
+                        pId = primaryProviderId,
+                        pKey = primaryApiKey,
+                        pEndpoint = primaryCustomEndpoint,
+                        candidateModel = tModel,
+                        includeImgs = false,
+                        ocrCtx = ocrPrompt
+                    )
+                    if (attempt.isSuccess) {
+                        val reason = if (!AiAutoModelRouter.isProviderVisionCapable(primaryProviderId)) {
+                            "$primaryName text-only hai"
+                        } else {
+                            "vision model busy tha"
+                        }
+                        val notice = "Photo offline OCR se read karke $tShort se solve kiya ($reason)."
+                        return Result.success(attempt.getOrThrow() to notice)
+                    }
+                    val tErr = attempt.exceptionOrNull()?.message.orEmpty()
+                    if (AiAutoModelRouter.isAuthOrKeyError(tErr)) break
+                }
+            } else if (!currentTurnHasImages) {
+                // Follow-up text turn after an earlier image with no OCR text (e.g. pure diagram): answer text cleanly without poisoning history
+                val textPool = withContext(Dispatchers.IO) {
+                    AiAutoModelRouter.resolveCandidates(
+                        providerId = primaryProviderId,
+                        configuredModel = configuredModel,
+                        apiKey = primaryApiKey,
+                        taskKind = AiTaskKind.CHAT,
+                        allowLiveDiscovery = true,
+                        maxCandidates = 3,
+                        cloudflareAccountId = if (primaryProviderId == "cloudflare") savedCloudflareAccountId else ""
+                    )
+                }
+                for (tModel in textPool.candidates) {
+                    if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
+                    val tShort = AiAutoModelRouter.shortModelName(tModel)
+                    updateGenerationStage(chatId, cancelFlag, "$primaryName · $tShort...")
+                    val attempt = runCandidateCall(
+                        pId = primaryProviderId,
+                        pKey = primaryApiKey,
+                        pEndpoint = primaryCustomEndpoint,
+                        candidateModel = tModel,
+                        includeImgs = false
+                    )
+                    if (attempt.isSuccess) {
+                        return Result.success(attempt.getOrThrow() to null)
+                    }
+                    val tErr = attempt.exceptionOrNull()?.message.orEmpty()
+                    if (AiAutoModelRouter.isAuthOrKeyError(tErr)) break
+                }
+            } else if (lastError.isBlank()) {
+                lastError = "Is provider me live vision model available nahi hai aur photo me clear text detect nahi hua. " +
+                    "Sharp close-up photo bhejein ya OpenRouter / Gemini key (Auto mode) connect karein."
+            }
+        }
+
+        // If every alternate vision model & OCR retry couldn't beat a low-res reply, return the
+        // saved vision reply gracefully with the Crop tip instead of showing a raw red error!
+        if (fallbackLowResReply != null) {
+            return Result.success(fallbackLowResReply)
+        }
+
+        val finalMsg = when {
+            primaryHadAuthError -> "$lastError (Settings me $primaryName API key verify karein.)"
+            lastError.isNotBlank() -> lastError
+            else -> "Could not get a response from $primaryName."
+        }
+        return Result.failure(Exception(finalMsg))
+    }
+
+    private suspend fun executeEnrichedAiTurn(
+        chatId: String,
+        providerId: String,
+        apiKey: String,
+        model: String,
+        customEndpoint: String,
+        tavilyKey: String,
+        conversation: List<GuruChatMessage>,
+        userQuestion: String,
+        titleHint: String,
+        runAutoWeb: Boolean,
+        fetchRealImages: Boolean,
+        wantsVideos: Boolean,
+        wantsPdf: Boolean,
+        wantsSlides: Boolean,
+        extraWebContext: String = "",
+        activeImagePaths: List<String> = emptyList(),
+        currentTurnHasImages: Boolean = false,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
+    ): Result<Pair<GuruChatMessage, String?>> {
+        var webContext = extraWebContext
+        var webSources = emptyList<GuruWebSource>()
+        val initialImages = mutableListOf<GuruWebImage>()
+        var fetchedVideos = emptyList<GuruVideoResult>()
+
+        if (wantsVideos) {
+            updateGenerationStage(chatId, cancelFlag, "Searching study videos...")
+            val effectiveVideoPrompt = resolveVideoPromptWithHistory(userQuestion, conversation)
+            fetchedVideos = withContext(Dispatchers.IO) {
+                runCatching { searchStudyVideos(tavilyKey, effectiveVideoPrompt, maxVideos = 5) }
+                    .getOrDefault(emptyList())
+            }
+        }
+
+        if (runAutoWeb) {
+            updateGenerationStage(chatId, cancelFlag, "Searching the web...")
+            val includeInitialImgs = fetchRealImages && GuruIntentRouter.isExplicitShowRealImageRequest(userQuestion)
+            val searchRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    searchGuruWeb(
+                        apiKey = tavilyKey,
+                        query = userQuestion,
+                        maxResults = 5,
+                        includeImages = includeInitialImgs
+                    )
+                }.getOrNull()
+            }
+            if (searchRes != null && searchRes.isSuccess) {
+                val r = searchRes.getOrThrow()
+                val relevant = DirectGoogleChatClient.filterRelevantSources(userQuestion, r.sources)
+                webSources = relevant
+                if (relevant.isNotEmpty()) {
+                    webContext = r.contextText
+                }
+                initialImages.addAll(r.images)
+            }
+        }
+
+        val videoContext = buildVideoPromptContext(fetchedVideos)
+        val aiRes = executeSmartApiRequest(
+            chatId = chatId,
+            primaryProviderId = providerId,
+            primaryApiKey = apiKey,
+            configuredModel = model,
+            primaryCustomEndpoint = customEndpoint,
+            conversation = conversation,
+            userQuestion = userQuestion,
+            webContext = webContext,
+            videoContext = videoContext,
+            activeImagePaths = activeImagePaths,
+            currentTurnHasImages = currentTurnHasImages,
+            cancelFlag = cancelFlag
+        )
+        if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
+
+        val (rawReplyText, routingNotice) = aiRes.getOrThrow()
+        val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(rawReplyText)
+        val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
+
+        // Fetch REAL educational web diagrams/photos when helpful (zero AI image generation!)
+        val finalImages = mutableListOf<GuruWebImage>()
+        val seenImgUrls = HashSet<String>()
+        val wantsStudyImage = fetchRealImages &&
+            GuruIntentRouter.shouldAttachRealWebImages(userQuestion, imageTagQueries)
+        if (wantsStudyImage) {
+            updateGenerationStage(chatId, cancelFlag, "Fetching web study images...")
+            val queries = if (imageTagQueries.isNotEmpty()) {
+                imageTagQueries
+            } else {
+                listOf(GuruIntentRouter.expandConceptQueryForImages(userQuestion).ifBlank { userQuestion })
+            }
+            val fetched = withContext(Dispatchers.IO) {
+                queries.flatMap { q -> searchWebStudyImages(tavilyKey, q, maxImages = 3) }
+            }
+            fetched.forEach {
+                if (finalImages.size < 4 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
+            }
+            if (finalImages.isEmpty()) {
+                initialImages.forEach {
+                    if (finalImages.size < 3 && seenImgUrls.add(it.imageUrl)) finalImages.add(it)
+                }
+            }
+        }
+
+        var pdfPath: String? = null
+        var pdfTitle: String? = null
+        if (wantsPdf) {
+            updateGenerationStage(chatId, cancelFlag, "Creating PDF...")
+            val t = titleHint.ifBlank { "Study Notes" }
+            val pdfRes = withContext(Dispatchers.IO) {
+                GuruPdfGenerator.createNotesPdf(
+                    context = appCtx,
+                    title = t,
+                    markdownBody = cleanText,
+                    localImagePaths = emptyList(),
+                    remoteImages = finalImages.take(2),
+                    sources = webSources
+                )
+            }
+            if (pdfRes.isSuccess) {
+                val f = pdfRes.getOrThrow()
+                pdfPath = f.absolutePath
+                pdfTitle = "$t.pdf"
+                withContext(Dispatchers.IO) {
+                    GuruPdfGenerator.saveFileToDownloads(appCtx, f, "application/pdf")
+                }
+            }
+        }
+
+        var slidesPath: String? = null
+        if (wantsSlides) {
+            updateGenerationStage(chatId, cancelFlag, "Creating Google Slides deck...")
+            val t = titleHint.ifBlank { "Study Slides" }
+            val sRes = withContext(Dispatchers.IO) {
+                GuruSlidesGenerator.createPptxFile(appCtx, t, cleanText)
+            }
+            if (sRes.isSuccess) {
+                val f = sRes.getOrThrow()
+                slidesPath = f.absolutePath
+                withContext(Dispatchers.IO) {
+                    GuruPdfGenerator.saveFileToDownloads(
+                        appCtx,
+                        f,
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    )
+                }
+            }
+        }
+
+        return Result.success(
+            GuruChatMessage(
+                text = cleanText,
+                isUser = false,
+                webImages = finalImages,
+                webSources = webSources,
+                webVideos = fetchedVideos,
+                pdfFilePath = pdfPath,
+                pdfTitle = pdfTitle,
+                slidesFilePath = slidesPath
+            ) to routingNotice
+        )
+    }
+
+    /**
+     * Resolves follow-up video prompts like `"iska one shot video do"` or `"video link bhejo"`
+     * by combining with the previous study topic message in this chat thread.
+     */
+    private fun resolveVideoPromptWithHistory(
+        userQuestion: String,
+        conversation: List<GuruChatMessage>
+    ): String {
+        val core = GuruIntentRouter.extractVideoTopicQuery(userQuestion)
+            .replace(Regex("""\b(one\s*shot|lecture|iska|isaka|iski|this|that|topic|same|upar|above)\b""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (core.length >= 4) return userQuestion
+        val prevUserTopic = conversation.dropLast(1)
+            .lastOrNull { it.isUser && GuruIntentRouter.extractSignificantTopicTokens(it.text).isNotEmpty() }
+            ?.text?.take(100)
+        return if (!prevUserTopic.isNullOrBlank()) "$prevUserTopic $userQuestion" else userQuestion
+    }
+
+    fun attachPdfToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String) -> Unit) {
+        val chat = chats.firstOrNull { it.id == chatId } ?: return
+        val msg = chat.messages.getOrNull(messageIndex) ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val pdfRes = GuruPdfGenerator.createNotesPdf(
+                    context = appCtx,
+                    title = titleHint.ifBlank { chat.title },
+                    markdownBody = msg.text,
+                    localImagePaths = msg.allImagePaths,
+                    remoteImages = msg.webImages.take(2),
+                    sources = msg.webSources
+                )
+                if (pdfRes.isFailure) return@withContext Result.failure<Pair<File, String>>(pdfRes.exceptionOrNull()!!)
+                val file = pdfRes.getOrThrow()
+                val savedWhere = GuruPdfGenerator.saveFileToDownloads(appCtx, file, "application/pdf")
+                    .getOrDefault(file.name)
+                Result.success(file to savedWhere)
+            }
+            if (res.isSuccess) {
+                val (file, savedWhere) = res.getOrThrow()
+                val latest = chats.firstOrNull { it.id == chatId }
+                if (latest != null && messageIndex in latest.messages.indices) {
+                    val updatedMsgs = latest.messages.toMutableList()
+                    updatedMsgs[messageIndex] = updatedMsgs[messageIndex].copy(
+                        pdfFilePath = file.absolutePath,
+                        pdfTitle = file.name
+                    )
+                    updateAndPersistChats(
+                        listOf(latest.copy(messages = updatedMsgs)) + chats.filterNot { it.id == chatId }
+                    )
+                }
+                onDone("PDF saved to $savedWhere")
+            } else {
+                onDone("PDF failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun attachSlidesToMessage(chatId: String, messageIndex: Int, titleHint: String, onDone: (String, File?, String?) -> Unit) {
+        val chat = chats.firstOrNull { it.id == chatId } ?: return
+        val msg = chat.messages.getOrNull(messageIndex) ?: return
+        val deckTitle = titleHint.ifBlank { chat.title }
+        viewModelScope.launch {
+            val out = withContext(Dispatchers.IO) {
+                val pptxRes = GuruSlidesGenerator.createPptxFile(appCtx, deckTitle, msg.text)
+                if (pptxRes.isFailure) return@withContext Result.failure<Triple<File, String, String?>>(pptxRes.exceptionOrNull()!!)
+                val file = pptxRes.getOrThrow()
+                val savedWhere = GuruPdfGenerator.saveFileToDownloads(
+                    appCtx,
+                    file,
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                ).getOrDefault(file.name)
+                var cloudLink: String? = null
+                if (GoogleCloudConnector.getState(appCtx).isOAuthConnected) {
+                    val cloudRes = GoogleCloudConnector.uploadFileToDrive(
+                        context = appCtx,
+                        file = file,
+                        mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        targetName = deckTitle,
+                        convertToMimeType = "application/vnd.google-apps.presentation"
+                    )
+                    if (cloudRes.isSuccess) cloudLink = cloudRes.getOrThrow().webViewLink
+                }
+                Result.success(Triple(file, savedWhere, cloudLink))
+            }
+            if (out.isSuccess) {
+                val (file, savedWhere, cloudLink) = out.getOrThrow()
+                val latest = chats.firstOrNull { it.id == chatId }
+                if (latest != null && messageIndex in latest.messages.indices) {
+                    val updatedMsgs = latest.messages.toMutableList()
+                    updatedMsgs[messageIndex] = updatedMsgs[messageIndex].copy(slidesFilePath = file.absolutePath)
+                    updateAndPersistChats(
+                        listOf(latest.copy(messages = updatedMsgs)) + chats.filterNot { it.id == chatId }
+                    )
+                }
+                val note = if (cloudLink != null) "Created in Google Slides + saved to $savedWhere"
+                else "Slides saved to $savedWhere"
+                onDone(note, file, cloudLink)
+            } else {
+                onDone("Slides failed: ${out.exceptionOrNull()?.message}", null, null)
+            }
+        }
+    }
+
+    fun regenerateLastResponse(targetChat: GuruChat) {
+        if (isChatGenerating(targetChat.id) || readingDocument || processingImage) return
+        val lastUserIdx = targetChat.messages.indexOfLast { it.isUser }
+        if (lastUserIdx < 0) return
+
+        val lastQuestion = targetChat.messages[lastUserIdx].text
+        val hasDoc = !targetChat.messages[lastUserIdx].documentText.isNullOrBlank()
+        val hasImg = targetChat.messages[lastUserIdx].allImagePaths.isNotEmpty()
+        val prevReplyWasGeneratedImg = targetChat.messages
+            .drop(lastUserIdx + 1)
+            .any { !it.isUser && it.isGeneratedImage }
+        val wantsImageGen = !hasDoc && !hasImg && lastQuestion.isNotBlank() &&
+            (prevReplyWasGeneratedImg || GuruIntentRouter.isExplicitImageGenerationRequest(lastQuestion))
+
+        val conversation = targetChat.messages.take(lastUserIdx + 1)
+        val activeImagePaths = if (hasImg) conversation[lastUserIdx].allImagePaths
+            else collectRecentActiveImagePaths(conversation, windowSize = 6)
+
+        val canRegenImg = hasAnyImageGenApiKey() ||
+            (availableProviders().isNotEmpty() && GuruApiImageGenerator.isStructuredVectorStudyPrompt(lastQuestion))
+        if (wantsImageGen && !canRegenImg) {
+            setErrorNotice("Please add an image-capable API key in Settings first.")
+            screen = "settings"
+            return
+        }
+
+        val savedProv = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
+            ?: availableProviders().firstOrNull()
+        val effectiveProvider = savedProv
+            ?: (allProviders().firstOrNull { it.id == selectedProviderId } ?: GURU_PROVIDERS.first())
+        if (savedProv != null && selectedProviderId != savedProv.id) {
+            selectedProviderId = savedProv.id
+        }
+        val providerConnected = isProviderSavedConnected(effectiveProvider.id)
+        if (!wantsImageGen && !providerConnected) {
+            setErrorNotice("Please add an API key in Settings to regenerate answers.")
+            screen = "settings"
+            return
+        }
+
+        val wantsPdf = GuruIntentRouter.isPdfExportRequest(lastQuestion)
+        val wantsSlides = GuruIntentRouter.isSlidesExportRequest(lastQuestion)
+        val wantsVideos = !hasImg && !wantsImageGen && GuruIntentRouter.isStudyVideoRequest(lastQuestion)
+
+        val apiKey = savedKeys[effectiveProvider.id].orEmpty()
+        val model = savedModels[effectiveProvider.id].orEmpty().trim()
+            .ifBlank { if (effectiveProvider.id == "custom") "" else AUTO_MODEL_ID }
+        val customEndpoint = if (effectiveProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
+        val tavilyKeyCopy = savedTavilyKey
+        val isPhotoFollowUp = !hasImg && activeImagePaths.isNotEmpty() &&
+            GuruIntentRouter.looksLikePhotoFollowUp(lastQuestion)
+        val shouldAutoWeb = !wantsImageGen && autoWebSearchEnabled && GuruIntentRouter.shouldAutoWebSearch(
+            lastQuestion,
+            hasDoc,
+            hasImg || isPhotoFollowUp
+        )
+        val shouldAttachWebImages = autoWebImagesEnabled
+
+        val trimmedChat = targetChat.copy(
+            updatedAt = System.currentTimeMillis(),
+            messages = conversation
+        )
+        updateAndPersistChats(listOf(trimmedChat) + chats.filterNot { it.id == targetChat.id })
+
+        val initialStage = when {
+            wantsImageGen -> "Regenerating study diagram (≤720p)..."
+            hasImg -> "${effectiveProvider.name} · reading photo..."
+            wantsVideos -> "Finding verified study videos..."
+            shouldAutoWeb -> "Searching the web..."
+            else -> "Thinking..."
+        }
+        clearStatusNotice()
+        val targetId = targetChat.id
+        val cancelFlag = beginGeneration(targetId, initialStage)
+
+        if (wantsImageGen) {
+            val cleanImgPrompt = GuruIntentRouter.extractImageGenerationPrompt(lastQuestion)
+            val prefProvId = selectedProviderId
+            val dedKey = savedImageApiKey
+            val dedCfAcc = savedImageCfAccountId
+            val keysSnapshot = savedKeys.toMap()
+            val chatCfAcc = savedCloudflareAccountId
+            launchGeneration(targetId) {
+                try {
+                    val imgRes = withContext(Dispatchers.IO) {
+                        GuruApiImageGenerator.generate(
+                            context = appCtx,
+                            prompt = cleanImgPrompt,
+                            preferredProviderId = prefProvId,
+                            dedicatedImageKey = dedKey,
+                            dedicatedCfAccountId = dedCfAcc,
+                            savedKeys = keysSnapshot,
+                            savedChatCfAccountId = chatCfAcc,
+                            onStageUpdate = { stage ->
+                                viewModelScope.launch {
+                                    updateGenerationStage(targetId, cancelFlag, stage)
+                                }
+                            },
+                            isCancelled = { cancelFlag.get() }
+                        )
+                    }
+                    if (cancelFlag.get()) return@launchGeneration
+                    val latest = chats.firstOrNull { it.id == targetId }
+                    if (imgRes.isSuccess && latest != null) {
+                        val gen = imgRes.getOrThrow()
+                        val caption = gen.revisedPrompt.takeIf { it.isNotBlank() }
+                            ?: "Study diagram for: **${cleanImgPrompt.take(180)}**"
+                        val mime = if (gen.localPath.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
+                        val updated = latest.copy(
+                            updatedAt = System.currentTimeMillis(),
+                            messages = latest.messages + GuruChatMessage(
+                                text = caption,
+                                isUser = false,
+                                imagePath = gen.localPath,
+                                imageMimeType = mime,
+                                isGeneratedImage = true,
+                                imageEngineLabel = gen.engineLabel,
+                                imagePromptUsed = cleanImgPrompt
+                            )
+                        )
+                        updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
+                        setInfoNotice("Regenerated via ${gen.engineLabel}.")
+                    } else {
+                        val err = imgRes.exceptionOrNull()
+                        if (err is StudyImagePolicyBlockedException && latest != null) {
+                            val updated = latest.copy(
+                                updatedAt = System.currentTimeMillis(),
+                                messages = latest.messages + GuruChatMessage(
+                                    text = err.message.orEmpty(),
+                                    isUser = false
+                                )
+                            )
+                            updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
+                            setInfoNotice("Only educational / study diagrams & graphs are allowed.")
+                        } else {
+                            setErrorNotice("Regenerate diagram failed: ${err?.message ?: "Unknown error"}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
+                        setErrorNotice("Regenerate diagram failed: ${e.message ?: "Unknown error"}")
+                    }
+                } finally {
+                    finishGeneration(targetId, cancelFlag)
+                }
+            }
+            return
+        }
+
+        launchGeneration(targetId) {
+            try {
+                val outcome = executeEnrichedAiTurn(
+                    chatId = targetId,
+                    providerId = effectiveProvider.id,
+                    apiKey = apiKey,
+                    model = model,
+                    customEndpoint = customEndpoint,
+                    tavilyKey = tavilyKeyCopy,
+                    conversation = conversation,
+                    userQuestion = lastQuestion,
+                    titleHint = targetChat.title,
+                    runAutoWeb = shouldAutoWeb,
+                    fetchRealImages = shouldAttachWebImages && !hasImg,
+                    wantsVideos = wantsVideos,
+                    wantsPdf = wantsPdf,
+                    wantsSlides = wantsSlides,
+                    activeImagePaths = activeImagePaths,
+                    currentTurnHasImages = hasImg,
+                    cancelFlag = cancelFlag
+                )
+                if (cancelFlag.get()) return@launchGeneration
+                val latestChat = chats.firstOrNull { it.id == targetId }
+                if (outcome.isSuccess && latestChat != null) {
+                    val (replyMsg, routingNotice) = outcome.getOrThrow()
+                    val updated = latestChat.copy(
+                        updatedAt = System.currentTimeMillis(),
+                        messages = latestChat.messages + replyMsg
+                    )
+                    updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetId })
+                    if (!routingNotice.isNullOrBlank()) setInfoNotice(routingNotice) else clearStatusNotice()
+                } else if (outcome.isFailure) {
+                    val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
+                    setErrorNotice("Regenerate failed: $errMsg")
+                }
+            } finally {
+                finishGeneration(targetId, cancelFlag)
+            }
+        }
+    }
+}
+

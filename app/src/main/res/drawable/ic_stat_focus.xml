@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Clean monochrome shield with central focus core for status bar notifications -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2L4,5.5V11.2C4,16.45 7.41,21.26 12,22.5C16.59,21.26 20,16.45 20,11.2V5.5L12,2ZM12,16.2C9.68,16.2 7.8,14.32 7.8,12C7.8,9.68 9.68,7.8 12,7.8C14.32,7.8 16.2,9.68 16.2,12C16.2,14.32 14.32,16.2 12,16.2ZM12,10.1A1.9,1.9 0 1,0 12,13.9A1.9,1.9 0 1,0 12,10.1Z" />
+</vector>

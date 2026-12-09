@@ -1,98 +1,252 @@
 package com.smartfocusai.app
 
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 class FocusBlockActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
+        const val EXTRA_ATTEMPT_COUNT = "extra_attempt_count"
+        const val EXTRA_PREVIEW_MODE = "extra_preview_mode"
+
+        @Volatile
+        var isForeground: Boolean = false
+            private set
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val blockedPkg = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
+    override fun onResume() {
+        super.onResume()
+        isForeground = true
+        FocusOverlayLockManager.hideAll(applicationContext)
+    }
 
-        setContent {
-            FocusBlockScreen(
-                blockedPackage = blockedPkg,
-                onReturnToFocus = {
-                    val returnIntent = Intent(this, MainActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        )
-                        putExtra("open_tab", "Focus")
-                    }
-                    startActivity(returnIntent)
-                    finish()
-                }
-            )
+    override fun onPause() {
+        isForeground = false
+        super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!previewModeState &&
+            FocusSessionStore.isFocusScreenLocked(applicationContext) &&
+            !FocusSessionStore.hasActiveAllowedExternalSession() &&
+            !FocusSessionStore.isPermissionSetupInProgress()
+        ) {
+            val snap = FocusSessionStore.getSnapshot(applicationContext)
+            if (AccessibilityHelper.hasOverlayPermission(applicationContext)) {
+                FocusOverlayLockManager.showFullScreenLock(applicationContext, snap, blockedPackageState)
+            } else {
+                FocusTimerService.bringFocusTimerToFront(applicationContext, "Focus")
+            }
         }
     }
+
+    private fun applySystemBarsForTheme(isDark: Boolean) {
+        val style = if (isDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
+
+    private var blockedPackageState by mutableStateOf("")
+    private var attemptCountState by mutableIntStateOf(1)
+    private var previewModeState by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val savedMode = AppThemeMode.load(this)
+        FocusPalette.themeMode = savedMode
+        val sysNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (savedMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> sysNight
+        }
+        FocusPalette.isDarkMode = initialDark
+        applySystemBarsForTheme(initialDark)
+        super.onCreate(savedInstanceState)
+        readIntentExtras(intent)
+
+        setContent {
+            val sysDarkNow = androidx.compose.foundation.isSystemInDarkTheme()
+            val resolvedDark = when (FocusPalette.themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> sysDarkNow
+            }
+            androidx.compose.runtime.SideEffect {
+                if (FocusPalette.isDarkMode != resolvedDark) {
+                    FocusPalette.isDarkMode = resolvedDark
+                }
+            }
+            LaunchedEffect(resolvedDark) {
+                applySystemBarsForTheme(resolvedDark)
+            }
+            MaterialTheme(colorScheme = FocusPalette.ColorScheme) {
+                FocusBlockScreen(
+                    blockedPackage = blockedPackageState,
+                    attemptHint = attemptCountState,
+                    isPreview = previewModeState,
+                    onOpenAppTab = { tab ->
+                        if (previewModeState) {
+                            finish()
+                        } else {
+                            val returnIntent = Intent(this, MainActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                )
+                                putExtra("open_tab", tab)
+                            }
+                            startActivity(returnIntent)
+                            finish()
+                        }
+                    },
+                    onOpenAllowedApp = { pkg ->
+                        if (AccessibilityHelper.launchAllowedPackage(this, pkg)) {
+                            finish()
+                        }
+                    },
+                    onOpenEssentialApp = { essential ->
+                        if (AccessibilityHelper.launchEssentialApp(this, essential.id, essential.packageName)) {
+                            finish()
+                        }
+                    },
+                    onDismissPreview = { finish() }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIntentExtras(intent)
+    }
+
+    private fun readIntentExtras(intent: Intent?) {
+        blockedPackageState = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
+        attemptCountState = intent?.getIntExtra(EXTRA_ATTEMPT_COUNT, 1)?.coerceAtLeast(1) ?: 1
+        previewModeState = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
+    }
 }
+
+private val mindfulQuotes = listOf(
+    "Future you will thank you for protecting this minute.",
+    "One uninterrupted block beats three distracted hours.",
+    "Urges fade in seconds—stay with what matters right now.",
+    "Discipline is choosing what you want most over what you want now.",
+    "Every distraction you resist builds momentum."
+)
 
 @Composable
 private fun FocusBlockScreen(
     blockedPackage: String,
-    onReturnToFocus: () -> Unit
+    attemptHint: Int,
+    isPreview: Boolean,
+    onOpenAppTab: (String) -> Unit,
+    onOpenAllowedApp: (String) -> Unit,
+    onOpenEssentialApp: (EssentialQuickApp) -> Unit,
+    onDismissPreview: () -> Unit
 ) {
     val context = LocalContext.current
-    val modePrefs = remember {
-        context.getSharedPreferences(
-            AccessibilityHelper.FOCUS_MODE_PREFS,
-            Context.MODE_PRIVATE
-        )
+    var snapshot by remember { mutableStateOf(FocusSessionStore.getSnapshot(context)) }
+    val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
+    val allowedSlots = remember(blockedPackage) {
+        AccessibilityHelper.getSlotPackages(context).map { pkg ->
+            val label = try {
+                val info = context.packageManager.getApplicationInfo(pkg, 0)
+                context.packageManager.getApplicationLabel(info).toString()
+            } catch (_: Exception) {
+                pkg
+            }
+            pkg to label
+        }
     }
 
-    var selectedMinutes by remember {
-        mutableIntStateOf(
-            modePrefs.getInt(AccessibilityHelper.KEY_SELECTED_DURATION_MIN, 25)
-        )
-    }
-    var remainingSeconds by remember {
-        mutableIntStateOf(AccessibilityHelper.getRemainingFocusSeconds(context))
-    }
-    var isActive by remember {
-        mutableStateOf(
-            modePrefs.getBoolean(AccessibilityHelper.KEY_SESSION_ACTIVE, false)
-        )
-    }
-
-    val allowedPackages = remember {
-        AccessibilityHelper.getSlotPackages(context)
-    }
-
-    val appLabel = remember(blockedPackage) {
-        if (blockedPackage.isBlank()) {
-            "Selected App"
-        } else {
-            try {
+    val appLabel = remember(blockedPackage, isPreview) {
+        when {
+            isPreview -> "Example Distracting App"
+            blockedPackage.isBlank() -> "Distracting App"
+            else -> try {
                 val info = context.packageManager.getApplicationInfo(blockedPackage, 0)
                 context.packageManager.getApplicationLabel(info).toString()
             } catch (_: PackageManager.NameNotFoundException) {
@@ -101,21 +255,23 @@ private fun FocusBlockScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    val quote = remember(blockedPackage, attemptHint) {
+        mindfulQuotes[(attemptHint - 1).coerceAtLeast(0) % mindfulQuotes.size]
+    }
+
+    LaunchedEffect(isPreview) {
+        if (isPreview) return@LaunchedEffect
         while (true) {
-            val activeNow = modePrefs.getBoolean(
-                AccessibilityHelper.KEY_SESSION_ACTIVE,
-                false
-            )
-            val remNow = AccessibilityHelper.getRemainingFocusSeconds(context)
-            selectedMinutes = modePrefs.getInt(
-                AccessibilityHelper.KEY_SELECTED_DURATION_MIN,
-                selectedMinutes
-            )
-            remainingSeconds = remNow
-            isActive = activeNow && remNow > 0
-            if (!isActive) {
-                onReturnToFocus()
+            val expired = FocusSessionStore.reconcileIfExpired(context)
+            if (expired != null) {
+                FocusTimerService.showCompletionNotification(context, expired)
+                onOpenAppTab("Focus")
+                break
+            }
+            val current = FocusSessionStore.getSnapshot(context)
+            snapshot = current
+            if (!current.isActive || current.isPaused || current.remainingMs <= 0L) {
+                onOpenAppTab("Focus")
                 break
             }
             delay(500L)
@@ -123,91 +279,234 @@ private fun FocusBlockScreen(
     }
 
     BackHandler(enabled = true) {
-        onReturnToFocus()
+        if (isPreview) onDismissPreview() else onOpenAppTab("Focus")
     }
 
-    val formattedTime = String.format(
-        Locale.getDefault(),
-        "%02d:%02d",
-        remainingSeconds / 60,
-        remainingSeconds % 60
+    val displayedRemainingSec = if (isPreview) 18 * 60 + 42 else snapshot.remainingSeconds
+    val displayedPlannedSec = if (isPreview) 25 * 60 else snapshot.plannedSeconds.coerceAtLeast(1)
+    val displayedLabel = if (isPreview) "Deep Study" else snapshot.label
+    val displayedAttempts = if (isPreview) 3 else maxOf(snapshot.sessionBlockedAttempts, attemptHint)
+    val displayedMode = if (isPreview) FocusBlockMode.ALLOWLIST_SLOTS else snapshot.blockMode
+    val displayedStrict = !isPreview && snapshot.strictMode
+
+    val rawProgress = (displayedRemainingSec.toFloat() / displayedPlannedSec.toFloat()).coerceIn(0f, 1f)
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "block_shield_progress"
     )
+
+    val ringColors = if (displayedStrict || displayedMode == FocusBlockMode.DEEP_LOCK) {
+        listOf(FocusPalette.PurpleGlow, FocusPalette.Violet, FocusPalette.CyanGlow, FocusPalette.PurpleGlow)
+    } else {
+        listOf(FocusPalette.CyanGlow, FocusPalette.Cyan, FocusPalette.Blue, FocusPalette.CyanGlow)
+    }
+    val glowTint = if (displayedStrict || displayedMode == FocusBlockMode.DEEP_LOCK) {
+        FocusPalette.PurpleGlow
+    } else {
+        FocusPalette.CyanGlow
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF0A1412),
-                        Color(0xFF07090F),
-                        Color(0xFF0B1020)
-                    )
-                )
-            )
-            .padding(20.dp),
+            .background(FocusPalette.Bg)
+            .safeDrawingPadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            StatusBadgePill(
+                label = when {
+                    isPreview -> "SHIELD PREVIEW"
+                    displayedMode == FocusBlockMode.DEEP_LOCK -> "DEEP LOCK ACTIVE"
+                    else -> "APP SHIELD ACTIVE"
+                },
+                dotColor = if (displayedMode == FocusBlockMode.DEEP_LOCK) FocusPalette.Violet else FocusPalette.Emerald
+            )
+
+            // Dimmed blocked app icon with glowing shield lock badge
             Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .background(Color(0xFF38BDF8).copy(alpha = 0.14f), CircleShape)
-                    .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.55f), CircleShape),
+                modifier = Modifier.size(88.dp),
                 contentAlignment = Alignment.Center
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(FocusPalette.Card)
+                        .border(1.5.dp, FocusPalette.BorderStrong, RoundedCornerShape(22.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!isPreview && blockedPackage.isNotBlank()) {
+                        AppIconBadge(
+                            packageName = blockedPackage,
+                            appName = appLabel,
+                            size = 52.dp,
+                            cornerRadius = 14.dp,
+                            iconAlpha = 0.4f
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = FocusPalette.Cyan,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(30.dp)
+                        .background(FocusPalette.Coral, CircleShape)
+                        .border(2.dp, FocusPalette.Bg, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Blocked",
+                        tint = FocusPalette.Ink,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    text = "🛡",
-                    fontSize = 30.sp
+                    text = "$appLabel is paused",
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Stay focused on $displayedLabel",
+                    color = FocusPalette.Coral,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
                 )
             }
 
-            Text(
-                text = "App blocked during your Focus session.",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = "$appLabel is paused while you stay in focus mode.",
-                color = Color(0xFF9AA7BD),
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center
-            )
-
             Surface(
-                color = Color(0xFF121726),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, Color(0xFF232C42)),
+                color = FocusPalette.CardSoft,
+                shape = RoundedCornerShape(28.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier.padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = "REMAINING FOCUS TIME",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
+                    Box(
+                        modifier = Modifier.size(196.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val outerStroke = 11.dp.toPx()
+                            val innerStroke = 9.dp.toPx()
+                            val gap = 4.dp.toPx()
+                            val outerInset = outerStroke / 2f + 2.dp.toPx()
+                            val outerSize = Size(size.width - outerInset * 2f, size.height - outerInset * 2f)
+                            val innerInset = outerInset + outerStroke / 2f + gap + innerStroke / 2f
+                            val innerSize = Size(size.width - innerInset * 2f, size.height - innerInset * 2f)
 
-                    Text(
-                        text = formattedTime,
-                        color = Color.White,
-                        fontSize = 40.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                            val sweepBrush = Brush.sweepGradient(
+                                0.00f to FocusPalette.CoralSoft.copy(alpha = 0.65f),
+                                0.25f to FocusPalette.CoralSoft,
+                                0.50f to FocusPalette.CoralMid,
+                                0.75f to if (glowTint == FocusPalette.PurpleGlow) FocusPalette.Violet else FocusPalette.Coral,
+                                1.00f to FocusPalette.CoralSoft.copy(alpha = 0.65f)
+                            )
 
-                    HorizontalDivider(color = Color(0xFF232C42))
+                            drawArc(
+                                color = FocusPalette.CoralWash,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(outerInset, outerInset),
+                                size = outerSize,
+                                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = FocusPalette.CoralWash.copy(alpha = 0.85f),
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(innerInset, innerInset),
+                                size = innerSize,
+                                style = Stroke(width = innerStroke, cap = StrokeCap.Round)
+                            )
+
+                            val sweepDeg = (360f * progress).coerceIn(14f, 360f)
+                            drawArc(
+                                brush = sweepBrush,
+                                startAngle = -90f,
+                                sweepAngle = -sweepDeg,
+                                useCenter = false,
+                                topLeft = Offset(outerInset, outerInset),
+                                size = outerSize,
+                                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                brush = Brush.sweepGradient(ringColors),
+                                startAngle = -90f,
+                                sweepAngle = -(sweepDeg * 0.96f),
+                                useCenter = false,
+                                topLeft = Offset(innerInset, innerInset),
+                                size = innerSize,
+                                style = Stroke(width = innerStroke, cap = StrokeCap.Round)
+                            )
+                        }
+
+                        // Solid matte jet-black countdown core matching Focus Timer
+                        Box(
+                            modifier = Modifier
+                                .size(126.dp)
+                                .clip(CircleShape)
+                                .background(FocusPalette.Ink),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Focus Time",
+                                    color = Color(0xFFD6CEC6),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = formatCountdownClock(displayedRemainingSec),
+                                    color = Color.White,
+                                    fontSize = if (displayedRemainingSec >= 3600) 22.sp else 28.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Text(
+                                    text = "Ends ${formatEndClockTime(displayedRemainingSec)}",
+                                    color = FocusPalette.CoralMid,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = FocusPalette.Border)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -215,69 +514,200 @@ private fun FocusBlockScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Selected Duration",
-                                color = Color(0xFF8C96A8),
-                                fontSize = 11.sp
+                                text = "SHIELDED THIS SESSION",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp
                             )
                             Text(
-                                text = "$selectedMinutes min",
-                                color = Color.White,
+                                text = "$displayedAttempts ${if (displayedAttempts == 1) "time" else "times"}",
+                                color = FocusPalette.Emerald,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
 
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = "Allowed Slot Apps",
-                                color = Color(0xFF8C96A8),
-                                fontSize = 11.sp
+                                text = "SESSION MODE",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp
                             )
                             Text(
-                                text = "${allowedPackages.size} / 6 + AI Tutor",
-                                color = Color(0xFF8B5CF6),
+                                text = displayedMode.title + if (displayedStrict) " · Strict" else "",
+                                color = FocusPalette.Violet,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    if (allowedPackages.isNotEmpty()) {
-                        Text(
-                            text = "Allowed apps: ${
-                                allowedPackages.joinToString(", ") { pkg ->
-                                    try {
-                                        val info = context.packageManager.getApplicationInfo(pkg, 0)
-                                        context.packageManager.getApplicationLabel(info).toString()
-                                    } catch (_: Exception) {
-                                        pkg
+                    Text(
+                        text = "“$quote”",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+
+            if (!isPreview) {
+                // Essential communication apps (always allowed: Phone, SMS, Contacts)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "ESSENTIALS · ALWAYS ALLOWED",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        essentialApps.forEach { app ->
+                            val (fallbackIcon, tint) = when (app.id) {
+                                "dialer" -> Icons.Default.Call to FocusPalette.Emerald
+                                "sms" -> Icons.Default.Sms to FocusPalette.Cyan
+                                else -> Icons.Default.Contacts to FocusPalette.Blue
+                            }
+                            Surface(
+                                color = FocusPalette.Card,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenEssentialApp(app) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    if (!app.packageName.isNullOrBlank()) {
+                                        AppIconBadge(app.packageName, app.label, size = 20.dp, cornerRadius = 6.dp)
+                                    } else {
+                                        Icon(fallbackIcon, contentDescription = app.label, tint = tint, modifier = Modifier.size(18.dp))
                                     }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = app.label,
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            }",
-                            color = Color(0xFFB8C2D4),
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
+                            }
+                        }
                     }
                 }
             }
 
-            Button(
-                onClick = onReturnToFocus,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF38BDF8),
-                    contentColor = Color(0xFF061018)
-                )
+            if (displayedMode == FocusBlockMode.ALLOWLIST_SLOTS && allowedSlots.isNotEmpty() && !isPreview) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "JUMP TO AN ALLOWED APP",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        allowedSlots.forEach { (pkg, label) ->
+                            Surface(
+                                color = FocusPalette.Card,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, FocusPalette.Border),
+                                modifier = Modifier.clickable { onOpenAllowedApp(pkg) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AppIconBadge(pkg, label, size = 22.dp, cornerRadius = 6.dp)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        text = label,
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Return to Focus Timer",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
+                Button(
+                    onClick = { if (isPreview) onDismissPreview() else onOpenAppTab("Focus") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FocusPalette.Coral,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isPreview) "Close Shield Preview" else "Return to Focus Timer",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+
+                if (!isPreview) {
+                    OutlinedButton(
+                        onClick = { onOpenAppTab("AI Tutor") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.6f))
+                    ) {
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = FocusPalette.Violet,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Open AI Study Tutor",
+                            color = FocusPalette.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             }
         }
     }

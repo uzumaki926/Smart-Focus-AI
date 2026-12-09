@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="smart_focus_ai_tutor.xml" />
+        <exclude domain="sharedpref" path="smart_focus_ai_tutor_secure.xml" />
+        <exclude domain="file" path="guru_chats" />
+        <exclude domain="file" path="guru_documents" />
+        <exclude domain="file" path="guru_images" />
+        <exclude domain="file" path="guru_ai_images" />
+        <exclude domain="file" path="guru_exports" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="smart_focus_ai_tutor.xml" />
+        <exclude domain="sharedpref" path="smart_focus_ai_tutor_secure.xml" />
+        <exclude domain="file" path="guru_chats" />
+        <exclude domain="file" path="guru_documents" />
+        <exclude domain="file" path="guru_images" />
+        <exclude domain="file" path="guru_ai_images" />
+        <exclude domain="file" path="guru_exports" />
+    </device-transfer>
+</data-extraction-rules>
