@@ -64,8 +64,12 @@ android {
         }
 
         getByName("release") {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // TEMPORARY: R8 disabled to isolate release-only tap crashes reported on the
+            // AI Tutor screen (debug/minify-off builds never crash). Working releases before
+            // b67f149 were minified fine, so once the real crasher is identified R8 can be
+            // re-enabled together with the keep rules below. Same signing key → in-place update.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
