@@ -160,6 +160,7 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             }.onFailure {
                 runCatching { alarmManager.set(AlarmManager.RTC_WAKEUP, trigger, pi) }
             }
+            return true
         }
 
         fun cancelTaskReminder(context: Context, taskId: String) {
