@@ -118,7 +118,9 @@ data class RoutineTask(
     val done: Boolean = false,
     val timeLabel: String = "",
     val durationMinutes: Int = 25,
-    val reminderEnabled: Boolean = false
+    val reminderEnabled: Boolean = false,
+    /** "" = daily recurring task; "yyyy-MM-dd" = one-shot task that only exists (and rings) on that date. */
+    val dateKey: String = ""
 )
 
 private data class RoutineSectionMeta(
