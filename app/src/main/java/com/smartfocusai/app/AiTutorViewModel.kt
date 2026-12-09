@@ -135,6 +135,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 block(this, artifacts)
+            } catch (t: Throwable) {
+                // Last-resort net: even Errors (OOM / StackOverflow / NoClassDefFound) must show up
+                // as an in-chat error instead of crashing and closing the whole app.
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                reportChatGenerationError(chatId, "AI stopped: ${t.message ?: t::class.java.simpleName} — please try again.")
             } finally {
                 // A canceled dispatcher may discard its result after the file was written.
                 // Track inside the dispatcher, then remove only this job's unclaimed files.
@@ -778,9 +783,14 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun updateAndPersistChats(updated: List<GuruChat>) {
+    private fun updateAndPersistChats(updated: List<GuruChat>, flushSynchronously: Boolean = false) {
         if (dataResetInProgress) return
         chats = updated
+        if (flushSynchronously) {
+            // Prompt durability: land the user's message on disk BEFORE generation starts, so an
+            // abrupt process death can never lose what was just sent (few-ms synchronized write).
+            runCatching { AiTutorStorage.saveChats(appCtx, updated) }
+        }
         // Atomic latest-wins serialized write prevents out-of-order disk overwrites
         // when two state mutations (e.g. rename + tag) fire back-to-back.
         pendingPersistChats.set(updated)
@@ -1367,6 +1377,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun sendMessage() {
+        // Double-tap / re-entry guard: beginGeneration's check() would otherwise throw on the
+        // main thread and kill the whole app mid-send.
+        if (loading || readingDocument || processingImage) return
         val editIdx = editingMessageIndex
         val (clampedQuestion, _) = GuruWordLimit.clampToMaxWords(messageInput.trim(), GuruWordLimit.MAX_USER_PROMPT_WORDS)
         val question = clampedQuestion.trim()
@@ -1520,7 +1533,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         )
 
         val newChatList = listOf(updatedChat) + chats.filterNot { it.id == updatedChat.id }
-        updateAndPersistChats(newChatList)
+        updateAndPersistChats(newChatList, flushSynchronously = true)
 
         // Clean up any images, generated diagrams, PDFs, and PPTX slides from truncated/replaced messages
         if (discardedMessages.isNotEmpty()) {
@@ -1562,7 +1575,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val latest = chats.firstOrNull { it.id == targetChatId } ?: return@launchGeneration
                     val updated = latest.copy(updatedAt = System.currentTimeMillis(), messages = latest.messages + reply)
                     updateAndPersistChats(listOf(updated) + chats.filterNot { it.id == targetChatId })
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                         reportChatGenerationError(targetChatId, "Graph could not be drawn: ${e.message ?: "Unknown error"}")
                     }
@@ -1638,7 +1651,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                             )
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                         reportChatGenerationError(targetChatId, "Diagram generation failed: ${e.message ?: "Unknown error"}")
                     }
@@ -1698,7 +1711,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     } else if (pdfOut.isFailure) {
                         reportChatGenerationError(targetChatId, "PDF failed: ${pdfOut.exceptionOrNull()?.message ?: "Unknown error"}")
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                         reportChatGenerationError(targetChatId, "PDF failed: ${e.message ?: "Unknown error"}")
                     }
@@ -1765,7 +1778,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     val errMsg = outcome.exceptionOrNull()?.message ?: "Unknown error"
                     reportChatGenerationError(targetChatId, "Failed to get response: $errMsg")
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (!cancelFlag.get() && e !is kotlinx.coroutines.CancellationException) {
                     reportChatGenerationError(targetChatId, "Failed to get response: ${e.message ?: "Unknown error"}")
                 }
@@ -1853,7 +1866,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         studyModeInstruction: String,
         activeImagePaths: List<String>,
         currentTurnHasImages: Boolean,
-        cancelFlag: java.util.concurrent.atomic.AtomicBoolean
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean,
+        triedProviderIds: Set<String> = emptySet()
     ): Result<Pair<String, String?>> {
         val providerMap = allProviders().associateBy { it.id }
         val primaryName = providerMap[primaryProviderId]?.name ?: primaryProviderId
@@ -2184,6 +2198,45 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             return Result.success(fallbackLowResReply)
         }
 
+        // Auto API-key failover: this key hit its rate limit / quota → automatically move to the
+        // next connected AI provider and answer from there (recursion is bounded by triedProviderIds).
+        if (!primaryHadAuthError && lastError.isNotBlank() && isApiLimitError(lastError) && !cancelFlag.get()) {
+            val alreadyTried = triedProviderIds + primaryProviderId
+            val nextProvider = allProviders().firstOrNull {
+                it.id !in alreadyTried && it.id != "custom" && !savedKeys[it.id].isNullOrBlank()
+            }
+            val nextKey = nextProvider?.let { savedKeys[it.id].orEmpty() }.orEmpty()
+            if (nextProvider != null && nextKey.isNotBlank()) {
+                val switchNote = "$primaryName ki API key limit khatam — apne aap ${nextProvider.name} par switch ho raha hai."
+                updateGenerationStage(chatId, cancelFlag, switchNote)
+                if (currentChatId == chatId && screen == "chat") setInfoNotice(switchNote)
+                val retry = executeSmartApiRequest(
+                    chatId = chatId,
+                    primaryProviderId = nextProvider.id,
+                    primaryApiKey = nextKey,
+                    configuredModel = savedModels[nextProvider.id].orEmpty(),
+                    primaryCustomEndpoint = if (nextProvider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl,
+                    conversation = conversation,
+                    userQuestion = userQuestion,
+                    webContext = webContext,
+                    videoContext = videoContext,
+                    studyModeInstruction = studyModeInstruction,
+                    activeImagePaths = activeImagePaths,
+                    currentTurnHasImages = currentTurnHasImages,
+                    cancelFlag = cancelFlag,
+                    triedProviderIds = alreadyTried
+                )
+                if (retry.isSuccess) {
+                    val (reply, notice) = retry.getOrThrow()
+                    val combined = if (notice.isNullOrBlank()) "${nextProvider.name} se jawab mila (limit failover)."
+                        else "$notice · ${nextProvider.name} se jawab mila (limit failover)."
+                    return Result.success(reply to combined)
+                }
+                // The deeper call already attempted further providers — surface its result as-is.
+                return retry
+            }
+        }
+
         val finalMsg = when {
             primaryHadAuthError -> "$lastError (Settings me $primaryName API key verify karein.)"
             lastError.isNotBlank() -> lastError
@@ -2191,6 +2244,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         return Result.failure(Exception(finalMsg))
     }
+
+    /** True when an AI error means the key's rate limit / quota is exhausted (not an auth problem). */
+    private fun isApiLimitError(message: String): Boolean = Regex(
+        """(?i)\b429\b|rate.?limit|quota|too many requests|usage limit|limit exceeded|capacity exceeded|free tier|resource has been exhausted|daily limit|monthly limit|out of credits?|credit balance"""
+    ).containsMatchIn(message)
 
     private fun graphRequestNeedsExplanation(prompt: String): Boolean = Regex(
         """(?i)\b(solve|explain|derive|calculate|simplify|solution|samjhao|samjha|hal\s+karo|explanation)\b|हल\s*करो|समझाओ"""

@@ -85,27 +85,16 @@ internal val GURU_PROVIDERS = listOf(
         )
     ),
     GuruProvider(
-        id = "cerebras",
-        name = "Cerebras (Ultra Fast)",
-        defaultModel = "gpt-oss-120b",
-        website = "https://cloud.cerebras.ai/",
+        id = "nvidia",
+        name = "NVIDIA NIM (Free)",
+        defaultModel = "nvidia/llama-3.1-nemotron-70b-instruct",
+        website = "https://build.nvidia.com/",
+        defaultUrl = "https://integrate.api.nvidia.com/v1",
         suggestedModels = listOf(
-            "gpt-oss-120b",
-            "qwen-3.8-27b"
-        )
-    ),
-    GuruProvider(
-        id = "mistral",
-        name = "Mistral AI",
-        defaultModel = "mistral-small-latest",
-        website = "https://console.mistral.ai/api-keys",
-        suggestedModels = listOf(
-            "mistral-small-latest",
-            "mistral-large-latest",
-            "mistral-medium-latest",
-            "ministral-14b-latest",
-            "ministral-8b-latest",
-            "ministral-3b-latest"
+            "nvidia/llama-3.1-nemotron-70b-instruct",
+            "meta/llama-3.3-70b-instruct",
+            "meta/llama-3.1-8b-instruct",
+            "mistralai/mistral-7b-instruct-v0.3"
         )
     ),
     GuruProvider(
@@ -501,7 +490,7 @@ internal fun requestAiProvider(
 
         val isGemini = providerId == "gemini"
         val wantsStream = onPartialText != null &&
-            providerId in setOf("gemini", "openai", "groq", "cerebras", "mistral", "openrouter", "cloudflare")
+            providerId in setOf("gemini", "openai", "groq", "nvidia", "openrouter", "cloudflare")
         val requestUrl = when (providerId) {
             "gemini" -> {
                 val encodedModel = URLEncoder.encode(cleanModel, "UTF-8")
@@ -513,8 +502,7 @@ internal fun requestAiProvider(
             }
             "openai" -> "https://api.openai.com/v1/chat/completions"
             "groq" -> "https://api.groq.com/openai/v1/chat/completions"
-            "cerebras" -> "https://api.cerebras.ai/v1/chat/completions"
-            "mistral" -> "https://api.mistral.ai/v1/chat/completions"
+            "nvidia" -> "https://integrate.api.nvidia.com/v1/chat/completions"
             "cloudflare" -> resolveCloudflareWorkersAiUrl(customApiUrl).getOrThrow()
             "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
             "custom" -> validateCustomApiEndpoint(customApiUrl).getOrThrow()

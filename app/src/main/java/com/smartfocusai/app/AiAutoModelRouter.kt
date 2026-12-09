@@ -648,6 +648,18 @@ internal object AiAutoModelRouter {
             AiTaskKind.VISION -> listOf("qwen-3.8-27b")
             else -> listOf("gpt-oss-120b", "qwen-3.8-27b")
         }
+        "nvidia" -> when (taskKind) {
+            AiTaskKind.VISION -> listOf(
+                "meta/llama-3.3-70b-instruct",
+                "meta/llama-3.1-8b-instruct"
+            )
+            else -> listOf(
+                "nvidia/llama-3.1-nemotron-70b-instruct",
+                "meta/llama-3.3-70b-instruct",
+                "meta/llama-3.1-8b-instruct",
+                "mistralai/mistral-7b-instruct-v0.3"
+            )
+        }
         else -> emptyList()
     }
 
