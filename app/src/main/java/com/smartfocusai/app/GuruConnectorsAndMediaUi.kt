@@ -513,7 +513,9 @@ internal fun GeneratedLocalImageCard(
 
     var bmp by remember(localPath) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(localPath) {
-        bmp = withContext(Dispatchers.IO) { AiTutorStorage.decodeThumbnail(localPath, 1080) }
+        bmp = withContext(Dispatchers.IO) {
+            runCatching { AiTutorStorage.decodeThumbnail(localPath, 1080) }.getOrNull()
+        }
     }
 
     Surface(

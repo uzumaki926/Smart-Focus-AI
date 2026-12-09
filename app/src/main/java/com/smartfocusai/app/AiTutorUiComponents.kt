@@ -91,7 +91,7 @@ internal fun AsyncChatThumbnail(
     var isLoaded by remember(path, maxDimPx) { mutableStateOf(false) }
     LaunchedEffect(path, maxDimPx) {
         bitmap = withContext(Dispatchers.IO) {
-            AiTutorStorage.decodeThumbnail(path, maxDimPx)
+            runCatching { AiTutorStorage.decodeThumbnail(path, maxDimPx) }.getOrNull()
         }
         isLoaded = true
     }

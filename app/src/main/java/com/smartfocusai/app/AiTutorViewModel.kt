@@ -795,9 +795,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         // when two state mutations (e.g. rename + tag) fire back-to-back.
         pendingPersistChats.set(updated)
         viewModelScope.launch(Dispatchers.IO) {
-            persistMutex.withLock {
-                val snapshot = pendingPersistChats.getAndSet(null) ?: return@withLock
-                AiTutorStorage.saveChats(appCtx, snapshot)
+            runCatching {
+                persistMutex.withLock {
+                    val snapshot = pendingPersistChats.getAndSet(null) ?: return@withLock
+                    AiTutorStorage.saveChats(appCtx, snapshot)
+                }
             }
         }
     }
@@ -806,7 +808,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (paths.isEmpty()) return
         val currentChats = chats
         viewModelScope.launch(Dispatchers.IO) {
-            paths.distinct().forEach { AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, it, currentChats) }
+            runCatching {
+                paths.distinct().forEach { AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, it, currentChats) }
+            }
         }
     }
 
@@ -817,8 +821,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (deleteIfUnused && oldPaths.isNotEmpty()) {
             val currentChats = chats
             viewModelScope.launch(Dispatchers.IO) {
-                oldPaths.distinct().forEach { oldPath ->
-                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                runCatching {
+                    oldPaths.distinct().forEach { oldPath ->
+                        AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                    }
                 }
             }
         }
@@ -834,7 +840,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (deleteIfUnused && removed.isNotBlank() && removed !in updated) {
             val currentChats = chats
             viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, removed, currentChats)
+                runCatching { AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, removed, currentChats) }
             }
         }
     }

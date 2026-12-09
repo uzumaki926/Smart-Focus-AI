@@ -702,7 +702,14 @@ internal object GuruMathAndMarkdown {
     /**
      * Parses raw Markdown + LaTeX math text into clean UI blocks for Compose rendering.
      */
-    fun parseBlocks(rawInput: String): List<GuruMdBlock> {
+    fun parseBlocks(rawInput: String): List<GuruMdBlock> = try {
+        parseBlocksImpl(rawInput)
+    } catch (t: Throwable) {
+        // Never let markdown parsing kill the chat screen — fall back to plain text.
+        listOf(GuruMdBlock.Paragraph(rawInput))
+    }
+
+    private fun parseBlocksImpl(rawInput: String): List<GuruMdBlock> {
         val normalized = rawInput
             .replace("\r\n", "\n")
             .replace("\r", "\n")
@@ -945,6 +952,21 @@ internal object GuruMathAndMarkdown {
         codeColor: Color = if (FocusPalette.isDarkMode) Color(0xFFFFA07A) else Color(0xFFB83B18),
         mathColor: Color = if (FocusPalette.isDarkMode) Color(0xFFC4B5FD) else Color(0xFF4C1D95),
         linkColor: Color = FocusPalette.Violet
+    ): AnnotatedString = try {
+        buildInlineAnnotatedImpl(rawText, bodyColor, boldColor, codeBg, codeColor, mathColor, linkColor)
+    } catch (t: Throwable) {
+        // Never let inline styling crash the chat — fall back to plain text.
+        AnnotatedString(rawText)
+    }
+
+    private fun buildInlineAnnotatedImpl(
+        rawText: String,
+        bodyColor: Color,
+        boldColor: Color,
+        codeBg: Color,
+        codeColor: Color,
+        mathColor: Color,
+        linkColor: Color
     ): AnnotatedString = buildAnnotatedString {
         // Also normalize raw backslashed symbols if a model emitted "\times" or "\frac{a}{b}" outside $...$
         val hasLooseLatex = rawText.contains("\\frac") || rawText.contains("\\sqrt") ||

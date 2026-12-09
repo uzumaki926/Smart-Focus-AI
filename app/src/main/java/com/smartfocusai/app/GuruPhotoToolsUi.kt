@@ -85,7 +85,7 @@ internal fun LocalPhotoZoomDialog(
 
     LaunchedEffect(imagePath) {
         bitmap = withContext(Dispatchers.IO) {
-            AiTutorStorage.decodeThumbnail(imagePath, maxDimPx = 2200)
+            runCatching { AiTutorStorage.decodeThumbnail(imagePath, maxDimPx = 2200) }.getOrNull()
         }
         loaded = true
     }
