@@ -13,18 +13,14 @@ Min Android 8.0 (API 26) · target API 35 · Compose UI · No analytics, no deve
 
 ## Building the APK
 
-Requirements: **JDK 17** and the Android SDK (platform 35). The Gradle **8.9**
-wrapper (`./gradlew`) is included, so no separate Gradle install is needed:
+Requirements: **JDK 17**, Android SDK (platform 35), Gradle **8.9** (AGP 8.7.3).
 
 ```bash
-./gradlew assembleDebug assembleRelease
+gradle assembleDebug assembleRelease
 # outputs:
 #   app/build/outputs/apk/debug/app-debug.apk
 #   app/build/outputs/apk/release/app-release.apk   (signed, see below)
 ```
-
-Prebuilt APKs are also published to the [`apk-builds`](https://github.com/uzumaki926/Smart-Focus-AI/tree/apk-builds)
-branch and to the workflow run artifacts on every CI build.
 
 ### Continuous integration
 
