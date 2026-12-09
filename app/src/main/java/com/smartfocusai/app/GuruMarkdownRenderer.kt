@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -34,6 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -56,6 +62,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 internal sealed class GuruMdBlock {
     data class Heading(val level: Int, val text: String) : GuruMdBlock()
@@ -1290,11 +1299,15 @@ internal fun GuruMarkdownText(
                     }
 
                     is GuruMdBlock.CodeBlock -> {
-                        CodeSnippetCard(
-                            language = block.language,
-                            code = block.code,
-                            onCopy = { copyTextQuick(context, block.code, "Code copied") }
-                        )
+                        if (block.language == "graph" || block.language == "plot") {
+                            InlineMathGraphCard(block.code, accent)
+                        } else {
+                            CodeSnippetCard(
+                                language = block.language,
+                                code = block.code,
+                                onCopy = { copyTextQuick(context, block.code, "Code copied") }
+                            )
+                        }
                     }
 
                     is GuruMdBlock.BlockQuote -> {
@@ -1342,6 +1355,64 @@ internal fun GuruMarkdownText(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun InlineMathGraphCard(code: String, accent: Color) {
+    val context = LocalContext.current
+    val parsed = remember(code) { MathExprParser.parseGraphCodeBlock(code) }
+    var rendered by remember(code) { mutableStateOf<RenderedBitmapFile?>(null) }
+    var finished by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(code) {
+        if (parsed.equations.isNotEmpty()) {
+            rendered = withContext(Dispatchers.Default) {
+                runCatching {
+                    GuruStudyDiagramRenderer.renderMathGraph(
+                        context.applicationContext,
+                        parsed.equations,
+                        parsed.title,
+                        sketchStyle = parsed.sketchStyle,
+                        xRange = if (parsed.xMin != null && parsed.xMax != null) parsed.xMin to parsed.xMax else null,
+                        yRange = if (parsed.yMin != null && parsed.yMax != null) parsed.yMin to parsed.yMax else null,
+                        cacheOnly = true
+                    )
+                }.getOrNull()
+            }
+        }
+        finished = true
+    }
+    DisposableEffect(rendered?.path) {
+        val temporaryPath = rendered?.path
+        onDispose { if (temporaryPath != null) runCatching { File(temporaryPath).delete() } }
+    }
+    Surface(
+        color = FocusPalette.Surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, FocusPalette.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(parsed.title.ifBlank { "Graph" }, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            val result = rendered
+            when {
+                result != null -> {
+                    AsyncChatThumbnail(result.path, 720, Modifier.fillMaxWidth().aspectRatio(720f / 540f))
+                    parsed.equations.forEachIndexed { index, eq ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).background(Color(GRAPH_CURVE_COLORS[index % GRAPH_CURVE_COLORS.size].argb), CircleShape))
+                            Spacer(Modifier.width(7.dp))
+                            Text(eq.displayLabel, color = FocusPalette.TextPrimary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                !finished -> Text("Drawing graph…", color = FocusPalette.TextMuted, fontSize = 12.sp)
+                else -> {
+                    Text("Could not parse this graph. Check the equations:", color = FocusPalette.TextMuted, fontSize = 12.sp)
+                    Text(code, color = FocusPalette.TextPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 

@@ -1229,7 +1229,8 @@ internal sealed class ParsedMathEquation {
         override val displayLabel: String,
         val lhsExpr: String,
         val rhsExpr: String,
-        val suggestedSpan: Double = 8.0
+        val suggestedSpan: Double = 8.0,
+        val inequality: GraphInequality = GraphInequality.NONE
     ) : ParsedMathEquation()
 }
 
@@ -1409,8 +1410,13 @@ internal object MathExprParser {
         val direct = extractEquations(currentPrompt, maxEquations = maxEquations)
         if (direct.isNotEmpty()) return direct
         val backWindow = recentMessages.takeLast(6).asReversed()
-        // Prefer user message equations first (less chance of picking intermediate algebra lines),
-        // then check fenced ```graph blocks or concise equations in recent assistant replies.
+        // Prefer the most recent user equations, then inspect the assistant's graph blocks and text.
+        for (msg in backWindow) {
+            if (msg.isUser && msg.text.trim() != currentPrompt.trim()) {
+                val eqs = extractEquations(msg.text, maxEquations = maxEquations)
+                if (eqs.isNotEmpty()) return eqs
+            }
+        }
         for (msg in backWindow) {
             if (!msg.isUser) {
                 val graphFence = Regex("""```(?:graph|plot)\s*\n([\s\S]*?)```""", RegexOption.IGNORE_CASE)
@@ -1419,12 +1425,6 @@ internal object MathExprParser {
                     val blockEqs = parseGraphCodeBlock(graphFence).equations
                     if (blockEqs.isNotEmpty()) return blockEqs.take(maxEquations)
                 }
-            }
-        }
-        for (msg in backWindow) {
-            if (msg.isUser && msg.text.trim() != currentPrompt.trim()) {
-                val eqs = extractEquations(msg.text, maxEquations = maxEquations)
-                if (eqs.isNotEmpty()) return eqs
             }
         }
         for (msg in backWindow) {
@@ -1511,7 +1511,7 @@ internal object MathExprParser {
     private fun isMathTokenWord(word: String): Boolean {
         val clean = word.trimEnd('.', ',', ';', '?', '!')
         if (clean.isEmpty()) return false
-        if (clean.any { it !in '0'..'9' && it !in 'a'..'z' && it !in 'A'..'Z' && it !in "+-*/^()." }) return false
+        if (clean.any { it !in '0'..'9' && it !in 'a'..'z' && it !in 'A'..'Z' && it !in "+-*/^().±" }) return false
         val idents = Regex("""[a-zA-Z]+""").findAll(clean).map { it.value.lowercase(Locale.US) }.toList()
         if (idents.isEmpty()) return true
         return idents.all { id ->
@@ -1527,6 +1527,15 @@ internal object MathExprParser {
         GraphInequality.LT -> GraphInequality.GT
         GraphInequality.LTE -> GraphInequality.GTE
         GraphInequality.NONE -> GraphInequality.NONE
+    }
+
+    /** Conservative affine check: sampling alone can misclassify a nonlinear relation whose
+     * values happen to agree at the probe points. Only sums of linear x/y terms qualify. */
+    private fun isClearlyAffineExpression(raw: String): Boolean {
+        val normalized = normalizeMathText(raw).replace(" ", "").lowercase(Locale.US)
+        val term = Regex("""(?:(?:\d+(?:\.\d*)?|\.\d+)\*?)?[xy]|(?:\d+(?:\.\d*)?|\.\d+)""")
+        val terms = normalized.split(Regex("""(?=[+\-])""")).filter { it.isNotEmpty() }
+        return terms.isNotEmpty() && terms.all { term.matches(it.removePrefix("+").removePrefix("-")) }
     }
 
     private fun parseSingleEquation(
@@ -1579,7 +1588,8 @@ internal object MathExprParser {
                 val a = f10 - f00
                 val b = f01 - f00
                 val c = f00
-                val isLinear = abs((a * 2 + b * 3 + c) - f23) < 1e-6 &&
+                val isLinear = isClearlyAffineExpression(lhs) && isClearlyAffineExpression(rhs) &&
+                    abs((a * 2 + b * 3 + c) - f23) < 1e-6 &&
                     abs((a * -2 + b * 2 + c) - fneg) < 1e-6
                 if (isLinear && abs(b) > 1e-9) {
                     val expr = "((${-a})*x + (${-c})) / ($b)"
@@ -1594,7 +1604,7 @@ internal object MathExprParser {
             }
             // Case 4: General implicit curve F(x, y) = 0 (circle, ellipse, hyperbola, etc.)
             val rHint = estimateImplicitSpan(lhs, rhs)
-            return ParsedMathEquation.ImplicitXY("${prettyLabel(lhs)} = ${prettyLabel(rhs)}", lhs, rhs, rHint)
+            return ParsedMathEquation.ImplicitXY("${prettyLabel(lhs)} $sym ${prettyLabel(rhs)}", lhs, rhs, rHint, inequality)
         }
         return null
     }
@@ -1684,6 +1694,9 @@ internal object MathExprParser {
     /** Finds approximate intersection points `(x, y)` of two explicit `y = f(x)` curves. */
     fun findIntersections(expr1: String, expr2: String, xMin: Double, xMax: Double): List<Pair<Double, Double>> {
         val diff = "($expr1) - ($expr2)"
+        // Identical curves have infinitely many intersections, not a handful of sample points.
+        val probes = (0..8).map { xMin + (xMax - xMin) * it / 8.0 }
+        if (probes.all { x -> eval(diff, x).let { it.isFinite() && abs(it) < 1e-10 } }) return emptyList()
         return findRoots(diff, xMin, xMax, 400).mapNotNull { rx ->
             val ry = eval(expr1, rx)
             if (ry.isFinite()) snapNearInt(rx) to snapNearInt(ry) else null

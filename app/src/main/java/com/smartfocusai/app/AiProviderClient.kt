@@ -488,7 +488,8 @@ internal fun requestAiProvider(
     readTimeoutMs: Int = 110_000,
     systemPromptOverride: String? = null,
     onPartialText: ((String) -> Unit)? = null,
-    isCancelled: (() -> Boolean)? = null
+    isCancelled: (() -> Boolean)? = null,
+    onlyImagePaths: Set<String>? = null
 ): Result<String> {
     val cleanKey = normalizeSecretKey(apiKey)
     val cleanModel = model.trim()
@@ -586,7 +587,7 @@ internal fun requestAiProvider(
                 "- For math, physics, and chemistry formulas: write clean readable notation (×, ÷, ±, √, π, θ, Δ, α, β, ≤, ≥, ≠, ≈, →, °, superscripts like x², 10⁻³, subscripts like H₂O, CO₂). " +
                 "Avoid noisy raw LaTeX text clutter inside normal sentences; for important standalone formulas, place them on their own `$$ ... $$` line so they display inside a clean Formula Card.\n" +
                 "- For numerical problems, follow a crisp flow: **Given** → **Formula** → **Step-by-step calculation** → **Final Answer**.\n" +
-                "- Inline Multi-Color Math Graphs: Whenever a question involves plotting/sketching equations, lines, parabolas, circles, inequalities, or trig functions, NEVER draw ugly broken ASCII text art graphs (`| / \\ ---`). Instead, include a clean fenced ```graph code block with optional `title:` and one equation per line, e.g.:\n```graph\ntitle: System of Linear Equations\ny = 2x + 1\ny = -x + 4\n```\nThe app automatically renders every equation inside ```graph as a crisp high-resolution interactive graph with a distinct color per line, color legend, intercepts, and intersections!\n" +
+                "- Inline Multi-Color Math Graphs: Whenever a question involves plotting/sketching equations, lines, parabolas, circles, inequalities, or trig functions, NEVER draw ugly broken ASCII text art graphs (`| / \\ ---`). Instead, include a clean fenced ```graph code block with optional `title:` and one equation per line, e.g.:\n```graph\ntitle: System of Linear Equations\ny = 2x + 1\ny = -x + 4\n```\nThe app automatically renders every equation inside ```graph as an on-device graph image with a distinct color per line and a legend; supported intercepts and intersections are approximate.\n" +
                 "- Real Web Study Images & Study Diagrams: Append `[WEB_IMAGE: concise English diagram query]` ONLY for real-world photos or concrete visual textbook anatomy/geography concepts (like human heart anatomy, photosynthesis diagram, solar system, water cycle, map of India). NEVER emit `[WEB_IMAGE: ...]` for math equations, graphs, plots, curves, sketches, notes, casual chat, coding, essays, or emails. The app also has built-in crisp vector **Multi-Color Math Graph Plotter**, **Visual Sketch Notes**, **Mind Map**, **Physics Ray Diagrams**, **Timelines**, and **Flowcharts**.\n" +
                 "- Study Videos & One-Shot Lectures: Whenever verified video links are provided below, include clickable `[Video Title](URL)` Markdown links AND explicitly tell the user **where each video is hosted** (platform & channel name, e.g., YouTube • Physics Wallah, Khan Academy, NPTEL, MIT OCW). NEVER fabricate or alter any URL.\n" +
                 "- Built-in export capabilities: The app automatically packages your reply into a downloadable A4 PDF when asked for a PDF, a 16:9 Google Slides (.pptx) deck when asked for slides, and colorful **Visual Sketch Notes / Mind Map** PNG sheets when asked for sketch notes or mind maps. So write crisp `##` heading sections, bold key terms, key formulas, mnemonics, and short bullet points.\n" +
@@ -602,7 +603,9 @@ internal fun requestAiProvider(
                 webBlock
             )
 
-        val recentMessages = messages.takeLast(MAX_HISTORY_MESSAGES)
+        val recentMessages = messages.takeLast(MAX_HISTORY_MESSAGES).let { history ->
+            if (onlyImagePaths == null) history else retainSelectedImagePaths(history, onlyImagePaths)
+        }
         val docBudgets = buildDocumentInclusionPlan(recentMessages)
         val lastUserText = recentMessages.lastOrNull { it.isUser }?.text.orEmpty()
         val isDeepRequest = GuruIntentRouter.wantsLongDetailedAnswer(lastUserText) ||
@@ -619,7 +622,7 @@ internal fun requestAiProvider(
         }
 
         // Fast adaptive vision upload: keep single/multi-photo payloads crisp (~1440px, <=460KB/photo)
-        // for 3x-5x faster upload & tokenization; escalate to high-res only on explicit HD retry.
+        // to reduce upload size; escalate to high-res when an image is unreadable.
         val latestUserHasNewImages = recentMessages.lastOrNull { it.isUser }?.allImagePaths?.isNotEmpty() == true
         val effectiveMaxImgDim = if (highResVision) 2048 else 1440
         val effectiveMaxImgBytes = when {
@@ -722,7 +725,8 @@ internal fun requestAiProvider(
                 readTimeoutMs = readTimeoutMs,
                 systemPromptOverride = systemPromptOverride,
                 onPartialText = null,
-                isCancelled = isCancelled
+                isCancelled = isCancelled,
+                onlyImagePaths = onlyImagePaths
             )
         }
 
@@ -760,7 +764,8 @@ internal fun requestAiProvider(
                 readTimeoutMs = readTimeoutMs,
                 systemPromptOverride = systemPromptOverride,
                 onPartialText = null,
-                isCancelled = isCancelled
+                isCancelled = isCancelled,
+                onlyImagePaths = onlyImagePaths
             )
         }
 
@@ -795,26 +800,49 @@ private fun readBoundedImageBase64(
     imagePath: String,
     maxBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong(),
     maxDimPx: Int = 2560
-): Pair<String, Long>? {
+): Triple<String, Long, String?>? {
     val file = File(imagePath)
     if (!file.exists() || !file.isFile) return null
     val len = file.length()
     if (len <= 0L || len > MAX_INLINE_IMAGE_BYTES) return null
     val bytes = AiTutorStorage.readImageBytesWithinBudget(imagePath, maxBytes, maxDimPx) ?: return null
     val encoded = Base64.getEncoder().encodeToString(bytes)
-    return encoded to bytes.size.toLong()
+    return Triple(encoded, bytes.size.toLong(), imageMimeFromBytes(bytes))
 }
 
 private const val MAX_RECENT_IMAGE_TURNS_INLINED = 2
+
+/** Keep text history intact but scope binary images to the current question. */
+internal fun retainSelectedImagePaths(messages: List<GuruChatMessage>, selected: Set<String>): List<GuruChatMessage> =
+    messages.map { message ->
+        if (!message.isUser || message.allImagePaths.isEmpty()) message else {
+            val paths = message.allImagePaths
+            val kept = paths.filter { it in selected }
+            val text = if (kept.isEmpty() && message.text.isBlank()) {
+                if (paths.size > 1) "[Attached ${paths.size} photos]" else "[Attached photo]"
+            } else message.text
+            message.copy(text = text, imagePath = kept.firstOrNull(), imagePaths = kept.drop(1))
+        }
+    }
+
+private fun imageMimeFromBytes(bytes: ByteArray): String? = when {
+    bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"
+    bytes.size >= 8 && bytes.sliceArray(0..7).contentEquals(byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
+    )) -> "image/png"
+    bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+        String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+    else -> null
+}
 
 private fun readMultipleImagesBase64(
     paths: List<String>,
     maxTotalBytes: Long = MAX_TOTAL_INLINE_IMAGE_BYTES_PER_MSG,
     maxPerImageBytes: Long = MAX_INLINE_IMAGE_BYTES.toLong(),
     maxDimPx: Int = 2560
-): List<String> {
+): List<Pair<String, String?>> {
     if (paths.isEmpty()) return emptyList()
-    val result = mutableListOf<String>()
+    val result = mutableListOf<Pair<String, String?>>()
     var totalBytes = 0L
     val perImgTarget = minOf(
         maxPerImageBytes,
@@ -827,7 +855,7 @@ private fun readMultipleImagesBase64(
         val pair = readBoundedImageBase64(p, maxBytes = budget, maxDimPx = maxDimPx) ?: continue
         if (totalBytes + pair.second > maxTotalBytes) break
         totalBytes += pair.second
-        result.add(pair.first)
+        result.add(pair.first to pair.third)
     }
     return result
 }
@@ -882,8 +910,8 @@ internal fun buildGeminiRequest(
             )
             if (encodedImages.isNotEmpty()) {
                 hasAnyInlineImage = true
-                val mime = message.imageMimeType ?: "image/jpeg"
-                encodedImages.forEach { encoded ->
+                encodedImages.forEach { (encoded, actualMime) ->
+                    val mime = actualMime ?: message.imageMimeType ?: "image/jpeg"
                     parts.put(
                         JSONObject().put(
                             "inlineData",
@@ -977,7 +1005,6 @@ internal fun buildOpenAiRequest(
                 maxDimPx = maxImageDimPx
             )
             if (encodedImages.isNotEmpty()) {
-                val mime = message.imageMimeType ?: "image/jpeg"
                 val parts = JSONArray()
                 val defaultPrompt = if (encodedImages.size > 1) {
                     "Please analyze these ${encodedImages.size} images together."
@@ -989,7 +1016,8 @@ internal fun buildOpenAiRequest(
                         .put("type", "text")
                         .put("text", formattedText.ifBlank { defaultPrompt })
                 )
-                encodedImages.forEach { encoded ->
+                encodedImages.forEach { (encoded, actualMime) ->
+                    val mime = actualMime ?: message.imageMimeType ?: "image/jpeg"
                     val imgUrlObj = JSONObject().put("url", "data:$mime;base64,$encoded")
                     if (highDetailImages) {
                         imgUrlObj.put("detail", "high")

@@ -293,16 +293,19 @@ fun AiTutorPage(
 
     // Interactive Study Deck (MCQ Quiz + Flashcards) dialog state
     var studyDeckSource by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var studyDeckStartTab by remember { mutableStateOf<String?>(null) }
     val activeStudyDeck = studyDeckSource
     if (activeStudyDeck != null) {
         InteractiveStudyDeckDialog(
             sourceMarkdown = activeStudyDeck.second,
             topicHint = activeStudyDeck.first,
-            onDismiss = { studyDeckSource = null },
+            onDismiss = { studyDeckSource = null; studyDeckStartTab = null },
             onAskAiForQuiz = { quizPrompt ->
                 studyDeckSource = null
+                studyDeckStartTab = null
                 vm.quickSendFollowUp(quizPrompt)
-            }
+            },
+            initialTab = studyDeckStartTab
         )
     }
 
@@ -827,7 +830,7 @@ fun AiTutorPage(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• 90-day screen-time snapshots, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
+                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• Saved quiz mistakes, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
                         color = FocusPalette.TextSecondary,
                         fontSize = 11.8.sp,
                         lineHeight = 16.5.sp
@@ -854,6 +857,7 @@ fun AiTutorPage(
                     onClick = {
                         wiping = true
                         uiScope.launch {
+                            vm.prepareForDataReset()
                             withContext(Dispatchers.IO) {
                                 SmartFocusDataReset.wipeAllLocalData(context)
                             }
@@ -1221,6 +1225,8 @@ fun AiTutorPage(
                                     "Solve formula" to "Solve this problem step-by-step with clean formulas: ",
                                     "Explain simply" to "Explain this topic in simple, clean bullet points: ",
                                     "Revision notes" to "Make short, bold, exam-ready revision notes on: ",
+                                    "Sketch Notes" to "Make visual sketch notes on: ",
+                                    "Mind Map" to "Make a mind map on: ",
                                     "5 MCQs quiz" to "Create 5 practice MCQs with answers and brief explanations on: ",
                                     "Study diagram" to "Show verified educational diagram notes and key labeled parts for: ",
                                     "One-shot video" to "Find the best one-shot study video lecture and quick summary on: "
@@ -1646,6 +1652,20 @@ fun AiTutorPage(
                                     }
                                 )
                             }
+
+                            TutorFeatureCard(
+                                title = "Mistake Notebook",
+                                subtitle = "Review missed questions · saved only on this device",
+                                icon = Icons.Default.Quiz,
+                                gradientColors = listOf(FocusPalette.Card, FocusPalette.Card),
+                                borderColor = FocusPalette.Border,
+                                iconBg = FocusPalette.Violet,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    studyDeckStartTab = "mistakes"
+                                    studyDeckSource = "" to ""
+                                }
+                            )
 
                             TutorFeatureCard(
                                 title = "Quick Quiz & Flashcards",
@@ -3583,7 +3603,7 @@ fun AiTutorPage(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and 90-day usage reports in one tap.",
+                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and saved quiz mistakes in one tap.",
                                     color = FocusPalette.TextMuted,
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp
@@ -4020,6 +4040,7 @@ fun AiTutorPage(
                                             val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
                                                 ?.takeIf { it.isUser }?.text?.take(60)
                                                 ?: currentChat.title
+                                            studyDeckStartTab = null
                                             studyDeckSource = hint to message.text
                                         },
                                         onReportContent = {
@@ -4288,6 +4309,29 @@ fun AiTutorPage(
                             (vm.createPdfMode && hasPrevAiReply)
                         )
 
+                    // Teaching style is snapshotted when a message is sent, so concurrent chats
+                    // keep the mode they started with even if this selection changes later.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 5.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Study:", color = FocusPalette.TextMuted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        GuruStudyMode.entries.forEach { mode ->
+                            val selected = vm.studyMode == mode
+                            Surface(
+                                color = if (selected) accent.copy(alpha = 0.18f) else FocusPalette.Surface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, if (selected) accent else FocusPalette.Border),
+                                modifier = Modifier.clickable { vm.studyMode = mode }
+                            ) {
+                                Text(mode.label, color = if (selected) accent else FocusPalette.TextSecondary,
+                                    fontSize = 10.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                            }
+                        }
+                    }
+
                     // Compact quick-controls strip inside chat (Generate Image + Auto Web + Web Photos + Create PDF)
                     Row(
                         modifier = Modifier
@@ -4478,6 +4522,24 @@ fun AiTutorPage(
                                                 "text/plain"
                                             )
                                         )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Visual Sketch Notes", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Violet) },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        vm.studyMode = GuruStudyMode.SKETCH_NOTES
+                                        if (vm.messageInput.isBlank()) vm.updateMessageInputClamped("Make visual sketch notes on: ")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Mind Map", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Emerald) },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        if (!vm.messageInput.contains("mind map", ignoreCase = true))
+                                            vm.updateMessageInputClamped("Make a mind map on: " + vm.messageInput.trim())
                                     }
                                 )
                                 DropdownMenuItem(

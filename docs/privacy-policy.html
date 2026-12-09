@@ -342,7 +342,7 @@
           Package: <code>com.smartfocusai.app</code> · Version 1.2 (Android 8.0–15 / <code>minSdk 26</code>, <code>targetSdk 35</code>)
         </p>
         <div class="meta-row">
-          <span class="badge">Effective: December 5, 2026</span>
+          <span class="badge">Effective: December 8, 2026</span>
           <span class="badge">Local-First &amp; Zero Ads</span>
           <span class="badge">BYOK AI Only</span>
           <span class="badge">allowBackup = false</span>
@@ -355,7 +355,7 @@
       <div class="summary-grid">
         <div class="summary-card">
           <strong>100% Local-First Storage</strong>
-          <span>Focus stats, streaks, routines, 90-day usage reports, AI chats, PDFs, slides &amp; diagrams stay on your device.</span>
+          <span>Focus stats, streaks, routines, saved quiz mistakes, AI chats, PDFs, slides &amp; diagrams stay on your device.</span>
         </div>
         <div class="summary-card">
           <strong>Zero Ads · Zero Tracking</strong>
@@ -382,12 +382,12 @@
             <tbody>
               <tr><td><strong>Focus Sessions &amp; Streaks</strong></td><td>Active timer state, strict-mode toggle, blocked attempts, daily focus time, streak count (<code>smart_focus_mode_state</code>)</td><td>Never (no server)</td></tr>
               <tr><td><strong>Daily Routine &amp; Reminders</strong></td><td>Task titles, schedules, durations, completion checks, reminder toggles, study allowlist slots (<code>smart_focus_preferences</code>)</td><td>Never</td></tr>
-              <tr><td><strong>Screen-Time Reports</strong></td><td>Daily/Weekly/Monthly summaries from Android <code>UsageStatsManager</code> (<code>smart_focus_usage_reports</code>, auto-pruned at 90 days)</td><td>Never</td></tr>
-              <tr><td><strong>Installed Apps Inventory</strong></td><td>Launchable app package names, labels &amp; icons queried via <code>ACTION_MAIN</code> / <code>CATEGORY_LAUNCHER</code> strictly for allowlists &amp; screen-time charts</td><td>Never</td></tr>
+              <tr><td><strong>Installed Apps Inventory</strong></td><td>Launchable app package names, labels &amp; icons queried via <code>ACTION_MAIN</code> / <code>CATEGORY_LAUNCHER</code> to display local study-app shortcuts</td><td>Never</td></tr>
               <tr><td><strong>AI Tutor Chats &amp; Exports</strong></td><td>Messages, tags, pinned flags, attached photos, PDF/DOCX/TXT/CSV files, study diagrams, exported PDFs/PPTX (<code>guru_chats</code>, <code>guru_images</code>, <code>guru_ai_images</code>, <code>guru_documents</code>, <code>guru_exports</code>)</td><td>Never (goes only to the third-party provider you choose when sending)</td></tr>
+              <tr><td><strong>Mistake Notebook</strong></td><td>Missed questions, answers, topics &amp; review dates (<code>smart_focus_mistake_notebook</code>)</td><td>Never (unless you choose to send a question to AI)</td></tr>
               <tr><td><strong>Redacted AI Flag Log</strong></td><td>Local reason, optional note, content kind, model label, timestamp, and non-reversible text hash (<code>smart_focus_ai_flags</code>)</td><td>Never</td></tr>
               <tr><td><strong>API Keys &amp; Google Tokens</strong></td><td>Encrypted BYOK API keys, optional Google OAuth PKCE tokens, Google email, display name, Drive quota bytes &amp; folder ID (<code>smart_focus_ai_tutor_secure</code>)</td><td>Never</td></tr>
-              <tr><td><strong>Theme &amp; Consent State</strong></td><td>Light/dark preference (<code>smart_focus_theme_prefs</code>), onboarding consent flag, accessibility lifecycle flag (<code>smart_focus_a11y_lifecycle</code>)</td><td>Never</td></tr>
+              <tr><td><strong>Theme &amp; Consent State</strong></td><td>Light/dark preference (<code>smart_focus_theme_prefs</code>), onboarding consent flag</td><td>Never</td></tr>
             </tbody>
           </table>
         </div>
@@ -407,17 +407,10 @@
       <section class="card">
         <h2>3. Android Permissions &amp; Prominent Disclosures</h2>
 
-        <h3>3.1 Accessibility Service API (<code>AppBlockerService</code>)</h3>
-        <ul>
-          <li><strong>On-Demand Only:</strong> Never requested at app launch — prompted only when you tap <strong>Start</strong> on a Focus Timer, preceded by an in-app prominent disclosure and affirmative consent.</li>
-          <li><strong>Exact Configuration:</strong> <code>typeWindowStateChanged|typeWindowsChanged</code>, <code>canRetrieveWindowContent="false"</code>, <code>flagDefault</code> (does <em>not</em> declare <code>isAccessibilityTool="true"</code>).</li>
-          <li><strong>Minimal Access:</strong> Inspects <strong>only</strong> the active foreground app package name in memory during an active, unpaused Focus Timer. <strong>Zero</strong> keylogging, passwords, typed text, messages, screenshots, screen content reading, or autonomous AI clicks.</li>
-          <li><strong>Auto-Off (<code>disableSelf()</code>):</strong> Automatically disables itself when swiped away from Android Recents and pauses blocking immediately whenever you pause or end your timer.</li>
-          <li><strong>Always-Allowed Safe Apps:</strong> Home launcher, keyboard (IME), Phone, SMS, Contacts, Emergency (<code>112</code>), and Android Settings are never blocked.</li>
-        </ul>
-
-        <h3>3.2 Usage Access (<code>PACKAGE_USAGE_STATS</code> — Optional)</h3>
-        <p>Used strictly on-device for <strong>two</strong> features (never uploaded): (1) local Daily/Weekly/Monthly Digital Wellbeing screen-time charts (auto-pruned at 90 days), and (2) an active Focus Timer fallback watchdog if the Accessibility Service is temporarily paused/unavailable.</p>
+        <h3>3.1 Accessibility &amp; Usage Access — Not Requested</h3>
+        <p>This version does not register an Accessibility Service, request Usage Access, track screen time, or block individual apps. Older local records can be removed with Delete All Local Data.</p>
+        <h3>3.2 Optional Focus Lock</h3>
+        <p>With your permission, an overlay can show the Focus Lock when you leave an active, unpaused session. Android screen pinning is separately controlled by you. Neither reads other apps' contents or identifies individual foreground apps; system behavior and emergency access depend on your device.</p>
 
         <h3>3.3 Complete Manifest Permissions Summary</h3>
         <div class="table-wrap">
@@ -427,9 +420,7 @@
             </thead>
             <tbody>
               <tr><td><code>INTERNET</code></td><td>Standard</td><td>Active only when sending an AI prompt, syncing live <code>/models</code>, generating custom diagrams, running web search, or using Google Drive/Slides.</td></tr>
-              <tr><td><code>SYSTEM_ALERT_WINDOW</code></td><td>Optional</td><td>Displays the Focus Lock Shield over blocked apps &amp; return pill inside allowed study apps during active unpaused timers. Never captures screenshots.</td></tr>
-              <tr><td><code>PACKAGE_USAGE_STATS</code></td><td>Optional</td><td>Screen-time charts &amp; local active Focus Timer fallback watchdog.</td></tr>
-              <tr><td><code>BIND_ACCESSIBILITY_SERVICE</code></td><td>Optional (On-Demand)</td><td>Active foreground package-name detection only (<code>canRetrieveWindowContent="false"</code>).</td></tr>
+              <tr><td><code>SYSTEM_ALERT_WINDOW</code></td><td>Optional</td><td>Displays the Focus Lock when you leave an active, unpaused session, or a return pill during a user-opened study shortcut. Never captures screenshots.</td></tr>
               <tr><td><code>POST_NOTIFICATIONS</code></td><td>Optional (API 33+)</td><td>Focus countdown notification, completion alert, and optional daily/per-task routine reminders.</td></tr>
               <tr><td><code>SCHEDULE_EXACT_ALARM</code></td><td>Optional</td><td>Doze-safe session completion &amp; per-task routine reminder alarms (falls back cleanly if denied).</td></tr>
               <tr><td><code>FOREGROUND_SERVICE_SPECIAL_USE</code></td><td>Standard</td><td>Maintains user-visible active focus countdown while studying.</td></tr>
@@ -502,13 +493,13 @@
           <li><strong>AI Accuracy Disclaimer:</strong> Always verify formulas, definitions, diagrams, and exam answers against NCERT or official textbooks. Not medical, legal, financial, or emergency advice.</li>
           <li><strong>Retention Schedule:</strong>
             <ul>
-              <li>Usage reports: auto-pruned after <strong>90 days</strong> (max <strong>270</strong> snapshots).</li>
+              <li>Saved quiz mistakes: kept locally until deleted or reset.</li>
               <li>Temp camera captures: auto-cleaned after <strong>~2 hours</strong>.</li>
               <li>Local redacted AI flag log: rolling cap of <strong>100</strong> records.</li>
               <li>Chats, attachments, PDFs, routines, focus history &amp; keys: kept until you delete them or uninstall.</li>
             </ul>
           </li>
-          <li><strong>1-Tap Full Erase:</strong> Open <strong>AI Tutor → ⚙️ Settings → Delete All Local Data</strong>, type <code>DELETE</code>, and confirm to stop active timers, cancel all alarms/notifications, erase the Android Keystore AES key, wipe all 10 SharedPreferences files, and remove every private chat/media/export/cache folder.</li>
+          <li><strong>1-Tap Full Erase:</strong> Open <strong>AI Tutor → ⚙️ Settings → Delete All Local Data</strong>, type <code>DELETE</code>, and confirm to stop active timers, cancel all alarms/notifications, erase the Android Keystore AES key, wipe the app’s SharedPreferences files, and remove every private chat/media/export/cache folder.</li>
         </ul>
       </section>
 
@@ -532,7 +523,7 @@
           पैकेज: <code>com.smartfocusai.app</code> · संस्करण 1.2 (Android 8.0–15 / <code>minSdk 26</code>, <code>targetSdk 35</code>)
         </p>
         <div class="meta-row">
-          <span class="badge">प्रभावी तिथि: 5 दिसंबर 2026</span>
+          <span class="badge">प्रभावी तिथि: 8 दिसंबर 2026</span>
           <span class="badge">लोकल-फर्स्ट · कोई विज्ञापन नहीं</span>
           <span class="badge">केवल BYOK AI</span>
           <span class="badge">allowBackup = false</span>
@@ -545,10 +536,10 @@
       <section class="card">
         <h2>1. आपका डेटा आपके फ़ोन में ही सुरक्षित</h2>
         <ul>
-          <li>फोकस सेशन, स्ट्रीक, डेली रूटीन, स्क्रीन-टाइम रिपोर्ट (अधिकतम 90 दिन / 270 एंट्री), AI Tutor चैट, स्टडी डायग्राम, PDF और स्लाइड्स केवल आपके फ़ोन की निजी सैंडबॉक्स स्टोरेज में सेव रहते हैं।</li>
+          <li>फोकस सेशन, स्ट्रीक, डेली रूटीन, सेव किए गए क्विज़ प्रश्न, AI Tutor चैट, स्टडी डायग्राम, PDF और स्लाइड्स केवल आपके फ़ोन की निजी सैंडबॉक्स स्टोरेज में सेव रहते हैं।</li>
           <li><strong>कोई विज्ञापन या ट्रैकिंग नहीं:</strong> कोई केंद्रीय यूज़र डेटाबेस नहीं, कोई विज्ञापन SDK नहीं, कोई डेटा बिक्री नहीं।</li>
           <li><strong>एंड्रॉइड क्लाउड बैकअप बंद:</strong> <code>allowBackup="false"</code> के कारण लोकल डेटा अपने-आप क्लाउड पर बैकअप नहीं होता।</li>
-          <li><strong>इंस्टॉल ऐप्स की सूची:</strong> केवल लोकल अलाउलिस्ट और स्क्रीन-टाइम दिखाने के लिए पढ़ी जाती है — कभी सर्वर पर नहीं भेजी जाती।</li>
+          <li><strong>इंस्टॉल ऐप्स की सूची:</strong> केवल लोकल स्टडी शॉर्टकट दिखाने के लिए पढ़ी जाती है — कभी सर्वर पर नहीं भेजी जाती।</li>
           <li><strong>मैनुअल JSON बैकअप:</strong> <em>Export JSON</em> में आपकी API Keys और OAuth टोकन <strong>शामिल नहीं</strong> होते, लेकिन चैट व रूटीन टेक्स्ट अनएन्क्रिप्टेड होता है — फ़ाइल को सुरक्षित रखें।</li>
         </ul>
       </section>
@@ -565,12 +556,10 @@
       <section class="card">
         <h2>3. एंड्रॉइड परमिशन का स्पष्ट विवरण</h2>
         <ul>
-          <li><strong>Accessibility Service (वैकल्पिक, केवल ज़रूरत पर):</strong> ऐप खोलते समय नहीं माँगी जाती — केवल Focus Timer शुरू करने पर। <code>typeWindowStateChanged|typeWindowsChanged</code> और <code>canRetrieveWindowContent="false"</code> के साथ केवल सक्रिय ऐप का पैकेज नाम देखती है। कोई कीलॉगिंग, पासवर्ड, संदेश या स्क्रीन टेक्स्ट नहीं पढ़ा जाता। Recents से स्वाइप करने पर अपने आप बंद (<code>disableSelf()</code>) हो जाती है।</li>
-          <li><strong>Display Over Other Apps (<code>SYSTEM_ALERT_WINDOW</code>):</strong> सक्रिय टाइमर के दौरान ब्लॉक किए गए ऐप्स पर Focus Lock Shield दिखाने के लिए। पॉज़ करने पर तुरंत हट जाता है। कोई स्क्रीनशॉट नहीं लिया जाता।</li>
-          <li><strong>Usage Access (<code>PACKAGE_USAGE_STATS</code>):</strong> दो लोकल कामों के लिए — (1) स्क्रीन-टाइम चार्ट (90 दिन में स्वतः क्लीन) और (2) सक्रिय Focus Timer में बैकअप वॉचडॉग। कभी अपलोड नहीं होता।</li>
+          <li><strong>Accessibility Service और Usage Access:</strong> यह संस्करण इन्हें नहीं माँगता, स्क्रीन-टाइम ट्रैक नहीं करता और अलग-अलग ऐप्स ब्लॉक नहीं करता।</li>
+          <li><strong>Display Over Other Apps (<code>SYSTEM_ALERT_WINDOW</code>):</strong> वैकल्पिक Focus Lock overlay सक्रिय टाइमर के दौरान दिख सकता है। पॉज़ करने पर हट जाता है। Screen pinning Android द्वारा नियंत्रित है।</li>
           <li><strong>Camera व Microphone:</strong> मेनिफ़ेस्ट में <code>CAMERA</code> या <code>RECORD_AUDIO</code> परमिशन <strong>नहीं</strong> ली गई है। फ़ोटो/आवाज़ के लिए केवल आपके टैप करने पर एंड्रॉइड का सिस्टम पिकर/इंटेंट खुलता है।</li>
           <li><strong>अन्य परमिशन:</strong> <code>POST_NOTIFICATIONS</code> व <code>SCHEDULE_EXACT_ALARM</code> (टाइमर/रूटीन अलार्म), <code>FOREGROUND_SERVICE_SPECIAL_USE</code> (लाइव काउंटडाउन), <code>RECEIVE_BOOT_COMPLETED</code> (रीबूट के बाद अलार्म बहाल करना), <code>REORDER_TASKS</code>, और <code>ACTION_SEND</code> (शेयर से AI Tutor में भेजना)।</li>
-          <li><strong>हमेशा सुरक्षित ऐप्स:</strong> होम स्क्रीन, कीबोर्ड, फ़ोन, SMS, कॉन्टैक्ट्स, इमरजेंसी (<code>112</code>) और सेटिंग्स कभी ब्लॉक नहीं होते।</li>
         </ul>
       </section>
 
@@ -599,7 +588,7 @@
           <li><strong>परीक्षा उत्तर सत्यापित करें:</strong> AI मॉडल से गलती हो सकती है; फ़ॉर्मूले व उत्तर हमेशा NCERT या आधिकारिक पाठ्यपुस्तक से मिलाएँ।</li>
           <li><strong>बच्चों की गोपनीयता (भारत DPDP Act 2023 व Rules 2025):</strong> भारत में 18 वर्ष से कम उम्र के उपयोगकर्ता बच्चे माने जाते हैं। वे माता-पिता/अभिभावक की सहमति से ही ऑनलाइन AI API या Google Sign-In का उपयोग करें। बच्चों पर कोई ट्रैकिंग या लक्षित विज्ञापन नहीं है।</li>
           <li><strong>आपके अधिकार:</strong> डेटा देखने, सुधारने, एक्सपोर्ट करने, डिलीट करने, सहमति वापस लेने, प्रतिनिधि नामित करने और <strong>Data Protection Board of India</strong> में शिकायत करने का अधिकार।</li>
-          <li><strong>1-टैप पूरा डेटा मिटाएँ:</strong> <strong>AI Tutor → ⚙️ Settings → Delete All Local Data</strong> खोलें, <code>DELETE</code> लिखें और पुष्टि करें — सभी चैट, फ़ाइलें, एन्क्रिप्टेड API Keys, Keystore key, रूटीन अलार्म और 90-दिन की स्क्रीन-टाइम रिपोर्ट तुरंत मिट जाएँगी।</li>
+          <li><strong>1-टैप पूरा डेटा मिटाएँ:</strong> <strong>AI Tutor → ⚙️ Settings → Delete All Local Data</strong> खोलें, <code>DELETE</code> लिखें और पुष्टि करें — सभी चैट, फ़ाइलें, एन्क्रिप्टेड API Keys, Keystore key, रूटीन अलार्म और सेव किए गए क्विज़ प्रश्न तुरंत मिट जाएँगी।</li>
         </ul>
       </section>
     </div>

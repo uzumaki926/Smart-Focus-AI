@@ -61,6 +61,21 @@ jobs:
                       emitted += 1
               if emitted >= 10:
                   break
+          # Gradle infrastructure or dependency failures do not always contain "FAILED".
+          # Include the concise root-cause section so failed builds remain diagnosable.
+          if emitted < 10:
+              for i, line in enumerate(log):
+                  if line.strip() == '* What went wrong:':
+                      for detail in log[i + 1:i + 12]:
+                          clean = detail.strip().replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                          if clean.startswith('* Try:') or clean.startswith('* Get more help'):
+                              break
+                          if clean:
+                              print(f"::error::{clean[:300]}")
+                              emitted += 1
+                          if emitted >= 10:
+                              break
+                      break
           PY
             exit 1
           }

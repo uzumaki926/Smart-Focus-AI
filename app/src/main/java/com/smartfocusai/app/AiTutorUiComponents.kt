@@ -329,15 +329,18 @@ internal fun AssistantMessageBubble(
             )
         }
 
-        // 2. Legacy saved image attachment (read-only backward compatibility; AI image generation is disabled)
-        if (message.isGeneratedImage && !message.imagePath.isNullOrBlank() && File(message.imagePath).exists()) {
-            GeneratedLocalImageCard(
-                localPath = message.imagePath,
-                engineLabel = message.imageEngineLabel.orEmpty(),
-                caption = message.text.take(80),
-                isDriveConnected = isDriveConnected,
-                onUploadFileToDrive = onUploadFileToDrive
-            )
+        // Graphs, visual notes and mind maps may span several saved pages.
+        if (message.isGeneratedImage) {
+            message.allImagePaths.filter { File(it).exists() }.forEachIndexed { index, path ->
+                GeneratedLocalImageCard(
+                    localPath = path,
+                    engineLabel = message.imageEngineLabel.orEmpty() +
+                        if (message.allImagePaths.size > 1) " · ${index + 1}/${message.allImagePaths.size}" else "",
+                    caption = message.text.take(80),
+                    isDriveConnected = isDriveConnected,
+                    onUploadFileToDrive = onUploadFileToDrive
+                )
+            }
         }
 
         // 3. Rich Markdown + Unicode Math / Formula Cards + Clickable Links
@@ -520,6 +523,17 @@ internal fun AssistantMessageBubble(
                             Text("Find Videos", color = FocusPalette.Rose, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+                Surface(
+                    color = FocusPalette.Violet.copy(alpha = 0.09f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.28f)),
+                    modifier = Modifier.clickable {
+                        onQuickFollowUp("Is previous answer ke visual sketch notes banao, with short headings and key points.")
+                    }
+                ) {
+                    Text("Sketch Notes", color = FocusPalette.Violet, fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 }
                 Surface(
                     color = FocusPalette.CoralWash,

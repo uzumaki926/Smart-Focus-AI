@@ -565,6 +565,50 @@ internal object GuruIntentRouter {
         return knownVisualConceptKeywords.any { lower.contains(it) }
     }
 
+    /** Graphs and visual notes must be constructed from the student's material, not stock photos. */
+    fun isGraphDrawRequest(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (Regex("""(?i)\b(?:do not|don't|without|mat)\s+(?:draw|plot|show|make)\s+(?:a\s+)?graph\b""").containsMatchIn(clean)) return false
+        if (!Regex("""(?i)\b(graph|graaf|plot|plotting|coordinate\s+plane)\b|ग्राफ|आलेख""").containsMatchIn(clean)) return false
+        val drawing = Regex("""(?i)\b(draw|plot|plotting|sketch|make|create|show|generate|banao|bana|bnao|dikhao|iska|previous|this)\b|बनाओ|बनाइए|बना\s*दो|दिखाओ""")
+        val math = Regex("""(?i)(?:\b[xy]\s*(?:[=<>^]|²|³))|\b(?:sin|cos|tan|sqrt)\s*\(""")
+        return drawing.containsMatchIn(clean) || math.containsMatchIn(clean) || clean.equals("graph", ignoreCase = true)
+    }
+
+    fun isSketchNotesRequest(prompt: String): Boolean =
+        Regex("""(?i)\b(sketch\s*notes?|sketchnotes?|mind\s*map|mindmap)\b|(?:sketch|sketching|चित्र|स्केच).{0,35}(?:notes?|नोट्स)|(?:notes?|नोट्स).{0,35}(?:sketch|चित्र|स्केच)|माइंड\s*मैप""").containsMatchIn(prompt)
+
+    private val genericImageTerms = setOf(
+        "image", "images", "photo", "photos", "picture", "pictures", "pic", "diagram", "diagrams", "figure",
+        "illustration", "sketch", "drawing", "draw", "graph", "plot", "chart", "notes", "mind", "map",
+        "labelled", "labeled", "educational", "study", "school", "class", "concept", "real", "structure",
+        "banao", "bana", "dikhaiye", "dikha", "bhejo", "chitra", "tasveer", "show", "find", "explain",
+        "human", "anatomy", "system", "parts", "structure", "science", "biology", "physics", "chemistry",
+        "lesson", "topic", "chapter", "example", "examples", "learn", "learning", "educational"
+    )
+
+    private fun imageTopicTokens(text: String): Set<String> = extractSignificantTopicTokens(text)
+        .filter { it !in genericImageTerms }
+        .map { if (it.startsWith("mitochondri")) "mitochondri" else it }
+        .toSet()
+
+    internal fun isRelevantStudyImageQuery(prompt: String, query: String): Boolean {
+        val wanted = imageTopicTokens(expandConceptQueryForImages(prompt).ifBlank { prompt })
+        val offered = imageTopicTokens(query)
+        if (wanted.isEmpty() || offered.isEmpty()) return false
+        return wanted.any { it in offered }
+    }
+
+    internal fun isRelevantStudyImage(query: String, image: GuruWebImage): Boolean {
+        val wanted = imageTopicTokens(expandConceptQueryForImages(query).ifBlank { query })
+        if (wanted.isEmpty()) return false
+        val url = runCatching { java.net.URLDecoder.decode(image.imageUrl + " " + image.sourceUrl, "UTF-8") }
+            .getOrDefault(image.imageUrl + " " + image.sourceUrl)
+        val offered = imageTopicTokens(image.title + " " + url.replace(Regex("""[_%+./-]"""), " "))
+        // A generic title/URL is not enough evidence to attach a possibly unrelated image.
+        return wanted.any { it in offered }
+    }
+
     /**
      * Strict gate deciding whether real educational web photos/diagrams should be fetched & attached.
      * Prevents spamming random web images on casual chat, general Q&A, math, coding, or news.
@@ -576,11 +620,13 @@ internal object GuruIntentRouter {
         val clean = prompt.trim()
         if (clean.isEmpty()) return false
         if (isWebImageNegated(clean)) return false
+        if (isGraphDrawRequest(clean) || isSketchNotesRequest(clean)) return false
         if (isExplicitShowRealImageRequest(clean)) return true
         if (isCasualConversation(clean)) return false
         if (pureArithmeticRegex.matches(clean)) return false
         if (isKnownVisualDiagramConcept(clean)) return true
-        if (aiImageTagQueries.isNotEmpty() && !nonVisualTopicRegex.containsMatchIn(clean)) {
+        if (!nonVisualTopicRegex.containsMatchIn(clean) &&
+            aiImageTagQueries.any { isRelevantStudyImageQuery(clean, it) }) {
             return true
         }
         return false
@@ -611,6 +657,7 @@ internal object GuruIntentRouter {
     fun shouldAutoWebSearch(prompt: String, hasAttachedDocument: Boolean, hasAttachedImage: Boolean): Boolean {
         val clean = prompt.trim()
         if (clean.length < 4) return false
+        if (isGraphDrawRequest(clean) || isSketchNotesRequest(clean)) return false
         if (hasAttachedDocument || hasAttachedImage) {
             return explicitWebCueRegex.containsMatchIn(clean)
         }
@@ -1177,7 +1224,8 @@ fun searchWebStudyImages(
     maxImages: Int = 4
 ): List<GuruWebImage> {
     val cleanQuery = query.trim().take(120)
-    if (cleanQuery.isBlank()) return emptyList()
+    if (cleanQuery.isBlank() || GuruIntentRouter.isGraphDrawRequest(cleanQuery) ||
+        GuruIntentRouter.isSketchNotesRequest(cleanQuery)) return emptyList()
 
     val collected = mutableListOf<GuruWebImage>()
     val seenUrls = HashSet<String>()
@@ -1185,7 +1233,7 @@ fun searchWebStudyImages(
         for (img in items) {
             if (collected.size >= maxImages) return
             val url = img.imageUrl.trim()
-            if (isSupportedRasterImageUrl(url) && seenUrls.add(url)) {
+            if (isSupportedRasterImageUrl(url) && GuruIntentRouter.isRelevantStudyImage(cleanQuery, img) && seenUrls.add(url)) {
                 collected.add(img)
             }
         }

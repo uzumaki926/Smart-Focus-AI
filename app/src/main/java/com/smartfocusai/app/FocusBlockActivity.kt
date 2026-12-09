@@ -244,8 +244,8 @@ private fun FocusBlockScreen(
 
     val appLabel = remember(blockedPackage, isPreview) {
         when {
-            isPreview -> "Example Distracting App"
-            blockedPackage.isBlank() -> "Distracting App"
+            isPreview -> "Focus session"
+            blockedPackage.isBlank() -> "Focus session"
             else -> try {
                 val info = context.packageManager.getApplicationInfo(blockedPackage, 0)
                 context.packageManager.getApplicationLabel(info).toString()
@@ -285,8 +285,7 @@ private fun FocusBlockScreen(
     val displayedRemainingSec = if (isPreview) 18 * 60 + 42 else snapshot.remainingSeconds
     val displayedPlannedSec = if (isPreview) 25 * 60 else snapshot.plannedSeconds.coerceAtLeast(1)
     val displayedLabel = if (isPreview) "Deep Study" else snapshot.label
-    val displayedAttempts = if (isPreview) 3 else maxOf(snapshot.sessionBlockedAttempts, attemptHint)
-    val displayedMode = if (isPreview) FocusBlockMode.ALLOWLIST_SLOTS else snapshot.blockMode
+    val displayedMode = FocusBlockMode.ALLOWLIST_SLOTS
     val displayedStrict = !isPreview && snapshot.strictMode
 
     val rawProgress = (displayedRemainingSec.toFloat() / displayedPlannedSec.toFloat()).coerceIn(0f, 1f)
@@ -323,11 +322,7 @@ private fun FocusBlockScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             StatusBadgePill(
-                label = when {
-                    isPreview -> "SHIELD PREVIEW"
-                    displayedMode == FocusBlockMode.DEEP_LOCK -> "DEEP LOCK ACTIVE"
-                    else -> "APP SHIELD ACTIVE"
-                },
+                label = if (isPreview) "FOCUS LOCK PREVIEW" else "FOCUS LOCK ACTIVE",
                 dotColor = if (displayedMode == FocusBlockMode.DEEP_LOCK) FocusPalette.Violet else FocusPalette.Emerald
             )
 
@@ -372,7 +367,7 @@ private fun FocusBlockScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Lock,
-                        contentDescription = "Blocked",
+                        contentDescription = "Focus lock",
                         tint = FocusPalette.Ink,
                         modifier = Modifier.size(16.dp)
                     )
@@ -384,7 +379,7 @@ private fun FocusBlockScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "$appLabel is paused",
+                    text = "Focus session active",
                     color = FocusPalette.TextPrimary,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -508,42 +503,12 @@ private fun FocusBlockScreen(
 
                     HorizontalDivider(color = FocusPalette.Border)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = "SHIELDED THIS SESSION",
-                                color = FocusPalette.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.6.sp
-                            )
-                            Text(
-                                text = "$displayedAttempts ${if (displayedAttempts == 1) "time" else "times"}",
-                                color = FocusPalette.Emerald,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "SESSION MODE",
-                                color = FocusPalette.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.6.sp
-                            )
-                            Text(
-                                text = displayedMode.title + if (displayedStrict) " · Strict" else "",
-                                color = FocusPalette.Violet,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    Text(
+                        text = if (displayedStrict) "Strict mode: pause is unavailable" else "Optional focus overlay",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
 
                     Text(
                         text = "“$quote”",
@@ -562,7 +527,7 @@ private fun FocusBlockScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "ESSENTIALS · ALWAYS ALLOWED",
+                        text = "ESSENTIAL SHORTCUTS",
                         color = FocusPalette.TextMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -619,7 +584,7 @@ private fun FocusBlockScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "JUMP TO AN ALLOWED APP",
+                        text = "STUDY SHORTCUTS",
                         color = FocusPalette.TextMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,

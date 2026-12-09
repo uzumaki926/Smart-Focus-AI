@@ -1,8 +1,8 @@
-# Google Play Console — Data Safety, Accessibility & Policy Declaration Guide
+# Google Play Console — Data Safety & Policy Declaration Guide
 
 **App:** Smart Focus AI (`com.smartfocusai.app`)  
 **Target SDK:** API 35 (Android 15) · **Min SDK:** API 26 (Android 8.0)  
-**Prepared:** December 5, 2026
+**Prepared:** December 8, 2026
 
 > **Pre-Release Reminder:** Before submitting to Google Play Console, fill in your official **Developer Legal Name**, **Privacy Contact Email**, and **India DPDP Grievance Officer details** in `PRIVACY_POLICY.md`, `docs/privacy-policy.html`, and `OnboardingConsentScreens.kt` (`FullPrivacyPolicyDialog`), and enable **GitHub Pages** for `/docs` so the HTTPS privacy policy URL is live and publicly reachable.
 
@@ -45,31 +45,20 @@
 
 ### 2.2 Local-Only Data Types (NOT Collected/Shared Off-Device)
 Per Google Play's Data Safety definition, data processed **strictly locally on-device** and never sent off-device is **not** counted as "collected":
-- **Installed apps inventory** (`ACTION_MAIN` / `CATEGORY_LAUNCHER` `<queries>`) — local-only for allowlists & screen-time UI.
-- **App usage stats** (`PACKAGE_USAGE_STATS`) — local-only screen-time charts (auto-pruned at 90 days / max 270 entries) + local Focus Timer fallback watchdog.
-- **Focus timers, streaks, routines, PDFs, diagrams, OCR text, redacted AI flag log** — local-only inside sandboxed storage (`allowBackup="false"`).
+- **Installed apps inventory** (`ACTION_MAIN` / `CATEGORY_LAUNCHER` `<queries>`) — local-only for study-app shortcuts.
+- **Focus timers, streaks, routines, saved quiz mistakes, PDFs, diagrams, redacted AI flag log** — local-only inside sandboxed storage (`allowBackup="false"`).
 - **Encrypted API keys & OAuth tokens** — stored locally in `SecurePrefs` (Android Keystore AES-256-GCM; temporary `p0:` fallback only on rare OEM Keystore failure).
 
 ### 2.3 Optional User-Initiated Transmissions (Explain in Reviewer Notes)
-- **BYOK AI Prompts / Photos / Document Text:** Transmitted over HTTPS **only** when the user manually enters their own API key and taps Send (direct to Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Hugging Face, Pollinations, or custom HTTPS URL).
+- **BYOK AI Prompts / Photos / OCR or Document Text:** Transmitted over HTTPS **only** when the user manually enters their own API key and taps Send (direct to Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Hugging Face, Pollinations, or custom HTTPS URL).
 - **Optional Web/Media Search Queries:** Sent directly to Tavily (if user provides key), DuckDuckGo, Wikipedia (EN/HI), Wikimedia Commons, Openverse, or Google News RSS only when triggered.
 - **Optional Google Sign-In (`openid email profile drive.file presentations`):** Used strictly to save/restore the user's own study files & backups into their own Google Drive (`Smart Focus AI` folder) and generate study Slides.
 
 ---
 
-## 3. Accessibility Service API Declaration (`AppBlockerService`)
+## 3. Accessibility and Usage Access
 
-- **`isAccessibilityTool`:** **NOT set** (do **not** mark as an accessibility tool for disabilities).
-- **Core Functionality Explanation (Reviewer Text Template):**
-  > Smart Focus AI is a student study-timer and distraction-blocking app. Its core feature allows students to start a voluntary Focus Session and block distracting apps they select. `AppBlockerService` is requested **on-demand only** when the user taps **Start** on a Focus Timer (never at app launch), immediately after a standalone prominent disclosure dialog requiring affirmative consent. It is configured with `android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"` and `android:canRetrieveWindowContent="false"`, reading **only** the active foreground package name in memory during an active, unpaused Focus Session. It performs zero keylogging, never reads typed text/passwords/screen content, never captures screenshots, never sends data off-device, never blocks essential safe apps (Home, keyboard, Phone, SMS, Contacts, Emergency 112, Settings), and automatically turns itself off (`disableSelf()`) when the user swipes Smart Focus AI from Recents.
-- **Required YouTube Review Video Checklist (Unlisted, 1–2 min):**
-  1. Fresh launch showing **no** Accessibility prompt on startup (only Privacy Consent gate).
-  2. Opening the **Focus** tab, selecting a distracting app, tapping **Start Focus**.
-  3. Showing the **standalone Prominent Disclosure** explaining why Accessibility is needed and that zero window text is read, then tapping affirmative **Accept / Continue**.
-  4. Enabling Smart Focus AI in Android Accessibility Settings.
-  5. Opening the blocked app during the active timer → calm Focus Lock Shield appears.
-  6. Tapping **Pause** → overlay immediately disappears and app is accessible.
-  7. Swiping Smart Focus AI from Recents → showing Accessibility Service auto-disabled.
+This version does not register an Accessibility Service or request `PACKAGE_USAGE_STATS`. Verify the merged release manifest before submission. The optional Focus Lock overlay and Android screen pinning do not detect or block individual apps.
 
 ---
 
@@ -103,10 +92,9 @@ If publishing a shared production Google OAuth Client ID (instead of user-suppli
 
 | Permission | Play Console Declaration Needed? | Notes |
 |---|---|---|
-| `PACKAGE_USAGE_STATS` | App reviewer note | Dual on-device use: (1) Digital Wellbeing charts & (2) Focus Timer fallback watchdog. |
 | `SYSTEM_ALERT_WINDOW` | Optional review note | Focus Lock Shield & movable return pill during active unpaused sessions only. |
 | `SCHEDULE_EXACT_ALARM` | Android 14+ declaration | Study timer completion & user-scheduled per-task routine reminders. Falls back to `setAndAllowWhileIdle` if revoked. |
-| `FOREGROUND_SERVICE_SPECIAL_USE` | **Yes (Play Console FGS form)** | Describe user-visible active focus timer countdown & distraction shield watchdog; include subtype description matching `AndroidManifest.xml`. |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | **Yes (Play Console FGS form)** | Describe the user-visible active focus timer countdown; include subtype description matching `AndroidManifest.xml`. |
 | `QUERY_ALL_PACKAGES` | **NOT USED** | Uses narrow `<queries>` intents instead — clean Play compliance. |
 | `CAMERA` / `RECORD_AUDIO` | **NOT USED** | Uses system intents (`TakePicture` / Photo Picker / `RecognizerIntent`) — zero runtime camera/mic permission requested. |
 
@@ -118,6 +106,5 @@ If publishing a shared production Google OAuth Client ID (instead of user-suppli
 - [ ] Add direct **Privacy Contact Email** & **India DPDP Grievance Officer details** (with SLA ≤ 90 days).
 - [ ] Enable **GitHub Pages** serving `/docs` and verify `privacy-policy.html` loads over HTTPS with `200 OK`.
 - [ ] Confirm `CctBackendFactory` is absent from the release merged `AndroidManifest.xml`.
-- [ ] Record the Accessibility Service prominent-disclosure walkthrough video for Play Console.
 - [ ] Set target audience & age rating accurately (highlight India DPDP under-18 parental consent guidance for optional online BYOK AI / Google Sign-In).
 - [ ] Test **AI Tutor → `⋮` → Report / Flag AI reply** and **AI Tutor → ⚙️ Settings → Delete All Local Data** on a real Android 14/15 device.

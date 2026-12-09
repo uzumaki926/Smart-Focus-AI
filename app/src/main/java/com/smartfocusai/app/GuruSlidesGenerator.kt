@@ -100,15 +100,18 @@ object GuruSlidesGenerator {
     }
 
     fun createPptxFile(context: Context, deckTitle: String, markdownBody: String): Result<File> {
+        var partialFile: File? = null
         return try {
             val slides = buildSlideSpecs(deckTitle, markdownBody)
             val dir = File(context.applicationContext.filesDir, "guru_exports")
             if (!dir.exists()) dir.mkdirs()
-            val fileName = "${sanitizeExportFileName(deckTitle, "Study_Slides")}_${System.currentTimeMillis() % 100000}.pptx"
+            val fileName = "${sanitizeExportFileName(deckTitle, "Study_Slides")}_${java.util.UUID.randomUUID()}.pptx"
             val outFile = File(dir, fileName)
+            partialFile = outFile
             writePptxZip(outFile, slides)
             Result.success(outFile)
         } catch (e: Exception) {
+            partialFile?.let { runCatching { it.delete() } }
             Result.failure(Exception("Slides creation failed: ${e.message ?: "Unknown error"}"))
         }
     }

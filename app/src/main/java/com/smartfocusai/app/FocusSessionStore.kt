@@ -93,6 +93,7 @@ object FocusSessionStore {
     const val KEY_BLOCK_MODE = "focus_block_mode"
     const val KEY_STRICT_MODE = "focus_strict_mode"
     const val KEY_BLOCKING_ENABLED = "focus_blocking_enabled"
+    const val KEY_SCREEN_LOCK_ENABLED = "focus_screen_lock_enabled"
     const val KEY_SESSION_BLOCKED_APPS_COUNT = "focus_completed_last_blocked_count"
     const val KEY_SESSION_BLOCKED_ATTEMPTS = "focus_session_blocked_attempts"
     const val KEY_LAST_BLOCKED_PACKAGE = "focus_last_blocked_package"
@@ -231,7 +232,8 @@ object FocusSessionStore {
         blockMode: FocusBlockMode = FocusBlockMode.ALLOWLIST_SLOTS,
         strictMode: Boolean = false,
         blockingEnabled: Boolean = true,
-        blockedAppsCount: Int = 0
+        blockedAppsCount: Int = 0,
+        screenLockEnabled: Boolean = blockingEnabled
     ): FocusSessionSnapshot = startSession(
         prefs = prefs(context),
         legacyPrefs = legacyPrefs(context),
@@ -241,6 +243,7 @@ object FocusSessionStore {
         strictMode = strictMode,
         blockingEnabled = blockingEnabled,
         blockedAppsCount = blockedAppsCount,
+        screenLockEnabled = screenLockEnabled,
         nowWallMs = System.currentTimeMillis(),
         nowRealtimeMs = SystemClock.elapsedRealtime()
     )
@@ -254,6 +257,7 @@ object FocusSessionStore {
         strictMode: Boolean = false,
         blockingEnabled: Boolean = true,
         blockedAppsCount: Int = 0,
+        screenLockEnabled: Boolean = blockingEnabled,
         nowWallMs: Long,
         nowRealtimeMs: Long
     ): FocusSessionSnapshot = synchronized(lock) {
@@ -279,6 +283,7 @@ object FocusSessionStore {
             .putString(KEY_BLOCK_MODE, blockMode.name)
             .putBoolean(KEY_STRICT_MODE, strictMode)
             .putBoolean(KEY_BLOCKING_ENABLED, blockingEnabled)
+            .putBoolean(KEY_SCREEN_LOCK_ENABLED, screenLockEnabled)
             .putInt(KEY_SESSION_BLOCKED_APPS_COUNT, blockedAppsCount.coerceAtLeast(0))
             .putInt(KEY_SESSION_BLOCKED_ATTEMPTS, 0)
             .putBoolean(KEY_COMPLETED_BANNER_PENDING, false)
@@ -788,11 +793,7 @@ object FocusSessionStore {
         prefs(context).unregisterOnSharedPreferenceChangeListener(listener)
     }
 
-    /**
-     * Returns true only while a focus session is actively running with app blocking enabled
-     * (i.e., NOT paused and NOT Timer-Only) and has time remaining — matches [shouldBlockAppsNow]
-     * and the documented pause/resume privacy contract.
-     */
+    /** Screen lock is independent of the retired per-app blocking feature. */
     fun isFocusScreenLocked(context: Context): Boolean = isFocusScreenLocked(
         prefs = prefs(context),
         nowWallMs = System.currentTimeMillis(),
@@ -803,7 +804,12 @@ object FocusSessionStore {
         prefs: SharedPreferences,
         nowWallMs: Long,
         nowRealtimeMs: Long
-    ): Boolean = shouldBlockAppsNow(prefs, nowWallMs, nowRealtimeMs)
+    ): Boolean {
+        if (!prefs.getBoolean(KEY_SESSION_ACTIVE, false) || prefs.getBoolean(KEY_SESSION_PAUSED, false)) return false
+        // Older installations have no separate screen-lock key; preserve their prior behavior.
+        val enabled = prefs.getBoolean(KEY_SCREEN_LOCK_ENABLED, prefs.getBoolean(KEY_BLOCKING_ENABLED, true))
+        return enabled && computeRemainingMs(prefs, nowWallMs, nowRealtimeMs) > 0L
+    }
 
     fun enableBlockingForActiveSession(context: Context, blockedAppsCount: Int = 0) {
         val p = prefs(context)
