@@ -511,7 +511,7 @@ internal fun AssistantMessageBubble(
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.28f)),
                         modifier = Modifier.clickable {
-                            onQuickFollowUp("Iska best one-shot study video link do aur batao kis platform par available hai.")
+                                    onQuickFollowUp("Find the best one-shot study video link for this and tell me which platform it is on.")
                         }
                     ) {
                         Row(
@@ -529,7 +529,7 @@ internal fun AssistantMessageBubble(
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.28f)),
                     modifier = Modifier.clickable {
-                        onQuickFollowUp("Is previous answer ke visual sketch notes banao, with short headings and key points.")
+                        onQuickFollowUp("Turn the previous answer into visual sketch notes with short headings and key points.")
                     }
                 ) {
                     Text("Sketch Notes", color = FocusPalette.Violet, fontSize = 10.5.sp,
@@ -540,7 +540,7 @@ internal fun AssistantMessageBubble(
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, FocusPalette.Coral.copy(alpha = 0.28f)),
                     modifier = Modifier.clickable {
-                        onQuickFollowUp("Isi topic ko aur detail aur examples ke saath deep dive mein samjhao.")
+                        onQuickFollowUp("Explain this topic in a deep dive with more detail and examples.")
                     }
                 ) {
                     Text(
@@ -556,7 +556,7 @@ internal fun AssistantMessageBubble(
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, FocusPalette.Border),
                     modifier = Modifier.clickable {
-                        onQuickFollowUp("Isko bahut simple language aur short bullet points mein samjhao.")
+                        onQuickFollowUp("Explain this in very simple language with short bullet points.")
                     }
                 ) {
                     Text(

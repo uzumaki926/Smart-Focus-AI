@@ -152,7 +152,7 @@ internal object AiAutoModelRouter {
     )
 
     internal val VISION_PROVIDER_FALLBACK_ORDER = listOf(
-        "gemini", "openrouter", "mistral", "openai", "cloudflare", "groq", "zai", "cerebras"
+        "gemini", "openrouter", "mistral", "openai", "cloudflare", "groq", "cerebras"
     )
 
     private val providerLiveCacheLock = Any()
@@ -187,7 +187,7 @@ internal object AiAutoModelRouter {
     fun formatModelDisplayLabel(providerId: String, configuredModel: String?): String {
         if (isAutoModelSelection(providerId, configuredModel)) {
             return when (providerId) {
-                "openrouter" -> "Auto (Best Free)"
+                "openrouter" -> "Auto (Best)"
                 else -> "Auto (Smart)"
             }
         }
@@ -201,13 +201,13 @@ internal object AiAutoModelRouter {
     }
 
     fun autoModeDescription(providerId: String): String = when (providerId) {
-        "openrouter" -> "Live :free models se Photo/OCR (Nemotron 3.5 Super VL / Gemma 4), Long Docs aur Chat ke liye best active free model auto-select & retry hoga."
-        "gemini" -> "Live free-tier Gemini models (4-hydrogen, 3.8-flash, 3.6-flash, 3.5-flash-lite, 3.1-flash-lite, 2.5-flash-lite) se Chat, HD Photo & PDFs ke liye auto-select & backup."
-        "cloudflare" -> "10K free Neurons/day: Photo/Docs ke liye Llama 4 Scout / Qwen 3.8 Vision aur Chat ke liye fast models auto-select honge."
-        "groq" -> "Live active Groq models (Llama 3.3 70B, Qwen 3.8 27B Vision, GPT-OSS 120B/20B, Llama 3.1 8B) se best model auto-select hoga."
-        "mistral" -> "Active Mistral aliases (Small 4, Large 4, Medium, Ministral 14B/8B/3B) se Chat, Vision & long Docs auto-select honge."
-        "openai" -> "Active OpenAI models (GPT-6 Luna, 6.1 Terra, 6.2 Sol, 5.4 Mini, 4.1 Mini, 4o Mini) me auto-select & fallback."
-        "cerebras" -> "Ultra-fast GPT-OSS 120B (Chat/Docs) aur Qwen 3.8 27B (Vision + Chat) auto-select & backup."
+        "openrouter" -> "Auto-selects and retries the best active model for photo/OCR, long documents and chat."
+        "gemini" -> "Auto-selects the best active Gemini model for chat, HD photos and PDFs, with automatic backup."
+        "cloudflare" -> "Auto-selects fast models for photos and documents, plus vision-capable models for chat."
+        "groq" -> "Auto-selects the best active Groq model for each message."
+        "mistral" -> "Auto-selects active Mistral models for chat, vision and long documents."
+        "openai" -> "Auto-selects active OpenAI models for each message, with automatic fallback."
+        "cerebras" -> "Auto-selects fast chat and vision models with automatic backup."
         else -> "Automatically selects the best available model for each message."
     }
 
@@ -647,11 +647,6 @@ internal object AiAutoModelRouter {
         "cerebras" -> when (taskKind) {
             AiTaskKind.VISION -> listOf("qwen-3.8-27b")
             else -> listOf("gpt-oss-120b", "qwen-3.8-27b")
-        }
-        "zai" -> when (taskKind) {
-            // GLM-4.6V-Flash is Z.AI's free vision model; text flash models handle the rest.
-            AiTaskKind.VISION -> listOf("glm-4.6v-flash")
-            else -> listOf("glm-4.7-flash", "glm-4.5-flash")
         }
         else -> emptyList()
     }

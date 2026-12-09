@@ -921,32 +921,36 @@ fun SmartFocusApp(
                                     onAddTask = { dateKey ->
                                         val clean = taskText.trim()
                                         if (clean.isNotEmpty()) {
-                                            tasks.add(
-                                                RoutineTask(
-                                                    section = selectedSection,
-                                                    title = clean,
-                                                    done = false,
-                                                    timeLabel = taskTimeLabel.trim(),
-                                                    durationMinutes = taskDurationMin,
-                                                    dateKey = dateKey
-                                                )
+                                            val canRemind = RoutineTaskAlarmReceiver.parseTaskStartTime(taskTimeLabel.trim()) != null
+                                            val newTask = RoutineTask(
+                                                section = selectedSection,
+                                                title = clean,
+                                                done = false,
+                                                timeLabel = taskTimeLabel.trim(),
+                                                durationMinutes = taskDurationMin,
+                                                reminderEnabled = canRemind,
+                                                dateKey = dateKey
                                             )
+                                            val scheduled = canRemind && RoutineTaskAlarmReceiver.scheduleTaskReminder(context, newTask)
+                                            tasks.add(if (canRemind && !scheduled) newTask.copy(reminderEnabled = false) else newTask)
                                             persistRoutineTasks(prefs, tasks)
                                             taskText = ""
                                             taskTimeLabel = ""
                                         }
                                     },
                                     onAddTemplateTask = { sec, title, timeStr, dur, dateKey ->
-                                        tasks.add(
-                                            RoutineTask(
-                                                section = sec,
-                                                title = title,
-                                                done = false,
-                                                timeLabel = timeStr,
-                                                durationMinutes = dur,
-                                                dateKey = dateKey
-                                            )
+                                        val canRemind = RoutineTaskAlarmReceiver.parseTaskStartTime(timeStr) != null
+                                        val newTask = RoutineTask(
+                                            section = sec,
+                                            title = title,
+                                            done = false,
+                                            timeLabel = timeStr,
+                                            durationMinutes = dur,
+                                            reminderEnabled = canRemind,
+                                            dateKey = dateKey
                                         )
+                                        val scheduled = canRemind && RoutineTaskAlarmReceiver.scheduleTaskReminder(context, newTask)
+                                        tasks.add(if (canRemind && !scheduled) newTask.copy(reminderEnabled = false) else newTask)
                                         persistRoutineTasks(prefs, tasks)
                                     },
                                     onAddTaskWithReminder = { sec, title, timeStr, dur, wantReminder, dateKey ->

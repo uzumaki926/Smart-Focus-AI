@@ -459,7 +459,7 @@ internal fun InteractiveStudyDeckDialog(
                     if (activeTab == "cards") {
                         if (cards.isEmpty()) {
                             EmptyDeckNotice(
-                                message = "Is reply me structured key points ya terms nahi mile. AI se 1 tap me practice MCQs + Flashcards banwa lein!",
+                                message = "No structured key points or terms were found in this reply. Ask the AI for practice MCQs + Flashcards in one tap!",
                                 buttonLabel = "Generate 5 MCQs & Cards",
                                 onAction = {
                                     onDismiss()
@@ -486,7 +486,7 @@ internal fun InteractiveStudyDeckDialog(
                     } else {
                         if (mcqs.isEmpty()) {
                             EmptyDeckNotice(
-                                message = "Is message me A/B/C/D quiz questions nahi hain. 1 tap me AI se is topic ka interactive 5-question quiz generate karein!",
+                                message = "This message has no A/B/C/D quiz questions. Generate an interactive 5-question quiz on this topic from the AI in one tap!",
                                 buttonLabel = "Generate 5-MCQ Quiz",
                                 onAction = {
                                     onDismiss()
@@ -736,7 +736,7 @@ private fun McqQuizBody(mcqs: List<GuruMcqItem>, onIncorrect: (Int, GuruMcqItem,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = if (score * 100 / gradableCount >= 80) "Zabardast revision!" else "Ek baar galat answers review karein.",
+                        text = if (score * 100 / gradableCount >= 80) "Great revision!" else "Review the answers you got wrong once.",
                         color = FocusPalette.TextSecondary,
                         fontSize = 11.5.sp
                     )

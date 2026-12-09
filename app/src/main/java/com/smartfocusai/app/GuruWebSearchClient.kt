@@ -953,7 +953,7 @@ fun searchStudyVideos(
                 title = "Search “$topicQuery” on Khan Academy",
                 url = "https://www.khanacademy.org/search?page_search_query=$enc",
                 platform = "Khan Academy",
-                channelOrHost = "Free Concept Videos",
+                channelOrHost = "Concept Videos",
                 snippet = "Structured concept videos & practice exercises on Khan Academy.",
                 isSearchFallback = true
             )
@@ -1701,11 +1701,11 @@ private fun searchFreeWebComposite(
             GuruWebSearchResponse(
                 contextText = sb.toString().trim(),
                 sources = sources,
-                providerLabel = "Google + Wikipedia + DuckDuckGo (Free · No API Key)",
+                providerLabel = "Google + Wikipedia + DuckDuckGo (No API Key)",
                 images = images
             )
         )
     } catch (e: Exception) {
-        Result.failure(Exception(e.message ?: "Free web search failed."))
+        Result.failure(Exception(e.message ?: "Web search failed."))
     }
 }

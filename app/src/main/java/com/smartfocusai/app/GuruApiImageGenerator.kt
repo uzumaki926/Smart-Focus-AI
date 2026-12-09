@@ -182,8 +182,8 @@ internal object GuruApiImageGenerator {
         if (!hasAnyConnectedApiKey(dedicatedImageKey, dedicatedCfAccountId, savedKeys, savedChatCfAccountId)) {
             return Result.failure(
                 Exception(
-                    "Study diagram/graph banane ke liye Settings me apni API key add karein " +
-                        "(Cloudflare free FLUX / Hugging Face / Pollinations, ya Gemini / OpenAI / OpenRouter)."
+                    "Add your API key in Settings to create study diagrams and graphs " +
+                        "(Cloudflare FLUX / Hugging Face / Pollinations, or Gemini / OpenAI / OpenRouter)."
                 )
             )
         }
@@ -499,9 +499,9 @@ internal object GuruApiImageGenerator {
         if (errors.isEmpty()) {
             return Result.failure(
                 Exception(
-                    "Is diagram ke liye image-capable API key chahiye. " +
-                        "Settings me free Cloudflare FLUX / Hugging Face / Pollinations key " +
-                        "ya Gemini / OpenAI / OpenRouter key add karein."
+                    "This diagram needs an image-capable API key. " +
+                        "Add a Cloudflare FLUX / Hugging Face / Pollinations key " +
+                        "or a Gemini / OpenAI / OpenRouter key in Settings."
                 )
             )
         }
@@ -1043,7 +1043,7 @@ internal object GuruApiImageGenerator {
                 "google/gemini-3.1-flash-image"
             )
         }
-        var lastError = "No image generation model succeeded on OpenRouter (free accounts may need credits or a free Cloudflare/Hugging Face key)."
+        var lastError = "No image generation model succeeded on OpenRouter (accounts may need credits, or connect a Cloudflare/Hugging Face key)."
         for (modelId in candidates.take(4)) {
             if (isCancelled()) return Result.failure(Exception("Generation stopped."))
             var conn: HttpURLConnection? = null
@@ -1238,7 +1238,7 @@ internal object GuruApiImageGenerator {
                 if (code !in 200..299) {
                     lastError = when (code) {
                         401, 403 -> "Invalid Pollinations API key (HTTP $code)."
-                        402 -> "Pollinations free Pollen balance exhausted (HTTP 402)."
+                        402 -> "Pollinations balance exhausted (HTTP 402)."
                         429 -> "Pollinations rate limit reached (HTTP 429)."
                         else -> "Pollinations $label returned HTTP $code."
                     }

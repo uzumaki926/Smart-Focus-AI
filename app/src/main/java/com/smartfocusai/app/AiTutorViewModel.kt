@@ -171,11 +171,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val key = draftKeys[providerId]?.trim().orEmpty().ifEmpty { savedKeys[providerId]?.trim().orEmpty() }
         val cfAcc = draftCloudflareAccountId.trim().ifEmpty { savedCloudflareAccountId.trim() }
         if (providerId != "openrouter" && key.isBlank()) {
-            if (forceRefresh) setInfoNotice("Pehle is provider ki API key paste karein, phir live active models sync honge.")
+            if (forceRefresh) setInfoNotice("Paste this provider's API key first, then live active models will sync.")
             return
         }
         if (providerId == "cloudflare" && cfAcc.isBlank()) {
-            if (forceRefresh) setInfoNotice("Cloudflare Account ID bhi daalein live models sync karne ke liye.")
+            if (forceRefresh) setInfoNotice("Enter the Cloudflare Account ID too to sync live models.")
             return
         }
         refreshingModelsForProvider[providerId] = true
@@ -1363,7 +1363,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 webImages = resp.images
                 if (resp.sources.isEmpty() && resp.images.isEmpty() && vids.isEmpty()) {
                     webError = if (keyCopy.isBlank()) {
-                        "No instant summary found for this topic. Try broader terms, or add an optional free Tavily key in Settings for full web search."
+                        "No instant summary found for this topic. Try broader terms, or add an optional Tavily key in Settings for full web search."
                     } else {
                         "No results found. Try different search keywords."
                     }
@@ -1389,7 +1389,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     private fun withAiMemory(instruction: String): String {
         val mem = SmartFocusMemory.recall(appCtx)
         return if (mem.isEmpty()) instruction
-        else instruction + "\n\nKNOWN ABOUT THE USER (use naturally in your answer, never recite as a list):\n" + mem
+        else instruction + "\n\nKNOWN ABOUT THE USER (use naturally in your answer, never recite as a list). Follow the Language fact for the language you reply in, and the Explanation level fact for how deep/simple to make explanations:\n" + mem
     }
 
     fun sendMessage() {
@@ -1452,7 +1452,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 // Clearly non-study prompt: inform politely right away instead of sending the user to Settings
                 setErrorNotice(
                     preCheck.rejectionReason.ifBlank {
-                        "Sirf educational study diagrams, ray diagrams, flowcharts, timelines aur math graphs (≤720p) allow hain."
+                        "Only educational study diagrams, ray diagrams, flowcharts, timelines and math graphs (≤720p) are allowed."
                     }
                 )
                 return
@@ -1468,7 +1468,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 wantsImageGen = false
             } else {
                 setErrorNotice(
-                    "Study diagram banane ke liye Settings me API key add karein — Dedicated Image API Key (free Cloudflare FLUX / Hugging Face / Pollinations) ya Gemini / OpenAI / OpenRouter key."
+                    "Add an API key in Settings to create study diagrams — a Dedicated Image API Key (Cloudflare FLUX / Hugging Face / Pollinations) or a Gemini / OpenAI / OpenRouter key."
                 )
                 screen = "settings"
                 return
@@ -1487,9 +1487,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (!graphOnly && !isWholeChatPdf && !isPrevAnswerPdf && !wantsImageGen && !providerConnected) {
             setErrorNotice(
                 when {
-                    hasImages -> "Photo reading ke liye Settings me apni API key add karein (OpenRouter, Gemini, Groq, Z.AI, Cloudflare ya OpenAI)."
-                    !docText.isNullOrBlank() -> "Document reading ke liye Settings me apni API key add karein."
-                    else -> "API Key required — Settings me apni API key connect karein (OpenRouter, Gemini, Groq, Z.AI, Cloudflare ya OpenAI)."
+                    hasImages -> "Add your API key in Settings for photo reading (OpenRouter, Gemini, Groq, Cloudflare or OpenAI)."
+                    !docText.isNullOrBlank() -> "Add your API key in Settings for document reading."
+                    else -> "API key required — connect your key in Settings (OpenRouter, Gemini, Groq, Cloudflare or OpenAI)."
                 }
             )
             screen = "settings"
@@ -1905,7 +1905,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val isAutoPrimary = AiAutoModelRouter.isAutoModelSelection(primaryProviderId, configuredModel)
         if (isAutoPrimary && (primaryProviderId == "openrouter" || primaryProviderId == "groq")) {
             updateGenerationStage(chatId, cancelFlag, when (taskKind) {
-                AiTaskKind.VISION -> "$primaryName · finding best free vision model..."
+                AiTaskKind.VISION -> "$primaryName · finding best vision model..."
                 AiTaskKind.DOCUMENT -> "$primaryName · finding best doc reader..."
                 else -> "$primaryName · selecting best model..."
             })
@@ -2034,11 +2034,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             )
             if (res.isSuccess) {
                 var replyText = res.getOrThrow()
-                val isFreeTag = if (candidateModel.endsWith(":free")) " (free)" else ""
                 // If the fast upload was not legible, retry this same model once with a sharper
                 // image and OCR before switching models. This also works with a single candidate.
                 if (hasVisionInput && allowBinaryImages && AiAutoModelRouter.isLowResolutionRefusalReply(replyText)) {
-                    fallbackLowResReply = replyText to "Tip: Photo ke Crop icon se zaroori question zoom-crop karke bhejein."
+                    fallbackLowResReply = replyText to "Tip: Use the Crop icon on the photo to zoom and send only the question you need."
                     updateGenerationStage(chatId, cancelFlag, "$primaryName · retrying clearer photo...")
                     val ocr = loadOcrForFallback()
                     if (cancelFlag.get()) return Result.failure(Exception("Generation stopped."))
@@ -2062,17 +2061,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 val usedHybridTag = if (allowBinaryImages && hybridVisionOcrHint.isNotEmpty()) " + HD OCR" else ""
                 val notice = when {
                     fallbackLowResReply != null ->
-                        "Sharper Vision model se solve kiya: $shortName$isFreeTag$usedHybridTag."
+                        "Solved with a sharper vision model: $shortName$usedHybridTag."
                     resolution.replacedTextOnlyManualModel ->
-                        "Photo read via Auto Vision: $shortName$isFreeTag$usedHybridTag ($primaryName)."
+                        "Photo read via Auto Vision: $shortName$usedHybridTag ($primaryName)."
                     idx > 0 && taskKind == AiTaskKind.VISION ->
-                        "Auto Vision fallback: $shortName$isFreeTag$usedHybridTag."
+                        "Auto Vision fallback: $shortName$usedHybridTag."
                     idx > 0 ->
-                        "Primary model busy — switched to $shortName$isFreeTag."
+                        "Primary model busy — switched to $shortName."
                     resolution.isAuto && currentTurnHasImages ->
-                        "Auto Vision: $shortName$isFreeTag$usedHybridTag"
+                        "Auto Vision: $shortName$usedHybridTag"
                     resolution.isAuto && taskKind == AiTaskKind.DOCUMENT ->
-                        "Auto Doc Reader: $shortName$isFreeTag"
+                        "Auto Doc Reader: $shortName"
                     else -> null
                 }
                 return Result.success(replyText to notice)
@@ -2128,7 +2127,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         val bReply = attempt.getOrThrow()
                         if (AiAutoModelRouter.isLowResolutionRefusalReply(bReply)) {
                             if (fallbackLowResReply == null) {
-                                fallbackLowResReply = bReply to "Tip: Photo ke Crop icon se sirf zaroori question crop karke bhejein."
+                                fallbackLowResReply = bReply to "Tip: Crop the photo to only the question you need so the AI gets a sharp image."
                             }
                             continue
                         }
@@ -2175,9 +2174,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         val reason = if (!AiAutoModelRouter.isProviderVisionCapable(primaryProviderId)) {
                             "$primaryName text-only hai"
                         } else {
-                            "vision model busy tha"
+                            "vision model was busy"
                         }
-                        val notice = "Photo offline OCR se read karke $tShort se solve kiya ($reason)."
+                        val notice = "Photo read via offline OCR and solved with $tShort ($reason)."
                         return Result.success(attempt.getOrThrow() to notice)
                     }
                     val tErr = attempt.exceptionOrNull()?.message.orEmpty()
@@ -2215,8 +2214,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     if (AiAutoModelRouter.isAuthOrKeyError(tErr)) break
                 }
             } else if (lastError.isBlank()) {
-                lastError = "Is provider me live vision model available nahi hai aur photo me clear text detect nahi hua. " +
-                    "Sharp close-up photo bhejein ya OpenRouter / Gemini key (Auto mode) connect karein."
+                lastError = "No live vision model is available for this provider and clear text was not detected in the photo. " +
+                    "Send a sharp close-up photo, or connect an OpenRouter / Gemini key (Auto mode)."
             }
         }
 
@@ -2235,7 +2234,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
             val nextKey = nextProvider?.let { savedKeys[it.id].orEmpty() }.orEmpty()
             if (nextProvider != null && nextKey.isNotBlank()) {
-                val switchNote = "$primaryName ki API key limit khatam — apne aap ${nextProvider.name} par switch ho raha hai."
+                val switchNote = "$primaryName API key limit reached — switching to ${nextProvider.name} automatically."
                 updateGenerationStage(chatId, cancelFlag, switchNote)
                 if (currentChatId == chatId && screen == "chat") setInfoNotice(switchNote)
                 val retry = executeSmartApiRequest(
@@ -2256,8 +2255,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 )
                 if (retry.isSuccess) {
                     val (reply, notice) = retry.getOrThrow()
-                    val combined = if (notice.isNullOrBlank()) "${nextProvider.name} se jawab mila (limit failover)."
-                        else "$notice · ${nextProvider.name} se jawab mila (limit failover)."
+                    val combined = if (notice.isNullOrBlank()) "Got a reply from ${nextProvider.name} (limit failover)."
+                        else "$notice · Got a reply from ${nextProvider.name} (limit failover)."
                     return Result.success(reply to combined)
                 }
                 // The deeper call already attempted further providers — surface its result as-is.
@@ -2266,7 +2265,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val finalMsg = when {
-            primaryHadAuthError -> "$lastError (Settings me $primaryName API key verify karein.)"
+            primaryHadAuthError -> "$lastError (Verify your $primaryName API key in Settings.)"
             lastError.isNotBlank() -> lastError
             else -> "Could not get a response from $primaryName."
         }
@@ -2297,8 +2296,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val equations = MathExprParser.extractEquationsWithHistory(question, history)
         if (equations.isEmpty()) {
             return GuruChatMessage(
-                text = "Graph banane ke liye equation bhejiye, jaise `y = x^2` aur `y = 2x + 1`. " +
-                    "Agar pichhle question ka graph chahiye, uski equation bhi bata dein.",
+                text = "Send the equation for the graph, for example `y = x^2` and `y = 2x + 1`. " +
+                    "If you want a graph of the previous question, please also share its equation.",
                 isUser = false
             )
         }
@@ -2310,10 +2309,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 rendered?.path?.let { runCatching { File(it).delete() } }
                 null
             } else rendered
-        } ?: return GuruChatMessage(text = "In equations ka graph nahi bana. Equations dobara check karke bhejiye.", isUser = false)
+        } ?: return GuruChatMessage(text = "A graph could not be created for these equations. Please check the equations and send them again.", isUser = false)
         return GuruChatMessage(
             text = "**Graph**\n\n${graph.summaryMarkdown}\n\n" +
-                "Har equation ka rang alag hai. Strict inequalities ki boundary dashed hoti hai.",
+                "Each equation has a different color. Boundaries of strict inequalities are drawn dashed.",
             isUser = false,
             imagePath = graph.path,
             imageMimeType = "image/png",

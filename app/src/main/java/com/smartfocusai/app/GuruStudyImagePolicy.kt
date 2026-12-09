@@ -290,7 +290,7 @@ internal object GuruStudyImagePolicy {
                 subject = "Study",
                 cleanTopic = topic,
                 title = "Study Diagram",
-                rejectionReason = "Kripya koi study topic, diagram ya maths equation likhein."
+                rejectionReason = "Please type a study topic, diagram, or maths equation."
             )
         }
 
@@ -313,7 +313,7 @@ internal object GuruStudyImagePolicy {
                 subject = "Non-Study",
                 cleanTopic = topic,
                 title = toTitleCase(topic),
-                rejectionReason = "Yeh padhai-likhai (academic/study) ka topic nahi lag raha hai."
+                rejectionReason = "This does not look like an academic/study topic."
             )
         }
         // Even if prompt says "diagram of anime girl" or "wallpaper of solar system", block obvious wallpaper/nsfw/logo/entertainment
@@ -325,7 +325,7 @@ internal object GuruStudyImagePolicy {
                 subject = "Non-Study",
                 cleanTopic = topic,
                 title = toTitleCase(topic),
-                rejectionReason = "Wallpapers, entertainment, gaming logos, cars, celebrities ya personal/casual photos allowed nahi hain."
+                rejectionReason = "Wallpapers, entertainment, gaming logos, cars, celebrities, and personal/casual photos are not allowed."
             )
         }
 
@@ -415,19 +415,19 @@ internal object GuruStudyImagePolicy {
             subject = "General Studies",
             cleanTopic = topic,
             title = toTitleCase(topic),
-            rejectionReason = "Yeh clear study/subject topic nahi laga. Kripya subject ya diagram ka naam saaf likhein (jaise: 'stomata diagram', 'concave mirror ray diagram', 'y = x^2 - 4x + 3 graph')."
+            rejectionReason = "This did not read as a clear study/subject topic. Please write the subject or diagram name clearly (e.g. 'stomata diagram', 'concave mirror ray diagram', 'y = x^2 - 4x + 3 graph')."
         )
     }
 
     fun buildRejectionMessage(rawPrompt: String, customReason: String = ""): String {
         val reasonLine = customReason.trim().takeIf { it.isNotEmpty() }
-            ?: "Yeh topic padhai-likhai (study/academic) category me nahi aata."
+            ?: "This topic does not belong to the study/academic category."
         return buildString {
             appendLine("**Only Study Diagrams & Graphs Allowed**")
             appendLine()
             appendLine(reasonLine)
             appendLine()
-            appendLine("Smart Focus AI me image generation sirf **padhai-likhai (≤720p textbook diagrams & graphs)** ke liye set hai:")
+            appendLine("Image generation in Smart Focus AI is set for **study/academic use only (≤720p textbook diagrams & graphs)**:")
             appendLine("- **Biology:** Stomata, Plant/Animal Cell, Human Heart, Nephron, Neuron, Flower, Leaf, DNA")
             appendLine("- **Physics:** Ray diagrams (concave/convex mirror & lens, prism, glass slab), Electric Circuits, Motor, Generator")
             appendLine("- **Chemistry:** Atomic Structure, Benzene, Electrolysis, Titration, Distillation, Reaction Energy Graph")
@@ -850,7 +850,7 @@ Keep all text concise and 100% scientifically/mathematically accurate.
                 needsLabels = false,
                 parts = emptyList(),
                 visualPrompt = "",
-                rejectionReason = reason.ifBlank { "Yeh padhai-likhai (study/academic) ka topic nahi hai." }
+                rejectionReason = reason.ifBlank { "This is not a study/academic topic." }
             )
         }
 

@@ -146,7 +146,7 @@ internal fun AccessibilityIntroView(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Timer shuru karne ke liye Accessibility Shield ON karein. App ko Recents se hatane par ye permission apne-aap OFF ho jaati hai.",
+                                text = "Turn ON the Accessibility Shield to start the timer. Removing the app from Recents turns this permission off automatically.",
                                 color = FocusPalette.TextSecondary,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp
@@ -901,7 +901,7 @@ internal fun AccessibilityPrivacyView(
             accent = FocusPalette.Violet,
             bullets = listOf(
                 "AI Tutor is strictly bring-your-own-key (BYOK) — zero hidden keyless relay servers, completely separate from App Shield.",
-                "Only prompts, images, or documents you explicitly send go over HTTPS directly to the provider you connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint).",
+                "Only prompts, images, or documents you explicitly send go over HTTPS directly to the provider you connect (Google Gemini, OpenRouter, Groq, Cloudflare Workers AI, OpenAI, or your custom HTTPS endpoint).",
                 "Image generation is restricted to ≤720p study-only diagrams & math graphs (16 NCERT diagrams & exact math graphs render locally; custom AI diagrams optionally use Cloudflare, Hugging Face, Gemini, OpenRouter, or Pollinations).",
                 "Optional Web/Media Search sends only your query to Tavily (if connected), DuckDuckGo, Wikipedia (EN/HI), Wikimedia Commons, Openverse, or Google News RSS. Every AI reply has a ⋮ → Report / Flag option."
             )

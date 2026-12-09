@@ -301,7 +301,7 @@ internal fun DailyRoutinePage(
     var viewFilter by remember { mutableStateOf("All") }
     var statusFilter by remember { mutableStateOf("All") } // "All" | "Active" | "Done"
     var showAddDialog by remember { mutableStateOf(false) }
-    var addDialogReminder by remember { mutableStateOf(false) }
+    var addDialogReminder by remember { mutableStateOf(true) }
     var addDialogDateKey by remember { mutableStateOf("") }
     var editReminder by remember { mutableStateOf(false) }
     val routineContext = LocalContext.current
@@ -522,7 +522,7 @@ internal fun DailyRoutinePage(
                     border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
                 ) {
                     Text(
-                        text = "Aaj par jayein",
+                        text = "Go to Today",
                         color = accent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -1846,7 +1846,7 @@ internal fun DailyRoutinePage(
                 onSectionChange(sec)
             },
             onDismiss = {
-                addDialogReminder = false
+                addDialogReminder = true
                 showAddDialog = false
             },
             onConfirm = {

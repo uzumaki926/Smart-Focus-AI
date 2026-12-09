@@ -523,7 +523,7 @@ fun AiTutorPage(
             pendingCameraFilePath = null
             Toast.makeText(
                 context,
-                "Camera open nahi ho paya: ${e.message ?: "No camera app found"}",
+                "Camera could not be opened: ${e.message ?: "No camera app found"}",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -1075,7 +1075,16 @@ fun AiTutorPage(
                                         }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .clickable {
+                                                    expandAllProviders = false
+                                                    vm.clearStatusNotice()
+                                                    vm.tavilyStatusMessage = ""
+                                                    vm.screen = "settings"
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
                                         ) {
                                             Box(
                                                 modifier = Modifier
@@ -1272,154 +1281,7 @@ fun AiTutorPage(
                         }
                     }
 
-                    // 2) Genspark-style "Choose Your AI" Multi-AI Selector Card
-                    item {
-                        val hasImgKey = vm.hasAnyImageGenApiKey()
-                        Surface(
-                            color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (availableProviders.isNotEmpty()) FocusPalette.Emerald.copy(alpha = 0.36f) else FocusPalette.Amber.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                (if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber).copy(alpha = 0.08f),
-                                                FocusPalette.Surface
-                                            )
-                                        )
-                                    )
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.Key,
-                                        contentDescription = null,
-                                        tint = if (availableProviders.isNotEmpty()) FocusPalette.Emerald else FocusPalette.Amber,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (availableProviders.isNotEmpty()) {
-                                                "Your API Key AI (${availableProviders.size} Connected)"
-                                            } else {
-                                                "Connect Your API Key to Start"
-                                            },
-                                            color = FocusPalette.TextPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = "100% API-key powered · Chat, Image Gen, Photo & Docs reading",
-                                            color = FocusPalette.TextMuted,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    // Show ONLY user-connected API key providers
-                                    availableProviders.forEach { provider ->
-                                        val isActiveApi = activeProvider.id == provider.id
-                                        Surface(
-                                            color = if (isActiveApi) (if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink) else FocusPalette.Card,
-                                            shape = RoundedCornerShape(99.dp),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isActiveApi) (if (FocusPalette.isDarkMode) FocusPalette.Marigold else FocusPalette.Ink) else FocusPalette.Border
-                                            ),
-                                            modifier = Modifier.clickable {
-                                                vm.selectApiProviderFromChatBar(provider.id)
-                                            }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                if (isActiveApi) {
-                                                    Icon(Icons.Default.Check, null, tint = FocusPalette.Marigold, modifier = Modifier.size(13.dp))
-                                                } else {
-                                                    Box(Modifier.size(6.dp).background(FocusPalette.Emerald, CircleShape))
-                                                }
-                                                Text(
-                                                    text = provider.name.substringBefore(" ("),
-                                                    color = if (isActiveApi) Color.White else FocusPalette.TextPrimary,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Manage / Add API Keys pill
-                                    Surface(
-                                        color = if (availableProviders.isEmpty()) FocusPalette.Coral else FocusPalette.Card,
-                                        shape = RoundedCornerShape(99.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (availableProviders.isEmpty()) FocusPalette.Coral else FocusPalette.Border
-                                        ),
-                                        modifier = Modifier.clickable {
-                                            expandAllProviders = true
-                                            vm.clearStatusNotice()
-                                            vm.screen = "settings"
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Key,
-                                                null,
-                                                tint = if (availableProviders.isEmpty()) Color.White else FocusPalette.Coral,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = if (availableProviders.isEmpty()) "+ Add API Key" else "Manage Keys",
-                                                color = if (availableProviders.isEmpty()) Color.White else FocusPalette.TextPrimary,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val selectorFootNote = if (availableProviders.isNotEmpty()) {
-                                    val imgSuffix = if (hasImgKey) "Image Gen ready." else "Add an Image API key in Settings for AI image generation."
-                                    "Active: ${activeProvider.name} (encrypted on device) — Auto model routing for chat, photo & PDF/DOCX reading. $imgSuffix"
-                                } else {
-                                    "Add a free API key in Settings (OpenRouter, Gemini, Groq, Z.AI, Cloudflare or OpenAI) to use AI Chat, Image Generation, Photo Reading & Docs Reading."
-                                }
-                                Text(
-                                    text = selectorFootNote,
-                                    color = FocusPalette.TextMuted,
-                                    fontSize = 10.5.sp,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
-                    }
-
-                    // 4) Core Workspace 2x2 Editorial Grid + Dedicated Connectors Card
+                    // 2) Core Workspace 2x2 Editorial Grid + Dedicated Connectors Card
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -1442,7 +1304,7 @@ fun AiTutorPage(
                                 )
                                 TutorFeatureCard(
                                     title = "Web & Video Search",
-                                    subtitle = if (vm.savedTavilyKey.isNotBlank()) "Tavily + live videos" else "Free · no key needed",
+                                    subtitle = if (vm.savedTavilyKey.isNotBlank()) "Tavily + live videos" else "No key needed",
                                     icon = Icons.Default.Search,
                                     gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
                                     borderColor = FocusPalette.Border,
@@ -1744,7 +1606,7 @@ fun AiTutorPage(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         StatusBadgePill(
-                                            label = "Free Google + Wiki + DDG · Active",
+                                            label = "Google + Wiki + DDG · Active",
                                             dotColor = FocusPalette.Emerald
                                         )
                                         Text(
@@ -2063,7 +1925,7 @@ fun AiTutorPage(
                         },
                         text = {
                             Text(
-                                text = "Web search will switch back to free DuckDuckGo Instant Answers.",
+                                text = "Web search will switch back to DuckDuckGo Instant Answers.",
                                 color = FocusPalette.TextSecondary,
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp
@@ -2139,7 +2001,7 @@ fun AiTutorPage(
                                     )
                                 }
                                 Text(
-                                    text = "Smart Focus AI uses only your personal encrypted API keys (Auto model selection enabled by default). Connect any provider below for Chat Answers, AI Image Generation, Photo Reading, and Document/PDF Reading.\nचैट, इमेज जनरेशन, फोटो रीडिंग और PDF/डॉक्यूमेंट्स के लिए अपनी API Key जोड़ें।",
+                                     text = "Smart Focus AI uses only your personal encrypted API keys (Auto model selection enabled by default). Connect any provider below for Chat Answers, AI Image Generation, Photo Reading, and Document/PDF Reading.",
                                     color = FocusPalette.TextSecondary,
                                     fontSize = 11.2.sp,
                                     lineHeight = 16.sp
@@ -2509,7 +2371,7 @@ fun AiTutorPage(
                                                 colors = tutorTextFieldColors()
                                             )
                                             Text(
-                                                text = "Free tier: 10,000 Neurons/day · Create token with Account → Workers AI → Read.",
+                                                text = "10,000 Neurons/day · Create token with Account → Workers AI → Read.",
                                                 color = FocusPalette.TextMuted,
                                                 fontSize = 10.8.sp
                                             )
@@ -2650,7 +2512,7 @@ fun AiTutorPage(
                                                         )
                                                         Text(
                                                             text = if (isAutoSelected) {
-                                                                if (provider.id == "openrouter") "Auto Free · ON" else "Auto · ON"
+                                                                if (provider.id == "openrouter") "Auto · ON" else "Auto · ON"
                                                             } else {
                                                                 "Switch to Auto"
                                                             },
@@ -2749,7 +2611,7 @@ fun AiTutorPage(
                                                     ) {
                                                         Text(
                                                             text = if (provider.id == "openrouter" || provider.id == "gemini" || provider.id == "groq" || provider.id == "cerebras" || provider.id == "cloudflare") {
-                                                                "★ Auto (Best Free)"
+                                                                "★ Auto (Best)"
                                                             } else {
                                                                 "★ Auto"
                                                             },
@@ -2767,7 +2629,6 @@ fun AiTutorPage(
                                                     val chipLabel = buildString {
                                                         append(shortLabel)
                                                         if (isVision) append(" · vision")
-                                                        if (preset.endsWith(":free")) append(" · free")
                                                     }
                                                     Surface(
                                                         color = if (isSel) accent.copy(alpha = 0.16f) else FocusPalette.CardSoft,
@@ -2979,7 +2840,7 @@ fun AiTutorPage(
 
                                 if (imgCardExpanded) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
-                                        text = "Generate clean ≤720p study-only textbook diagrams with labeled parts & pointer lines, exact physics ray diagrams, and math equation graphs strictly via your API key. Saved Gemini, OpenAI, OpenRouter, or Cloudflare chat keys already work automatically — or paste a free dedicated key below (hf_ Hugging Face, sk_ Pollinations, or Cloudflare Workers AI token).",
+                                        text = "Generate clean ≤720p study-only textbook diagrams with labeled parts & pointer lines, exact physics ray diagrams, and math equation graphs strictly via your API key. Saved Gemini, OpenAI, OpenRouter, or Cloudflare chat keys already work automatically — or paste a dedicated key below (hf_ Hugging Face, sk_ Pollinations, or Cloudflare Workers AI token).",
                                         color = FocusPalette.TextSecondary,
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp
@@ -3181,7 +3042,7 @@ fun AiTutorPage(
 
                                 if (tavilyExpanded) Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                                 Text(
-                                    text = "Free tier gives 1,000 live web searches/month. Without a key, Smart Focus AI automatically uses DuckDuckGo Instant Answers.",
+                                    text = "A Tavily key gives 1,000 live web searches/month. Without a key, Smart Focus AI automatically uses DuckDuckGo Instant Answers.",
                                     color = FocusPalette.TextSecondary,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp
@@ -3202,7 +3063,7 @@ fun AiTutorPage(
                                     Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(7.dp))
                                     Text(
-                                        text = "Get Free Tavily API Key (app.tavily.com)",
+                                        text = "Get Tavily API Key (app.tavily.com)",
                                         color = FocusPalette.Cyan,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -3446,7 +3307,7 @@ fun AiTutorPage(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Data Control & Reset · डेटा डिलीट करें",
+                                     text = "Data Control & Reset",
                                     color = FocusPalette.Rose,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -3759,8 +3620,8 @@ fun AiTutorPage(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     val chatStarters = listOf(
-                                        "Stomata Diagram" to "Stomata ka labeled diagram generate karo",
-                                        "Math Graph" to "Graph banao y = x^2 - 4x + 3",
+                                        "Stomata Diagram" to "Generate a labeled diagram of stomata",
+                                        "Math Graph" to "Graph y = x^2 - 4x + 3",
                                         "Deep Dive Notes" to "Write complete exam-ready study notes on Newton's Laws of Motion with derivations and numericals.",
                                         "Quick Quiz" to "Give me 5 practice MCQs with step-by-step answers on Quadratic Equations."
                                     )

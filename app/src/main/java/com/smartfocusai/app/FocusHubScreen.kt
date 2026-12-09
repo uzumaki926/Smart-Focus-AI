@@ -444,11 +444,11 @@ internal fun FocusHubPage(
         AlertDialog(
             onDismissRequest = { showA11yPrompt = false },
             containerColor = FocusPalette.Surface,
-            title = { Text("Accessibility Shield chahiye", fontWeight = FontWeight.Bold) },
+            title = { Text("Accessibility Shield Required", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Focus session me blocked apps timer par wapas laane ke liye Accessibility Service zaroori hai. " +
-                        "Settings me jaakar Smart Focus AI enable karein — wapas aate hi timer apne aap start ho jayega."
+                    "The Accessibility Service is required to bring blocked apps back to the timer during a Focus session. " +
+                        "Enable Smart Focus AI in Settings — the timer starts automatically when you return."
                 )
             },
             confirmButton = {
@@ -3080,7 +3080,7 @@ private fun FocusCompletionView(
                         .clickable { AccessibilityHelper.openSettings(completionCtx) }
                 ) {
                     Text(
-                        text = "Accessibility Service ab band kar dein — Settings → Accessibility → Smart Focus AI (tap to open)",
+                        text = "Turn off the Accessibility Service — Settings → Accessibility → Smart Focus AI (tap to open)",
                         color = FocusPaper.TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,

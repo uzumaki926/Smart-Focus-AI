@@ -287,7 +287,7 @@ internal fun PhotoCropRotateDialog(
                     Column {
                         Text("Crop & Rotate Photo", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "Sirf zaroori question crop karein — AI ko 4× sharp image milegi",
+                            "Crop to only the question you need — the AI gets a 4× sharper image",
                             color = Color.White.copy(alpha = 0.68f),
                             fontSize = 11.sp
                         )

@@ -263,14 +263,14 @@ fun PrivacyPolicyConsentGateScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Privacy Policy & Consent · प्राइवेसी पॉलिसी",
+                            text = "Privacy Policy & Consent",
                             color = FocusPalette.Cyan,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Before starting the app, please review and accept our Privacy Policy.\nऐप शुरू करने से पहले कृपया हमारी प्राइवेसी पॉलिसी पढ़ें और स्वीकार करें।",
+                            text = "Before starting the app, please review and accept our Privacy Policy.",
                             color = FocusPalette.TextSecondary,
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
@@ -284,7 +284,6 @@ fun PrivacyPolicyConsentGateScreen(
                         accent = FocusPalette.Emerald,
                         titleEn = "1. Local-First & Encrypted Storage",
                         bodyEn = "Your focus sessions, daily routines, saved study mistakes, and chat history stay locally on your device. Any API key you add is encrypted with Android Keystore (AES-256-GCM). We do not sell data or run ads.",
-                        bodyHi = "आपका फोकस डेटा, रूटीन और चैट हिस्ट्री आपके फ़ोन में ही सुरक्षित रहती है। कोई भी API Key एन्क्रिप्टेड रहती है। हम आपका डेटा बेचते नहीं हैं और कोई विज्ञापन (ads) नहीं है।"
                     )
 
                     ConsentInfoCard(
@@ -292,7 +291,6 @@ fun PrivacyPolicyConsentGateScreen(
                         accent = FocusPalette.Cyan,
                         titleEn = "2. Optional Focus Permissions",
                         bodyEn = "The optional Display Over Other Apps permission can show a focus lock while a timer is active. Android screen pinning is separately controlled by you. The app does not request Accessibility Service or Usage Access and does not track or block individual apps.",
-                        bodyHi = "वैकल्पिक Overlay परमिशन सक्रिय टाइमर के दौरान फ़ोकस लॉक दिखा सकती है। Screen pinning आप स्वयं नियंत्रित करते हैं। ऐप Accessibility Service या Usage Access नहीं माँगता और अलग-अलग ऐप्स ट्रैक या ब्लॉक नहीं करता।"
                     )
 
                     ConsentInfoCard(
@@ -300,7 +298,6 @@ fun PrivacyPolicyConsentGateScreen(
                         accent = FocusPalette.Violet,
                         titleEn = "3. Bring-Your-Own-Key AI Tutor & Search",
                         bodyEn = "Network requests happen only when you send a prompt or search in AI Tutor. Queries go directly over HTTPS to the AI provider whose API key YOU connect (or public web search sources). Users under 18 should use online APIs/Google Sign-In with parent/guardian consent. Never share passwords, OTPs, or sensitive personal data.",
-                        bodyHi = "इंटरनेट का उपयोग तभी होता है जब आप AI Tutor में सवाल पूछते या सर्च करते हैं। सवाल सीधे उसी AI प्रदाता को HTTPS से जाते हैं जिसकी API Key आप जोड़ते हैं। 18 वर्ष से कम उम्र के उपयोगकर्ता अभिभावक की सहमति से ही ऑनलाइन सेवाएं उपयोग करें। पासवर्ड, OTP या निजी जानकारी न भेजें।"
                     )
 
                     OutlinedButton(
@@ -317,7 +314,7 @@ fun PrivacyPolicyConsentGateScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Read Full Privacy Policy · पूरी पॉलिसी पढ़ें",
+                            text = "Read Full Privacy Policy",
                             color = FocusPalette.Cyan,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
@@ -375,7 +372,7 @@ fun PrivacyPolicyConsentGateScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "मैंने प्राइवेसी पॉलिसी पढ़ ली है और मैं इसे स्वीकार करता/करती हूँ।",
+                                    text = "I have read the Privacy Policy and I accept it.",
                                     color = FocusPalette.TextSecondary,
                                     fontSize = 11.5.sp,
                                     lineHeight = 16.sp
@@ -408,9 +405,9 @@ fun PrivacyPolicyConsentGateScreen(
                         }
                         Text(
                             text = if (acceptedChecked) {
-                                "Accept & Continue · आगे बढ़ें"
+                                "Accept & Continue"
                             } else {
-                                "Tick box to continue · आगे बढ़ने के लिए टिक करें"
+                                "Tick the box to continue"
                             },
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -481,7 +478,7 @@ internal fun FullPrivacyPolicyDialog(
                 when (selectedTab) {
                     0 -> {
                         PolicySection(
-                            "1. Local-First Data Storage · डेटा आपके फ़ोन में",
+                            "1. Local-First Data Storage",
                             "Focus sessions, streaks, routines, AI Tutor chats, saved quiz mistakes, redacted local AI content flags, exported PDFs/slides, and ≤720p study diagrams stay privately inside your device's sandboxed storage. Cloud backups are disabled (`allowBackup=false`)."
                         )
                         PolicySection(
@@ -494,7 +491,7 @@ internal fun FullPrivacyPolicyDialog(
                         )
                         PolicySection(
                             "4. Strictly API-Key-Only AI (BYOK)",
-                            "AI requests run ONLY when you send a prompt, sync live `/models`, or generate a diagram. Your input goes directly over HTTPS to the provider YOU connect (Google Gemini, OpenRouter, Groq, Cerebras, Cloudflare Workers AI, Mistral AI, OpenAI, or your custom HTTPS endpoint) — never through hidden third-party relay servers. Free-tier providers may process data across international servers under their own terms."
+                            "AI requests run ONLY when you send a prompt, sync live `/models`, or generate a diagram. Your input goes directly over HTTPS to the provider YOU connect (Google Gemini, OpenRouter, Groq, Cloudflare Workers AI, OpenAI, or your custom HTTPS endpoint) — never through hidden third-party relay servers. Connected providers may process data across international servers under their own terms."
                         )
                         PolicySection(
                             "5. Offline Photo OCR (ML Kit) & Study Diagrams",
@@ -521,7 +518,7 @@ internal fun FullPrivacyPolicyDialog(
                             "Under India's DPDP Act 2023 & Rules 2025, a child is anyone under 18 (under 13 for US COPPA). Users under 18 should use optional third-party AI API keys or Google Sign-In only with parent/guardian consent. We run zero behavioral tracking, profiling, or targeted ads. You have the right to access, correct, export, erase data, nominate a representative (DPDP), or complain to the Data Protection Board of India (or your EU/UK/CA regulator)."
                         )
                         PolicySection(
-                            "11. Data Deletion & Reporting AI Content · डेटा डिलीट करें",
+                            "11. Data Deletion & Reporting AI Content",
                             "Delete individual chats, disconnect Google, clear API keys, or tap 'Delete All Local Data' in AI Tutor → Settings to erase every local preference, file, alarm & Keystore key in one step. Tap ⋮ → 'Report / Flag AI reply' on any AI message to flag/remove inaccurate or unsafe output locally without leaving the app."
                         )
                         PolicySection(
@@ -532,10 +529,10 @@ internal fun FullPrivacyPolicyDialog(
                     1 -> {
                         PolicySection(
                             "1. Study-Focused Usage Guidelines",
-                            "Smart Focus AI is built for students and focused learners. Diagram generation strictly enforces a Study-Only filter (≤720p flat 2D textbook style) — non-academic prompts such as wallpapers, anime, cars, logos, or celebrities are blocked to protect your free API quota."
+                            "Smart Focus AI is built for students and focused learners. Diagram generation strictly enforces a Study-Only filter (≤720p flat 2D textbook style) — non-academic prompts such as wallpapers, anime, cars, logos, or celebrities are blocked to protect your API quota."
                         )
                         PolicySection(
-                            "2. Verify AI Answers · जवाब दोबारा जाँचें",
+                            "2. Verify AI Answers",
                             "AI models can occasionally make factual, mathematical, or labeling mistakes. Always cross-check formulas, definitions, diagrams, and exam answers against NCERT or official textbooks. Nothing produced by AI Tutor constitutes medical, legal, financial, or emergency advice."
                         )
                         PolicySection(
@@ -543,22 +540,22 @@ internal fun FullPrivacyPolicyDialog(
                             "Every AI Tutor reply includes an in-app ⋮ → 'Report / Flag AI reply' button so you can flag inaccurate, offensive, or inappropriate text/diagrams and immediately remove them from your chat."
                         )
                         PolicySection(
-                            "4. Never Share Sensitive Data (सुरक्षा चेतावनी)",
-                            "Do NOT send passwords, OTPs, bank/UPI details, Aadhaar/PAN, or private personal photos in AI chats. Free-tier third-party API providers may log or review prompts under their own privacy policies."
+                            "4. Never Share Sensitive Data (Safety Warning)",
+                            "Do NOT send passwords, OTPs, bank/UPI details, Aadhaar/PAN, or private personal photos in AI chats. Third-party API providers may log or review prompts under their own privacy policies."
                         )
                         PolicySection(
-                            "5. Third-Party API Terms & Free Quotas",
+                            "5. Third-Party API Terms & Quotas",
                             "Your API keys, rate limits, and billing (if any) are governed by the respective provider (Google, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Hugging Face, Pollinations, Tavily). Open-source app provided as-is under the MIT License."
                         )
                     }
                     2 -> {
                         PolicySection(
-                            "1. Quick API Key Setup (Free Tier)",
-                            "Open AI Tutor → ⚙️ Settings and connect ANY free key:\n• Gemini (aistudio.google.com/apikey): 4-hydrogen, 3.8-flash, 3.6-flash, 3.5-flash-lite\n• OpenRouter (openrouter.ai): Nemotron 3.5 Super VL, Gemma 4, Flint v1.1 (:free)\n• Groq (console.groq.com): Llama 3.3 70B, Qwen 3.8 27B Vision, GPT-OSS 120B\n• Cloudflare (dash.cloudflare.com): 10K free Neurons/day + 2D Study Diagrams\n• Cerebras (cloud.cerebras.ai): GPT-OSS 120B & Qwen 3.8 27B Vision\n• Mistral (console.mistral.ai): Small 4, Large 4, Medium & Ministral aliases"
+                            "1. Quick API Key Setup",
+                            "Open AI Tutor → ⚙️ Settings and connect any one key:\n• Gemini (aistudio.google.com/apikey): 4-hydrogen, 3.8-flash, 3.6-flash, 3.5-flash-lite\n• OpenRouter (openrouter.ai): Nemotron 3.5 Super VL, Gemma 4, Flint v1.1\n• Groq (console.groq.com): Llama 3.3 70B, Qwen 3.8 27B Vision, GPT-OSS 120B\n• Cloudflare (dash.cloudflare.com): 10K Neurons/day + 2D Study Diagrams\n• OpenAI (platform.openai.com): GPT-6 Luna, GPT-6.2 Sol, GPT-5.4 Mini"
                         )
                         PolicySection(
                             "2. Auto-Select vs Manual Models",
-                            "★ Auto (Best Free) stays ON by default to automatically choose the best active model for Chat, HD Photo, Long PDFs, or Deep Reasoning — and skips retired models automatically. Scroll the chips right underneath to pick any model manually, or tap ↻ Sync live to pull the freshest active models."
+                            "★ Auto mode stays ON by default to automatically choose the best active model for Chat, HD Photo, Long PDFs, or Deep Reasoning — and skips retired models automatically. Scroll the chips right underneath to pick any model manually, or tap ↻ Sync live to pull the freshest active models."
                         )
                         PolicySection(
                             "3. Zero-Typo Diagrams & Math Graphs",
@@ -601,7 +598,7 @@ internal fun FullPrivacyPolicyDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close · बंद करें", color = FocusPalette.Cyan, fontWeight = FontWeight.Bold)
+                Text("Close", color = FocusPalette.Cyan, fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -767,9 +764,9 @@ fun AppPermissionsOnboardingScreen(
                         )
                         Text(
                             text = if (allGranted) {
-                                "परमिशन चालू हो गई है · आप ऐप शुरू कर सकते हैं"
+                                "Permission granted — you can start the app"
                             } else {
-                                "फ़ोकस लॉक के लिए Display Over Other Apps चालू करें"
+                                "Turn on Display Over Other Apps for Focus Lock"
                             },
                             color = headerAccent,
                             fontSize = 12.5.sp,
@@ -792,9 +789,7 @@ fun AppPermissionsOnboardingScreen(
                         icon = Icons.Default.Layers,
                         accent = FocusPalette.Cyan,
                         titleEn = "Display Over Other Apps",
-                        titleHi = "अन्य ऐप्स के ऊपर दिखाएँ (Overlay)",
                         bodyEn = "Shows the Focus Lock overlay when you leave the timer during an active session. You can skip this permission and manage it later in Android Settings.",
-                        bodyHi = "सक्रिय फ़ोकस सेशन के दौरान टाइमर छोड़ने पर Focus Lock दिखाने के लिए वैकल्पिक अनुमति।",
                         buttonLabel = "Allow Display Over Other Apps",
                         isGranted = hasOverlay,
                         onGrantClick = { AccessibilityHelper.openOverlaySettings(context) }
@@ -818,7 +813,7 @@ fun AppPermissionsOnboardingScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "No Accessibility Service or Usage Access is requested.\nAccessibility Service या Usage Access नहीं माँगा जाता।",
+                            text = "No Accessibility Service or Usage Access is requested.",
                             color = FocusPalette.TextMuted,
                             fontSize = 11.sp,
                             lineHeight = 15.5.sp
@@ -863,7 +858,7 @@ fun AppPermissionsOnboardingScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (allGranted) {
-                                "Continue to App · ऐप खोलें"
+                                "Continue to App"
                             } else {
                                 "Allow Display Over Other Apps"
                             },
@@ -910,7 +905,7 @@ fun AppPermissionsOnboardingScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "Skip for now · बाद में",
+                                    text = "Skip for now",
                                     color = FocusPalette.TextMuted,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
@@ -930,9 +925,7 @@ private fun PermissionOnboardingCard(
     icon: ImageVector,
     accent: Color,
     titleEn: String,
-    titleHi: String,
     bodyEn: String,
-    bodyHi: String,
     buttonLabel: String,
     isGranted: Boolean,
     onGrantClick: () -> Unit,
@@ -989,12 +982,6 @@ private fun PermissionOnboardingCard(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
-                    Text(
-                        text = titleHi,
-                        color = cardAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
                 }
                 Box(
                     modifier = Modifier
@@ -1018,13 +1005,6 @@ private fun PermissionOnboardingCard(
                 color = FocusPalette.TextPrimary.copy(alpha = 0.92f),
                 fontSize = 11.8.sp,
                 lineHeight = 16.5.sp
-            )
-            HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.48f))
-            Text(
-                text = bodyHi,
-                color = FocusPalette.TextSecondary,
-                fontSize = 11.8.sp,
-                lineHeight = 17.sp
             )
 
             if (!isGranted) {
@@ -1137,7 +1117,7 @@ fun AiTutorFirstLaunchNoticeScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "AI Tutor शुरू करने से पहले ज़रूरी जानकारी",
+                        text = "Important information before starting AI Tutor",
                         color = FocusPalette.Cyan,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1150,27 +1130,24 @@ fun AiTutorFirstLaunchNoticeScreen(
             ConsentInfoCard(
                 icon = Icons.Default.Key,
                 accent = FocusPalette.Cyan,
-                titleEn = "API Key Mode + Smart Auto · सुरक्षित API Key मोड",
-                bodyEn = "AI Tutor runs strictly with your AES-256-GCM encrypted personal API key (free-tier keys from Gemini, OpenRouter, Groq, Cloudflare, Cerebras, Mistral, or OpenAI). Auto-Select picks the best active free model for chat, zero-typo ≤720p study diagrams, HD photo reading (with offline English/Hindi OCR), and PDF/DOCX docs.",
-                bodyHi = "AI Tutor केवल आपकी एन्क्रिप्टेड API Key से चलता है — Smart Auto हर सवाल के लिए बेस्ट फ्री मॉडल चुनता है (चैट, ≤720p स्टडी डायग्राम, HD फ़ोटो + ऑफ़लाइन OCR, और PDF/DOCX रीडिंग)।"
+                titleEn = "API Key Mode + Smart Auto",
+                bodyEn = "AI Tutor runs strictly with your AES-256-GCM encrypted personal API key (personal keys from Gemini, OpenRouter, Groq, Cloudflare, or OpenAI). Auto-Select picks the best active model for chat, zero-typo ≤720p study diagrams, HD photo reading (with offline English/Hindi OCR), and PDF/DOCX docs.",
             )
 
             // Card 2: Chatbot accuracy & re-verification
             ConsentInfoCard(
                 icon = Icons.Default.Info,
                 accent = FocusPalette.Amber,
-                titleEn = "Verify AI Answers · जवाब को दोबारा जाँचें (Re-verify)",
+                titleEn = "Verify AI Answers",
                 bodyEn = "This is an AI chatbot, so its answers can sometimes be wrong or incomplete. Please always re-verify important facts, formulas, exam answers, or decisions.",
-                bodyHi = "यह एक AI चैटबॉट है, इसलिए इसका जवाब कभी-कभी गलत हो सकता है। कृपया ज़रूरी जानकारी, फ़ॉर्मूले या परीक्षा के उत्तर को दोबारा ज़रूर जाँचें (re-verify करें)।"
             )
 
             // Card 3: Do NOT share passwords or sensitive data
             ConsentInfoCard(
                 icon = Icons.Default.Warning,
                 accent = FocusPalette.Rose,
-                titleEn = "Never Share Sensitive Data · निजी जानकारी न भेजें",
+                titleEn = "Never Share Sensitive Data",
                 bodyEn = "Do NOT share your passwords, OTPs, bank/UPI details, Aadhaar/PAN, private photos, or any sensitive personal data with AI — sharing them can be risky.",
-                bodyHi = "अपने पासवर्ड, OTP, बैंक/UPI डिटेल, आधार/पैन या कोई भी संवेदनशील (sensitive) निजी डेटा AI को बिल्कुल शेयर न करें — यह जोखिम भरा (risky) हो सकता है।"
             )
         }
 
@@ -1189,7 +1166,7 @@ fun AiTutorFirstLaunchNoticeScreen(
                     .height(51.dp)
             ) {
                 Text(
-                    text = "I Understand, Next · समझ गया, आगे बढ़ें",
+                    text = "I Understand, Next",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -1208,7 +1185,7 @@ fun AiTutorFirstLaunchNoticeScreen(
                 Icon(Icons.Default.Key, contentDescription = null, tint = FocusPalette.Cyan, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    text = "See Suggested API Keys · API Key सुझाव देखें",
+                    text = "See Suggested API Keys",
                     color = FocusPalette.Cyan,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
@@ -1297,14 +1274,14 @@ fun AiTutorApiRecommendationScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "सही और अच्छे जवाब के लिए API Key का इस्तेमाल करें",
+                        text = "Use an API key for correct, high-quality answers",
                         color = FocusPalette.Cyan,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Connect any one free personal API key below for fast, accurate, high-quality answers, image reading, and PDF analysis.\nसही, तेज़ और बढ़िया जवाब (तथा फ़ोटो व PDF पढ़ने) के लिए नीचे दी गई किसी भी एक फ्री API Key का इस्तेमाल करें।",
+                        text = "Connect any one personal API key below for fast, accurate, high-quality answers, image reading, and PDF analysis.",
                         color = FocusPalette.TextSecondary,
                         fontSize = 11.5.sp,
                         lineHeight = 16.5.sp,
@@ -1322,14 +1299,14 @@ fun AiTutorApiRecommendationScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "SUGGESTED API KEYS · सुझाई गई API KEYS",
+                    text = "SUGGESTED API KEYS",
                     color = FocusPalette.Cyan,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.9.sp
                 )
                 StatusBadgePill(
-                    label = "Free Tier",
+                    label = "Recommended",
                     dotColor = FocusPalette.Emerald,
                     textColor = FocusPalette.Emerald
                 )
@@ -1339,11 +1316,10 @@ fun AiTutorApiRecommendationScreen(
             SuggestedApiProviderCard(
                 rank = "1",
                 name = "Groq",
-                badge = "FASTEST FREE",
+                badge = "FASTEST",
                 accent = FocusPalette.Emerald,
                 icon = Icons.Default.Bolt,
-                descEn = "Ultra-fast free tier with Llama 3.3 70B, Qwen 3.8 27B Vision & GPT-OSS 120B. Great for instant doubts.",
-                descHi = "सबसे तेज़ जवाब और बढ़िया फ्री लिमिट (Llama 3.3, Qwen 3.8 Vision, GPT-OSS) — तुरंत सवालों के लिए बेहतरीन।",
+                descEn = "Ultra-fast responses with Llama 3.3 70B, Qwen 3.8 27B Vision & GPT-OSS 120B. Great for instant doubts.",
                 onGetKey = { onOpenKeyWebsite("https://console.groq.com/keys") }
             )
 
@@ -1351,11 +1327,10 @@ fun AiTutorApiRecommendationScreen(
             SuggestedApiProviderCard(
                 rank = "2",
                 name = "OpenRouter",
-                badge = "FREE MODELS",
+                badge = "POPULAR",
                 accent = FocusPalette.Violet,
                 icon = Icons.Default.Hub,
-                descEn = "One key unlocks Nemotron 3.5 Super VL, Gemma 4, Flint v1.1 & more active :free chat/vision models.",
-                descHi = "सिर्फ एक API Key से कई एक्टिव :free चैट व विज़न AI मॉडल्स (Gemma 4, Nemotron VL आदि) चलाएँ।",
+                descEn = "One key unlocks Nemotron 3.5 Super VL, Gemma 4, Flint v1.1 & more active chat/vision models.",
                 onGetKey = { onOpenKeyWebsite("https://openrouter.ai/settings/keys") }
             )
 
@@ -1366,8 +1341,7 @@ fun AiTutorApiRecommendationScreen(
                 badge = "STUDY · 1M CTX",
                 accent = FocusPalette.Blue,
                 icon = Icons.Default.AutoAwesome,
-                descEn = "Free Gemini 4 Hydrogen, 3.8 Flash & 3.5 Flash Lite — ideal for HD photos, handwriting, diagrams & PDFs.",
-                descHi = "फ्री Gemini 4 Hydrogen व 3.8 Flash — पढ़ाई, फ़ोटो/हैंडराइटिंग, डायग्राम और PDF के लिए सबसे बढ़िया।",
+                descEn = "Gemini 4 Hydrogen, 3.8 Flash & 3.5 Flash Lite — ideal for HD photos, handwriting, diagrams & PDFs.",
                 onGetKey = { onOpenKeyWebsite("https://aistudio.google.com/apikey") }
             )
 
@@ -1375,11 +1349,10 @@ fun AiTutorApiRecommendationScreen(
             SuggestedApiProviderCard(
                 rank = "4",
                 name = "Cloudflare Workers AI",
-                badge = "DIAGRAMS · FREE",
+                badge = "DIAGRAMS",
                 accent = FocusPalette.Cyan,
                 icon = Icons.Default.AutoAwesome,
-                descEn = "10,000 free Neurons/day for Llama 4 Scout Vision, Qwen 3.8 & custom 2D study diagrams (≤720p).",
-                descHi = "रोज़ 10,000 फ्री Neurons — चैट, विज़न और 2D स्टडी डायग्राम (≤720p) के लिए बढ़िया विकल्प।",
+                descEn = "10,000 Neurons/day for Llama 4 Scout Vision, Qwen 3.8 & custom 2D study diagrams (≤720p).",
                 onGetKey = { onOpenKeyWebsite("https://dash.cloudflare.com/") }
             )
 
@@ -1387,9 +1360,8 @@ fun AiTutorApiRecommendationScreen(
             ConsentInfoCard(
                 icon = Icons.Default.Key,
                 accent = FocusPalette.Amber,
-                titleEn = "API Key Only · कोई बिल्ट-इन AI नहीं",
-                bodyEn = "Built-in third-party free AI engines have been removed for privacy & reliability. Add at least one API key in Settings to use AI Chat, Image Generation, Photo Reading, and Document Reading.",
-                bodyHi = "प्राइवेसी और सही जवाब के लिए बिल्ट-इन पब्लिक AI हटा दिए गए हैं। AI चैट, इमेज जनरेशन, फ़ोटो रीडिंग और PDF रीडिंग के लिए Settings में कम से कम एक API Key लगाएँ।"
+                titleEn = "API Key Only",
+                bodyEn = "Keyless third-party AI engines have been removed for privacy & reliability. Add at least one API key in Settings to use AI Chat, Image Generation, Photo Reading, and Document Reading.",
             )
 
             Spacer(Modifier.height(2.dp))
@@ -1415,7 +1387,7 @@ fun AiTutorApiRecommendationScreen(
                 Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Add API Key in Settings · API Key लगाएँ",
+                    text = "Add API Key in Settings",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -1430,7 +1402,7 @@ fun AiTutorApiRecommendationScreen(
                     .height(44.dp)
             ) {
                 Text(
-                    text = "I'll Add a Key Later · बाद में लगाऊँगा",
+                    text = "I'll Add a Key Later",
                     color = FocusPalette.TextSecondary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold
@@ -1448,7 +1420,6 @@ private fun SuggestedApiProviderCard(
     accent: Color,
     icon: ImageVector,
     descEn: String,
-    descHi: String,
     onGetKey: () -> Unit
 ) {
     Box(
@@ -1526,13 +1497,6 @@ private fun SuggestedApiProviderCard(
                 fontSize = 11.8.sp,
                 lineHeight = 16.5.sp
             )
-            HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.45f))
-            Text(
-                text = descHi,
-                color = FocusPalette.TextSecondary,
-                fontSize = 11.8.sp,
-                lineHeight = 16.8.sp
-            )
         }
     }
 }
@@ -1575,7 +1539,6 @@ private fun ConsentInfoCard(
     accent: Color,
     titleEn: String,
     bodyEn: String,
-    bodyHi: String
 ) {
     Box(
         modifier = Modifier
@@ -1625,13 +1588,6 @@ private fun ConsentInfoCard(
                 color = FocusPalette.TextPrimary.copy(alpha = 0.92f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp
-            )
-            HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.48f))
-            Text(
-                text = bodyHi,
-                color = FocusPalette.TextSecondary,
-                fontSize = 12.sp,
-                lineHeight = 17.5.sp
             )
         }
     }

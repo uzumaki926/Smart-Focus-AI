@@ -25,6 +25,23 @@ internal object SmartFocusMemory {
         """(?i)^\s*(forget|clear|reset|delete)\s+(your\s+)?(all\s+)?(user\s+)?memory\b|^\s*memory\s+(clear|forget|reset)\b|^\s*yaad\s+mat\s+rakh"""
     )
 
+    /** Facts that are single-value preferences: a new reading replaces the old one. */
+    private val updatablePrefixes = listOf("Language:", "Explanation level:")
+
+    private val devanagariRegex = Regex("""[\u0900-\u097F]""")
+    private val hinglishSignalRegex = Regex(
+        """(?i)\b(kaise|kaisi|kaisa|kyun|kyu|kya|hai|hain|hoon|batao|bata|samajh|nahi|nhi|chahiye|banao|bana|karo|raha|rahe|rahi|padhai|yaar|bhai|accha|achha|theek|thik|dikhao|mujhe|mera|meri|tum|kitna|kaun|kab|aaj|kal|hoon|bolо|bolo)\b"""
+    )
+    private val englishSignalRegex = Regex(
+        """(?i)\b(the|and|what|how|this|that|please|explain|because|should|would|about|between|difference|question)\b"""
+    )
+    private val simpleLevelRegex = Regex(
+        """(?i)\b(samajh\s*nahi|nahi\s*samajh|nhi\s*samajh|simple\s*me|simple\s*mein|asaan|easy\s*(way|me|mein|batao)|explain\s*like|bilkul\s*basic|basic\s*se|dobara\s*samjhao|thoda\s*easy|aur\s*easy)\b|समझ\s*नहीं"""
+    )
+    private val deepLevelRegex = Regex(
+        """(?i)\b(deep\s*dive|in[- ]depth|advanced|detailed|detail\s*me|detail\s*mein|derivations?\s*ke\s*saath|exhaustive)\b"""
+    )
+
     private val examChecks = listOf(
         "JEE" to Regex("""(?i)\bjee\s*(main|advanced)?\b"""),
         "NEET" to Regex("""(?i)\bneet\b"""),
@@ -49,6 +66,14 @@ internal object SmartFocusMemory {
         val existing = load(prefs).toMutableList()
         var changed = false
         for (fact in facts) {
+            val prefix = fact.substringBefore(':') + ":"
+            if (prefix in updatablePrefixes) {
+                val hadOld = existing.removeAll { it.startsWith("$prefix ") }
+                if (hadOld) changed = true
+                existing.add(fact)
+                changed = true
+                continue
+            }
             if (existing.none { it.equals(fact, ignoreCase = true) }) {
                 existing.add(fact)
                 changed = true
@@ -124,6 +149,28 @@ internal object SmartFocusMemory {
         Regex("""(?i)my\s+favou?rite\s+subject(?:\s+is)?\s+(?:is\s+)?([A-Za-z]{3,15})""").find(msg)
             ?.groupValues?.get(1)?.trim()
             ?.let { if (it.isNotBlank()) facts += "Favourite subject: $it" }
+
+        // Preferred reply language — single updatable fact so the tutor always answers
+        // in the language the student actually writes in.
+        val hinglishHits = hinglishSignalRegex.findAll(msg).count()
+        val englishHits = englishSignalRegex.findAll(msg).count()
+        val language = when {
+            devanagariRegex.containsMatchIn(msg) -> "Language: Hindi (reply in Devanagari Hindi)"
+            hinglishHits >= 2 -> "Language: Hinglish (reply in natural Roman Hinglish)"
+            hinglishHits == 0 && englishHits >= 3 -> "Language: English (reply in English)"
+            else -> null
+        }
+        language?.let { facts += it }
+
+        // How deeply the student wants explanations — single updatable fact.
+        val level = when {
+            simpleLevelRegex.containsMatchIn(msg) ->
+                "Explanation level: prefers simple explanations — everyday words, short steps, one example at a time"
+            deepLevelRegex.containsMatchIn(msg) ->
+                "Explanation level: prefers detailed in-depth explanations with derivations and edge cases"
+            else -> null
+        }
+        level?.let { facts += it }
 
         return facts.toList()
     }

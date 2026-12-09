@@ -19,13 +19,13 @@ enum class AiChatRouteMode(
 ) {
     GOOGLE_DIRECT(
         id = "google_direct",
-        label = "Built-in Free AI (No Key)",
+        label = "Instant Answers (No Key)",
         subtitle = "Instant in-app answers + live web grounding — zero API key required"
     ),
     API_WITH_DIRECT_FALLBACK(
         id = "api_auto",
-        label = "Saved API Key + Free Backup",
-        subtitle = "Uses your Groq / OpenRouter / Gemini key first; falls back to free AI on limit"
+        label = "Saved API Key + Backup",
+        subtitle = "Uses your Groq / OpenRouter / Gemini key first; falls back on limit"
     ),
     API_ONLY(
         id = "api_only",
@@ -313,7 +313,7 @@ object DirectGoogleChatClient {
                     append("\n")
                 }
             }
-            append("\n*Live web se verified summary fetch hui (free AI servers abhi busy hain). Deep step-by-step tutor explanations ke liye retry karein ya Settings me apni free Groq / Gemini API key add karein.*")
+            append("\n*Live web results could not be fetched right now (the AI service is busy). Retry for step-by-step tutor explanations, or add a Groq / Gemini API key in Settings.*")
         }.trim()
     }
 

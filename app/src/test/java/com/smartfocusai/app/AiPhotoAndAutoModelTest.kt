@@ -126,7 +126,7 @@ class AiPhotoAndAutoModelTest {
         assertFalse(AiAutoModelRouter.isAutoModelSelection("custom", "auto"))
         assertFalse(AiAutoModelRouter.isAutoModelSelection("openrouter", "openai/gpt-4o"))
 
-        assertEquals("Auto (Best Free)", AiAutoModelRouter.formatModelDisplayLabel("openrouter", AUTO_MODEL_ID))
+        assertEquals("Auto (Best)", AiAutoModelRouter.formatModelDisplayLabel("openrouter", AUTO_MODEL_ID))
         assertEquals("Auto (Smart)", AiAutoModelRouter.formatModelDisplayLabel("gemini", AUTO_MODEL_ID))
         assertEquals("openai/gpt-4o", AiAutoModelRouter.formatModelDisplayLabel("openrouter", "openai/gpt-4o"))
 

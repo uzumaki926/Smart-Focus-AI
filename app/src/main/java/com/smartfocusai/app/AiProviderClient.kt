@@ -73,7 +73,7 @@ internal val GURU_PROVIDERS = listOf(
     ),
     GuruProvider(
         id = "groq",
-        name = "Groq (Fast Free)",
+        name = "Groq (Fast)",
         defaultModel = "llama-3.3-70b-versatile",
         website = "https://console.groq.com/keys",
         suggestedModels = listOf(
@@ -82,18 +82,6 @@ internal val GURU_PROVIDERS = listOf(
             "openai/gpt-oss-120b",
             "openai/gpt-oss-20b",
             "llama-3.1-8b-instant"
-        )
-    ),
-    GuruProvider(
-        id = "zai",
-        name = "Z.AI GLM (Free)",
-        defaultModel = "glm-4.7-flash",
-        website = "https://z.ai/manage-apikey/apikey-list",
-        defaultUrl = "https://api.z.ai/api/paas/v4",
-        suggestedModels = listOf(
-            "glm-4.7-flash",
-            "glm-4.5-flash",
-            "glm-4.6v-flash"
         )
     ),
     GuruProvider(
@@ -489,7 +477,7 @@ internal fun requestAiProvider(
 
         val isGemini = providerId == "gemini"
         val wantsStream = onPartialText != null &&
-            providerId in setOf("gemini", "openai", "groq", "zai", "openrouter", "cloudflare")
+            providerId in setOf("gemini", "openai", "groq", "openrouter", "cloudflare")
         val requestUrl = when (providerId) {
             "gemini" -> {
                 val encodedModel = URLEncoder.encode(cleanModel, "UTF-8")
@@ -501,7 +489,6 @@ internal fun requestAiProvider(
             }
             "openai" -> "https://api.openai.com/v1/chat/completions"
             "groq" -> "https://api.groq.com/openai/v1/chat/completions"
-            "zai" -> "https://api.z.ai/api/paas/v4/chat/completions"
             "cloudflare" -> resolveCloudflareWorkersAiUrl(customApiUrl).getOrThrow()
             "openrouter" -> "https://openrouter.ai/api/v1/chat/completions"
             "custom" -> validateCustomApiEndpoint(customApiUrl).getOrThrow()
@@ -564,6 +551,10 @@ internal fun requestAiProvider(
                 "(4) if they say they didn't understand, switch to a simpler angle instead of repeating the same textbook wording. " +
                 "Always reply in the exact language and script the user writes in (English → English, Roman Hinglish → natural everyday Hinglish, Hindi Devanagari → simple clear Hindi, or any other language they use). Never switch to stiff Sanskritized Hindi or robotic jargon when the user wrote simple Hinglish. " +
                 "Understand SMS/chat shorthands accurately ('ky kr rhe ho' = 'kya kar rahe ho', 'nhi' = 'nahi', 'btao' = 'batao', 'kkrh' = 'kya kar rahe ho', 'wyd' = 'what are you doing').\n" +
+                "NEVER include programming code, scripts, pseudocode or terminal output in an explanation unless the user explicitly asks for code — teach with words, steps, formulas, tables and examples. " +
+                "Rely on web search / live sources only when the question truly needs fresh, external or source-verifiable facts; never for greetings, casual chat or standard textbook concepts. " +
+                "Be honest about uncertainty: if unsure, say so briefly and give the most likely answer with a caveat — never invent facts, numbers, dates or URLs. " +
+                "Match depth to the student's level: simpler words and shorter steps for beginners (honour the KNOWN ABOUT THE USER block when present), deeper derivations for advanced learners.\n" +
                 "ADAPTIVE RESPONSE LENGTH (up to 5,000 words maximum):\n" +
                 "- Match your word count strictly to the topic and user prompt — NEVER pad a simple question with fluff, and NEVER cut a deep topic short.\n" +
                 "- Casual chat / greeting / tiny fact → crisp 1–4 sentences.\n" +

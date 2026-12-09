@@ -1244,7 +1244,7 @@ internal fun GuruConnectorsScreen(
                                     text = if (account.isOAuthConnected && account.driveUsedBytes >= 0L) {
                                         "${GoogleCloudConnector.formatStorageGb(usedBytes)} used of ${GoogleCloudConnector.formatStorageGb(limitBytes)}"
                                     } else {
-                                        "15.00 GB Free Google Drive Cloud Storage"
+                                        "15.00 GB Google Drive Cloud Storage"
                                     },
                                     color = FocusPalette.TextPrimary,
                                     fontSize = 12.sp,
@@ -1431,9 +1431,9 @@ internal fun GuruConnectorsScreen(
                                         showSetupGuide = true
                                         bannerIsError = false
                                         bannerMsg = if (emailDraft.contains("@")) {
-                                            "Email saved! Paste a free Google OAuth Client ID below for direct 15 GB auto-upload, OR use instant Share-to-Drive app backup right now."
+                                            "Email saved! Paste a Google OAuth Client ID below for direct 15 GB auto-upload, OR use instant Share-to-Drive app backup right now."
                                         } else {
-                                            "Paste a free Google OAuth Client ID to sign in, or tap Share Backup to Drive app."
+                                            "Paste a Google OAuth Client ID to sign in, or tap Share Backup to Drive app."
                                         }
                                     } else {
                                         val res = GoogleCloudConnector.launchGoogleOAuthSignIn(context, clientIdDraft, emailDraft)
@@ -1494,7 +1494,7 @@ internal fun GuruConnectorsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text("2-Minute Free Google Cloud Client ID Setup", color = FocusPalette.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("2-Minute Google Cloud Client ID Setup", color = FocusPalette.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         "1. Open Google Cloud Console → Create Project → Enable “Google Drive API”.\n" +
                                             "2. OAuth Consent Screen → External → Add your Gmail as Test User.\n" +
@@ -1577,7 +1577,7 @@ internal fun GuruConnectorsScreen(
                 subtitle = if (vm.savedTavilyKey.isNotBlank()) {
                     "Tavily API Connected · + Wikipedia & Wikimedia Diagrams"
                 } else {
-                    "Free Wikipedia + DuckDuckGo Active · Add Tavily key for richer web"
+                    "Wikipedia + DuckDuckGo Active · Add Tavily key for richer web"
                 },
                 icon = Icons.Default.Language,
                 tint = FocusPalette.Blue,
@@ -1662,7 +1662,7 @@ internal fun GuruConnectorsScreen(
                 badgeColor = FocusPalette.Emerald
             ) {
                 Text(
-                    text = "Tap ⋮ under any AI answer → Create Google Slides — or write “iska Google Slides bana do” in chat — to auto-split headings into crisp widescreen slides.",
+                    text = "Tap ⋮ under any AI answer → Create Google Slides — or write “make Google Slides of this” in chat — to auto-split headings into crisp widescreen slides.",
                     color = FocusPalette.TextMuted,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
@@ -1696,7 +1696,7 @@ internal fun GuruConnectorsScreen(
                                 if (hasImgKey) {
                                     " AI Image Generation key is ready."
                                 } else {
-                                    " Add a free Cloudflare FLUX / Hugging Face / Pollinations key (or Gemini / OpenAI / OpenRouter) for AI image generation."
+                                    " Add a Cloudflare FLUX / Hugging Face / Pollinations key (or Gemini / OpenAI / OpenRouter) for AI image generation."
                                 }
                             )
                         },
