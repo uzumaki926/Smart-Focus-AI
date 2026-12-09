@@ -368,6 +368,8 @@ internal fun FocusHubPage(
         subScreen = FocusSubScreen.TIMER
     }
 
+    var showA11yPrompt by remember { mutableStateOf(false) }
+
     fun requestStartFocus() {
         // Ask for the Accessibility Shield ONLY when a timer is started and it isn't enabled yet.
         // Already granted → start silently and never nag the user again.
@@ -423,7 +425,6 @@ internal fun FocusHubPage(
     var overlayEnabled by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
     var isScreenPinned by remember { mutableStateOf(MainActivity.isScreenPinned(context)) }
     var showFullPrivacyPolicyDialog by remember { mutableStateOf(false) }
-    var showA11yPrompt by remember { mutableStateOf(false) }
     val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
 
     // Re-check optional Screen Lock Overlay permission when returning from Settings
