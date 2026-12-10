@@ -290,7 +290,7 @@ fun PrivacyPolicyConsentGateScreen(
                         icon = Icons.Default.Security,
                         accent = FocusPalette.Cyan,
                         titleEn = "2. Optional Focus Permissions",
-                        bodyEn = "The optional Display Over Other Apps permission can show a focus lock while a timer is active. Android screen pinning is separately controlled by you. The app does not request Accessibility Service or Usage Access and does not track or block individual apps.",
+                        bodyEn = "The optional Display Over Other Apps permission can show a focus lock while a timer is active. Android screen pinning is separately controlled by you. When you start your first Focus session with app blocking, the app asks for an Accessibility Service permission that checks only the active foreground app's package name to shield distracting apps and auto-unlock when the timer ends — it never reads screen text, passwords, or personal messages, and does not request Usage Access.",
                     )
 
                     ConsentInfoCard(
@@ -568,8 +568,8 @@ internal fun FullPrivacyPolicyDialog(
                     }
                     else -> {
                         PolicySection(
-                            "• Accessibility & Usage Access (Not Requested)",
-                            "This version does not declare an Accessibility Service or request Usage Access. It does not monitor screen time or block individual apps."
+                            "• Accessibility Service (Used During Focus Sessions) & Usage Access (Not Requested)",
+                            "Starting your first Focus session with app blocking asks for an Accessibility Service permission. It checks only the active foreground app's package name while a session is running, so Smart Focus AI can shield distracting apps you've chosen to restrict and auto-unlock when the timer finishes. It never reads screen text, passwords, banking details, or personal messages, and never uploads accessibility data. Usage Access (`PACKAGE_USAGE_STATS`) is not requested."
                         )
                         PolicySection(
                             "• Display Over Other Apps (SYSTEM_ALERT_WINDOW)",
@@ -813,7 +813,7 @@ fun AppPermissionsOnboardingScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "No Accessibility Service or Usage Access is requested.",
+                            text = "Not requested on this screen. Usage Access is never requested; Accessibility Service is asked for only later, when you start your first Focus session with app blocking.",
                             color = FocusPalette.TextMuted,
                             fontSize = 11.sp,
                             lineHeight = 15.5.sp
