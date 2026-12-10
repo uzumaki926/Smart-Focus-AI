@@ -212,6 +212,7 @@ class FocusTimerService : Service() {
                 if (summary.currentStreakDays > 1) {
                     append(" · ${summary.currentStreakDays}-day streak")
                 }
+                append(" · Turn off Accessibility when done")
             }
 
             val notification = NotificationCompat.Builder(appCtx, COMPLETE_CHANNEL_ID)
@@ -416,13 +417,34 @@ class FocusTimerService : Service() {
         // Accessibility Service & Usage Access app blocking are removed: Screen Pinning (button lock)
         // plus optional Display Over Other Apps lock overlay keep the user focused cleanly.
         val hasOverlay = AccessibilityHelper.hasOverlayPermission(this)
-        if (hasOverlay) {
-            if (FocusSessionStore.isPermissionSetupInProgress()) return
-            if (FocusSessionStore.hasActiveAllowedExternalSession()) {
+        if (FocusSessionStore.isPermissionSetupInProgress()) return
+        if (FocusSessionStore.hasActiveAllowedExternalSession()) {
+            // Rescue: the allowed app was killed from Recents (or never arrived), leaving the
+            // window on Home/Recents while the allowed-session flag is still up. Without this
+            // the return pill shows forever and the timer/lock screen never comes back.
+            val allowedPkg = FocusSessionStore.getAllowedExternalPackageName()
+            val fg = AppBlockerService.lastObservedWindowPackage
+            val leftAllowedApp = allowedPkg != null &&
+                fg.isNotEmpty() && fg != allowedPkg &&
+                !FocusSessionStore.isAllowedLaunchInGraceWindow() &&
+                AccessibilityHelper.evaluatePackageDuringFocus(
+                    context = this,
+                    packageName = fg,
+                    className = "",
+                    blockMode = snapshot.blockMode
+                ) == PackageLockAction.RETURN_TO_TIMER
+            if (leftAllowedApp) {
+                FocusSessionStore.clearAllowedExternalSession()
+                if (hasOverlay) {
+                    runOnMain { FocusOverlayLockManager.showFullScreenLock(this, snapshot) }
+                } else {
+                    runOnMain { bringFocusTimerToFront(this, "Focus") }
+                }
+            } else if (hasOverlay) {
                 runOnMain { FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot) }
-            } else if (!FocusOverlayLockManager.isFullScreenShowing) {
-                runOnMain { FocusOverlayLockManager.showFullScreenLock(this, snapshot) }
             }
+        } else if (hasOverlay && !FocusOverlayLockManager.isFullScreenShowing) {
+            runOnMain { FocusOverlayLockManager.showFullScreenLock(this, snapshot) }
         }
     }
 

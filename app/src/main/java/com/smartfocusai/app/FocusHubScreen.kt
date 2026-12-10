@@ -434,7 +434,12 @@ internal fun FocusHubPage(
         // One-shot: returned from Accessibility Settings with the shield enabled → start the pending timer.
         if (pendingStartAfterPermission) {
             pendingStartAfterPermission = false
-            if (AccessibilityHelper.isEnabled(context)) startFocusSession()
+            if (AccessibilityHelper.isEnabled(context)) {
+                startFocusSession()
+            } else {
+                // Returned without enabling → ask again instead of silently never starting.
+                showA11yPrompt = true
+            }
         }
         syncFromStore()
     }

@@ -418,6 +418,26 @@ internal object GuruMathAndMarkdown {
             .replace("&=", " = ")
             .replace("&", "  ")
 
+        // \underbrace{X}_{Y} / \overbrace{X}^{Y} → X (Y): keep the label, never the command name.
+        val braceWrapCmd = Regex("""\\(?:underbrace|overbrace)\s*\{""")
+        var braceGuard = 0
+        while (braceGuard++ < 15) {
+            val bm = braceWrapCmd.find(s) ?: break
+            val bodyGroup = readBraceGroup(s, bm.range.last) ?: break
+            var cursor = skipSpaces(s, bodyGroup.second)
+            var label = ""
+            if (cursor < s.length && (s[cursor] == '_' || s[cursor] == '^')) {
+                cursor = skipSpaces(s, cursor + 1)
+                val labelGroup = readBraceGroup(s, cursor)
+                if (labelGroup != null) {
+                    label = labelGroup.first.trim()
+                    cursor = labelGroup.second
+                }
+            }
+            val replacement = if (label.isNotEmpty()) "${bodyGroup.first} ($label)" else bodyGroup.first
+            s = s.substring(0, bm.range.first) + replacement + s.substring(cursor)
+        }
+
         // Remove spacing/sizing directives
         s = s.replace(Regex("""\\(left|right|big|Big|bigg|Bigg|displaystyle|textstyle|scriptstyle|limits|nolimits)\b"""), "")
             .replace("\\,", " ")
@@ -543,6 +563,9 @@ internal object GuruMathAndMarkdown {
 
         // Clean leftover standalone braces used purely for LaTeX grouping
         s = s.replace("{", "").replace("}", "")
+
+        // Never leak \underbrace / \overbrace construct names as literal text.
+        s = s.replace(Regex("""\\(?:underbrace|overbrace)\b"""), "")
 
         // Drop any unknown leftover \command backslash prefix gently (keep word readable)
         s = s.replace(Regex("""\\([A-Za-z]+)"""), "$1")
@@ -974,7 +997,8 @@ internal object GuruMathAndMarkdown {
             rawText.contains("\\theta") || rawText.contains("\\pi") || rawText.contains("\\alpha") ||
             rawText.contains("\\beta") || rawText.contains("\\Delta") || rawText.contains("\\rightarrow") ||
             rawText.contains("\\leq") || rawText.contains("\\geq") || rawText.contains("\\neq") ||
-            rawText.contains("\\approx") || rawText.contains("\\infty") || rawText.contains("\\cdot")
+            rawText.contains("\\approx") || rawText.contains("\\infty") || rawText.contains("\\cdot") ||
+            rawText.contains("\\underbrace") || rawText.contains("\\overbrace")
         val text = if (hasLooseLatex && !rawText.contains('`')) {
             formatLooseLatexOutsideCode(rawText)
         } else {
@@ -1135,6 +1159,25 @@ internal object GuruMathAndMarkdown {
 
     private fun formatLooseLatexOutsideCode(text: String): String {
         var s = convertInlineMathInText(text)
+        // \underbrace{X}_{Y} / \overbrace{X}^{Y} → X (Y): keep the label, never the command name.
+        val braceWrapCmd = Regex("""\\(?:underbrace|overbrace)\s*\{""")
+        var braceGuard = 0
+        while (braceGuard++ < 15) {
+            val bm = braceWrapCmd.find(s) ?: break
+            val bodyGroup = readBraceGroup(s, bm.range.last) ?: break
+            var cursor = skipSpaces(s, bodyGroup.second)
+            var label = ""
+            if (cursor < s.length && (s[cursor] == '_' || s[cursor] == '^')) {
+                cursor = skipSpaces(s, cursor + 1)
+                val labelGroup = readBraceGroup(s, cursor)
+                if (labelGroup != null) {
+                    label = formatMathExpression(labelGroup.first).trim()
+                    cursor = labelGroup.second
+                }
+            }
+            val replacement = if (label.isNotEmpty()) "${bodyGroup.first} ($label)" else bodyGroup.first
+            s = s.substring(0, bm.range.first) + replacement + s.substring(cursor)
+        }
         // Only apply symbol/frac/sqrt conversion to remaining backslash commands while keeping **bold** intact
         val fracCmd = Regex("""\\d?t?frac\b""")
         var guard = 0
@@ -1163,6 +1206,8 @@ internal object GuruMathAndMarkdown {
                 s = s.replace(Regex(Regex.escape(cmd) + "(?![A-Za-z])"), uni)
             }
         }
+        // Never leak \underbrace / \overbrace construct names as literal text.
+        s = s.replace(Regex("""\\(?:underbrace|overbrace)\b"""), "")
         return s
     }
 }
@@ -1445,8 +1490,37 @@ private fun FormulaCard(
     accent: Color,
     onCopy: () -> Unit
 ) {
-    val rawLines = remember(raw) {
-        raw.replace("\\\\", "\n").lines().map { it.trim() }.filter { it.isNotEmpty() }
+    // Pair raw/formatted lines, splitting "A or B" alternatives onto separate rows so each
+    // side can render as a stacked fraction instead of one long cut-off line.
+    val (rawLines, pairedFormatted) = remember(raw, formattedLines) {
+        val baseRaw = raw.replace("\\\\", "\n").lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (baseRaw.size != formattedLines.size) {
+            baseRaw to formattedLines
+        } else {
+            val outRaw = mutableListOf<String>()
+            val outFmt = mutableListOf<String>()
+            val orSplit = Regex("""\s+or\s+""")
+            val orWrap = Regex("""\\(?:text|mathrm|mathbf|operatorname)\s*\{\s*or\s*\}""", RegexOption.IGNORE_CASE)
+            baseRaw.forEachIndexed { idx, rLine ->
+                val fLine = formattedLines[idx]
+                val rParts = rLine.replace(orWrap, " or ").split(orSplit)
+                val fParts = fLine.replace(orWrap, " or ").split(orSplit)
+                if (rParts.size > 1 && rParts.size == fParts.size) {
+                    rParts.forEachIndexed { i, part ->
+                        if (i > 0) {
+                            outRaw.add("or")
+                            outFmt.add("or")
+                        }
+                        outRaw.add(part.trim())
+                        outFmt.add(fParts[i].trim())
+                    }
+                } else {
+                    outRaw.add(rLine)
+                    outFmt.add(fLine)
+                }
+            }
+            outRaw to outFmt
+        }
     }
     Surface(
         color = FocusPalette.Surface,
@@ -1491,28 +1565,37 @@ private fun FormulaCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (rawLines.size == formattedLines.size) {
+                if (rawLines.size == pairedFormatted.size) {
                     rawLines.forEachIndexed { idx, rLine ->
-                        val stacked = remember(rLine) { GuruMathAndMarkdown.tryExtractStackedFraction(rLine) }
-                        if (stacked != null) {
-                            StackedFractionRow(stacked)
-                        } else {
+                        if (rLine.equals("or", ignoreCase = true)) {
                             Text(
-                                text = formattedLines[idx],
-                                color = FocusPalette.TextPrimary,
-                                fontSize = 18.sp,
-                                lineHeight = 27.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.3.sp
+                                text = "or",
+                                color = FocusPalette.TextMuted,
+                                fontSize = 13.sp,
+                                fontStyle = FontStyle.Italic,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
                             )
+                        } else {
+                            val stacked = remember(rLine) { GuruMathAndMarkdown.tryExtractStackedFraction(rLine) }
+                            if (stacked != null) {
+                                StackedFractionRow(stacked)
+                            } else {
+                                Text(
+                                    text = pairedFormatted[idx],
+                                    color = FocusPalette.TextPrimary,
+                                    fontSize = 18.sp,
+                                    lineHeight = 27.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.3.sp
+                                )
+                            }
                         }
                     }
                 } else {
-                    formattedLines.forEach { fLine ->
+                    pairedFormatted.forEach { fLine ->
                         Text(
                             text = fLine,
                             color = FocusPalette.TextPrimary,

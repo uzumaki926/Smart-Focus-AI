@@ -221,16 +221,32 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun setInfoNotice(msg: String) {
         statusIsInfo = true
         statusMessage = msg
+        scheduleStatusAutoClear()
     }
 
     fun setErrorNotice(msg: String) {
         statusIsInfo = false
         statusMessage = msg
+        scheduleStatusAutoClear()
     }
 
     fun clearStatusNotice() {
+        statusClearJob?.cancel()
+        statusClearJob = null
         statusIsInfo = false
         statusMessage = ""
+    }
+
+    private var statusClearJob: kotlinx.coroutines.Job? = null
+
+    /** Info/error notices dismiss themselves after 3s so nothing ever needs manual cutting. */
+    private fun scheduleStatusAutoClear() {
+        statusClearJob?.cancel()
+        statusClearJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(3_000L)
+            statusIsInfo = false
+            statusMessage = ""
+        }
     }
 
     private val persistMutex = Mutex()
@@ -656,8 +672,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 (provider.id == "custom" && (draftCustomUrl.trim() != savedCustomUrl || draftCustomName.trim() != savedCustomName))
             if (draft.isNotBlank() && draftChanged) {
                 if (!saveProvider(provider)) {
-                    statusIsInfo = false
-                    statusMessage = providerTestResults[provider.id].orEmpty()
+                    setErrorNotice(providerTestResults[provider.id].orEmpty())
                     return false
                 }
             } else if (draft.isBlank() && existing.isNotBlank()) {
@@ -900,8 +915,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun attachCameraBitmap(bitmap: Bitmap) {
         if (processingImage) return
         if (selectedImagePaths.size >= MAX_CHAT_ATTACHED_IMAGES) {
-            statusIsInfo = false
-            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
+            setErrorNotice("Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once.")
             return
         }
         val revision = composerRevision
@@ -922,8 +936,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 selectedDocumentName = null
                 selectedDocumentText = null
             } else {
-                statusIsInfo = false
-                statusMessage = "Could not save photo: ${result.exceptionOrNull()?.message}"
+                setErrorNotice("Could not save photo: ${result.exceptionOrNull()?.message}")
             }
         }
     }
@@ -932,8 +945,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (processingImage || uris.isEmpty()) return
         val remaining = MAX_CHAT_ATTACHED_IMAGES - selectedImagePaths.size
         if (remaining <= 0) {
-            statusIsInfo = false
-            statusMessage = "Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once."
+            setErrorNotice("Maximum $MAX_CHAT_ATTACHED_IMAGES images can be attached at once.")
             return
         }
         val toProcess = uris.take(remaining)
@@ -1098,8 +1110,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     clearStatusNotice()
                 }
             } else {
-                statusIsInfo = false
-                statusMessage = outcome.exceptionOrNull()?.message ?: "Could not read document."
+                setErrorNotice(outcome.exceptionOrNull()?.message ?: "Could not read document.")
             }
         }
     }

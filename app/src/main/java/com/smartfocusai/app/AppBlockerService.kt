@@ -94,6 +94,10 @@ class AppBlockerService : AccessibilityService() {
         @Volatile
         private var lastForegroundRealtimeMs: Long = 0L
 
+        /** Last window package observed by the accessibility service (read by the focus watchdog). */
+        @Volatile
+        var lastObservedWindowPackage: String = ""
+
         @Volatile
         private var serviceConnectedRealtimeMs: Long = 0L
 
@@ -272,6 +276,7 @@ class AppBlockerService : AccessibilityService() {
 
         val packageName = event.packageName?.toString()?.trim().orEmpty()
         if (packageName.isEmpty()) return
+        lastObservedWindowPackage = packageName
 
         // Delayed-swipe safety net: even if Android stopped our non-foreground TaskRemovalWatcherService
         // while the app sat idle in the background, disable Accessibility the moment the user switches
@@ -347,6 +352,12 @@ class AppBlockerService : AccessibilityService() {
                     // User entered an intentionally allowed external app (Phone, SMS, Contacts,
                     // Study Slot, or a study video/citation link launched from AI Tutor).
                     lastBlockedPackage = null
+                    if (!FocusSessionStore.hasActiveAllowedExternalSession()) {
+                        // Self-heal: the allowed-session flag was cleared while this app was still
+                        // cold-starting (stale rescue) — re-establish it so the watchdog keeps the
+                        // return pill instead of slamming the lock over the app the user opened.
+                        FocusSessionStore.markAllowedExternalLaunch(packageName = packageName)
+                    }
                     FocusSessionStore.markAllowedExternalAppArrived()
                     FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot)
                 }

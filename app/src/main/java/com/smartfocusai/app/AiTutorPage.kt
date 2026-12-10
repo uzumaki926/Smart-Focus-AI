@@ -552,8 +552,7 @@ fun AiTutorPage(
 
     fun openExternalUrl(url: String) {
         if (!isSafeExternalWebUrl(url)) {
-            vm.statusIsInfo = false
-            vm.statusMessage = "Blocked unsafe link scheme."
+            vm.setErrorNotice("Blocked unsafe link scheme.")
             return
         }
         openExternalWebUrlSafe(context, url.trim())
@@ -1666,7 +1665,13 @@ fun AiTutorPage(
                     }
 
                     if (vm.webError.isNotBlank()) {
-                        item { ErrorBanner(vm.webError, onDismiss = { vm.webError = "" }) }
+                        item {
+                            LaunchedEffect(vm.webError) {
+                                kotlinx.coroutines.delay(3_000L)
+                                vm.webError = ""
+                            }
+                            ErrorBanner(vm.webError, onDismiss = { vm.webError = "" })
+                        }
                     }
 
                     if (vm.webVideos.isNotEmpty()) {
@@ -1959,57 +1964,6 @@ fun AiTutorPage(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp)
                 ) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            FocusPalette.Cyan.copy(alpha = 0.14f),
-                                            accent.copy(alpha = 0.08f),
-                                            FocusPalette.Surface
-                                        )
-                                    )
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    brush = FocusPalette.glassBorder(FocusPalette.Cyan, topAlpha = 0.45f, bottomAlpha = 0.10f),
-                                    shape = RoundedCornerShape(18.dp)
-                                )
-                                .padding(14.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Suggested: Groq · Cerebras · Cloudflare · Gemini",
-                                        color = FocusPalette.TextPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        text = "View Guide",
-                                        color = FocusPalette.Cyan,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable { aiTutorApiGuideSeen = false }
-                                    )
-                                }
-                                Text(
-                                     text = "Smart Focus AI uses only your personal encrypted API keys (Auto model selection enabled by default). Connect any provider below for Chat Answers, AI Image Generation, Photo Reading, and Document/PDF Reading.",
-                                    color = FocusPalette.TextSecondary,
-                                    fontSize = 11.2.sp,
-                                    lineHeight = 16.sp
-                                )
-                            }
-                        }
-                    }
-
                     // Keystore plaintext fallback security warning banner (shown ONLY if OEM Keystore failed)
                     if (SecurePrefs.isUsingPlaintextFallback(context)) {
                         item {
@@ -2031,85 +1985,6 @@ fun AiTutorPage(
                                         fontSize = 11.3.sp,
                                         lineHeight = 16.sp
                                     )
-                                }
-                            }
-                        }
-                    }
-
-                    // Appearance & 1-Tap Local Backup (JSON, API keys excluded)
-                    item {
-                        Surface(
-                            color = FocusPalette.Card,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                var backupExpanded by remember { mutableStateOf(false) }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { backupExpanded = !backupExpanded },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Appearance & Local Backup", color = FocusPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                                        Text(
-                                            if (backupExpanded) "Exports chats & routine tasks as JSON (no API keys)." else "Theme toggle · Tap to expand Export / Restore",
-                                            color = FocusPalette.TextMuted,
-                                            fontSize = 10.8.sp
-                                        )
-                                    }
-                                    BotanicalThemeTogglePill(compact = false)
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = if (backupExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = if (backupExpanded) "Collapse backup" else "Expand backup",
-                                        tint = FocusPalette.TextMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                if (backupExpanded) Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (FocusSessionStore.isFocusScreenLocked(context)) {
-                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                                FocusSessionStore.markAllowedExternalLaunch()
-                                            }
-                                            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
-                                            backupExportLauncher.launch("smart_focus_backup_$stamp.json")
-                                        },
-                                        shape = RoundedCornerShape(11.dp),
-                                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Export JSON", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (FocusSessionStore.isFocusScreenLocked(context)) {
-                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                                FocusSessionStore.markAllowedExternalLaunch()
-                                            }
-                                            backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                        },
-                                        shape = RoundedCornerShape(11.dp),
-                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Upload, contentDescription = null, tint = FocusPalette.TextPrimary, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Import / Merge", color = FocusPalette.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
                                 }
                             }
                         }
@@ -3313,7 +3188,7 @@ fun AiTutorPage(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and saved quiz mistakes in one tap.",
+                                    text = "Erase all local chats, encrypted API keys, Google OAuth tokens, focus stats, routine tasks, alarms, and saved quiz mistakes in one tap. Export or Import a JSON backup (no API keys) any time.",
                                     color = FocusPalette.TextMuted,
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp
@@ -3359,6 +3234,46 @@ fun AiTutorPage(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                         }
+                                    }
+                                }
+
+                                // JSON backup (moved from the removed Appearance box — feature kept).
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (FocusSessionStore.isFocusScreenLocked(context)) {
+                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                                FocusSessionStore.markAllowedExternalLaunch()
+                                            }
+                                            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+                                            backupExportLauncher.launch("smart_focus_backup_$stamp.json")
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.Border.copy(alpha = 0.65f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Export JSON", color = FocusPalette.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (FocusSessionStore.isFocusScreenLocked(context)) {
+                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                                FocusSessionStore.markAllowedExternalLaunch()
+                                            }
+                                            backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FocusPalette.BorderStrong),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Upload, contentDescription = null, tint = FocusPalette.TextPrimary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Import / Merge", color = FocusPalette.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
