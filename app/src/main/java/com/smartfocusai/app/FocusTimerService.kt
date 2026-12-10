@@ -33,7 +33,6 @@ class FocusTimerService : Service() {
         const val ACTION_PAUSE = "com.smartfocusai.app.TIMER_PAUSE"
         const val ACTION_RESUME = "com.smartfocusai.app.TIMER_RESUME"
         const val ACTION_ADD_TIME = "com.smartfocusai.app.TIMER_ADD"
-        const val ACTION_EXIT = "com.smartfocusai.app.TIMER_EXIT"
         const val ACTION_REFRESH = "com.smartfocusai.app.TIMER_REFRESH"
 
         private const val EXTRA_STARTED_AS_FGS = "extra_started_as_fgs"
@@ -120,23 +119,6 @@ class FocusTimerService : Service() {
                     }
                 }
             }
-        }
-
-        /**
-         * Safely stops the session and tears down the foreground service without ever
-         * invoking startForegroundService() for an exit action.
-         */
-        fun exitSession(context: Context): Int {
-            val appCtx = context.applicationContext
-            val creditedMinutes = FocusSessionStore.cancelSession(appCtx)
-            FocusSessionStore.clearAllowedExternalSession()
-            FocusOverlayLockManager.hideAll(appCtx)
-            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
-            cancelCompletionAlarm(appCtx)
-            clearOngoingNotification(appCtx)
-            SmartFocusWidgetProvider.refreshAll(appCtx)
-            appCtx.stopService(Intent(appCtx, FocusTimerService::class.java))
-            return creditedMinutes
         }
 
         fun refreshNotificationIfRunning(context: Context) {
@@ -563,12 +545,20 @@ class FocusTimerService : Service() {
             }
 
             ACTION_PAUSE -> {
+                // Pause = pause, not exit: the foreground service stays alive and its ongoing
+                // notification keeps showing (now frozen + action-button-free), it never calls
+                // stopForeground()/stopSelf() here. Only the ticking runnable/watchdog/overlay stop.
                 FocusSessionStore.pauseSession(this)
                 cancelCompletionAlarm(this)
+                handler.removeCallbacks(timerRunnable)
+                cancelWatchdog()
+                FocusOverlayLockManager.hideAll(this)
                 lastWidgetMinuteBucket = -1
                 SmartFocusWidgetProvider.refreshAll(this)
-                stopForegroundAndSelf(keepOverlayIfLocked = false)
-                return START_NOT_STICKY
+                if (canPostNotifications(this)) {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.notify(NOTIFICATION_ID, buildOngoingNotification(FocusSessionStore.getSnapshot(this)))
+                }
             }
 
             ACTION_ADD_TIME -> {
@@ -606,23 +596,6 @@ class FocusTimerService : Service() {
                         manager.notify(NOTIFICATION_ID, buildOngoingNotification(snapshot))
                     }
                 }
-            }
-
-            ACTION_EXIT -> {
-                val current = FocusSessionStore.getSnapshot(this)
-                // Prevent bypassing Strict Mode from the notification shade
-                if (current.isActive && current.strictMode) {
-                    return START_NOT_STICKY
-                }
-                FocusSessionStore.cancelSession(this)
-                FocusSessionStore.clearAllowedExternalSession()
-                FocusOverlayLockManager.hideAll(this)
-                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
-                cancelCompletionAlarm(this)
-                lastWidgetMinuteBucket = -1
-                SmartFocusWidgetProvider.refreshAll(this)
-                stopForegroundAndSelf()
-                return START_NOT_STICKY
             }
 
             else -> {
@@ -680,12 +653,17 @@ class FocusTimerService : Service() {
         val title = "${snapshot.label} · $formatted"
         val elapsed = (snapshot.plannedSeconds - snapshot.remainingSeconds)
             .coerceIn(0, snapshot.plannedSeconds.coerceAtLeast(1))
+        val contentText = if (snapshot.isPaused) {
+            "Paused · open the app to resume"
+        } else {
+            "$shieldStatus · Ends at ${formatEndClockTime(snapshot.remainingSeconds)}"
+        }
 
         val builder = NotificationCompat.Builder(this, ONGOING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_focus)
             .setColor(0xFF38BDF8.toInt())
             .setContentTitle(title)
-            .setContentText("$shieldStatus · Ends at ${formatEndClockTime(snapshot.remainingSeconds)}")
+            .setContentText(contentText)
             .setContentIntent(openPi)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
