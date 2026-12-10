@@ -1,9 +1,15 @@
 package com.smartfocusai.app
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -60,6 +66,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
@@ -338,6 +345,18 @@ internal fun FocusHubPage(
     var showCustomLabelDialog by remember { mutableStateOf(false) }
     var subjectPickerExpanded by remember { mutableStateOf(false) }
 
+    // 1.10: surface denied POST_NOTIFICATIONS state instead of only requesting it once, silently,
+    // and then never mentioning it again. Re-checked on every syncFromStore() tick (existing 500ms
+    // ticker below) so it reflects a grant made from system Settings without needing a restart.
+    var notificationsDenied by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var notificationsCardDismissed by rememberSaveable { mutableStateOf(false) }
+
     val presetDurations = listOf(5, 15, 25, 30, 45, 60, 90, 120)
 
     val selectedSlotPackages = slots.mapNotNull { it.firstOrNull() }.distinct()
@@ -398,6 +417,13 @@ internal fun FocusHubPage(
             FocusSessionStore.clearCompletedBanner(context)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             subScreen = FocusSubScreen.COMPLETED
+        }
+        val nowDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        if (nowDenied != notificationsDenied) {
+            notificationsDenied = nowDenied
+            if (!nowDenied) notificationsCardDismissed = false
         }
     }
 
@@ -1149,6 +1175,63 @@ internal fun FocusHubPage(
                 onOpenDailyGoal = { showGoalDialog = true },
                 onOpenPrivacy = { showFullPrivacyPolicyDialog = true }
             )
+        }
+
+        if (notificationsDenied && !notificationsCardDismissed) {
+            Surface(
+                color = FocusPalette.MarigoldWash,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FocusPaper.Amber.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.NotificationsOff,
+                        contentDescription = null,
+                        tint = FocusPaper.Amber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Notifications are off",
+                            color = FocusPaper.TextPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "The timer notification and your daily reminder won't appear until you allow notifications.",
+                            color = FocusPalette.Amber,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text(
+                                text = "Open Settings",
+                                color = FocusPaper.TextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            )
+                            Text(
+                                text = "Dismiss",
+                                color = FocusPaper.TextMuted,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { notificationsCardDismissed = true }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // 2. Signature Centered Subject Pill + Expandable Subject Chips
