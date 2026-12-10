@@ -5,8 +5,16 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Restores enabled daily focus reminders after device reboot or app update,
- * and completes any focus session whose wall-clock deadline elapsed while powered off.
+ * Restores enabled daily focus reminders after device reboot, app update, or the device clock/
+ * timezone changing, and completes any focus session whose wall-clock deadline elapsed while
+ * powered off.
+ *
+ * All exact alarms (daily reminder, per-task routine reminders, session completion) are scheduled
+ * against wall-clock time. A manual clock edit or a timezone change (e.g. travel) leaves any
+ * already-scheduled alarm firing at the wrong local time until something recomputes it - which
+ * previously only happened on BOOT_COMPLETED/MY_PACKAGE_REPLACED. ACTION_TIME_CHANGED and
+ * ACTION_TIMEZONE_CHANGED are both on Android's manifest-broadcast-exception allowlist, so a
+ * normal manifest-declared receiver still works for them on Android 8+.
  *
  * Intentionally does NOT start a foreground service from BOOT_COMPLETED to comply with
  * Android 14–15 background FGS start restrictions.
@@ -14,7 +22,11 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != Intent.ACTION_TIME_CHANGED &&
+            action != Intent.ACTION_TIMEZONE_CHANGED
+        ) {
             return
         }
 
