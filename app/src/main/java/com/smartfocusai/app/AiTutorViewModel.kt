@@ -28,6 +28,10 @@ private const val GURU_AUTO_MODEL_MIGRATED_KEY = "auto_model_migrated_v1"
 private const val GURU_IMAGE_API_KEY = "dedicated_image_api_key"
 private const val GURU_IMAGE_CF_ACCOUNT_KEY = "dedicated_image_cf_account_id"
 internal const val MAX_CHAT_ATTACHED_IMAGES = 6
+// 2.8: chat history previously had no upper bound at all - a years-long user (or a bug looping
+// createNewChat) could grow chats.json without limit. Generous enough to never trim an ordinary
+// user's real history; only guards against unbounded growth.
+private const val MAX_STORED_CHATS = 300
 
 class AiTutorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -801,8 +805,38 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun updateAndPersistChats(updated: List<GuruChat>, flushSynchronously: Boolean = false) {
+    /**
+     * Enforces [MAX_STORED_CHATS] so chat history cannot grow without bound. Pinned chats are
+     * never dropped; among unpinned chats the oldest-by-[GuruChat.updatedAt] are dropped first.
+     * Relative order of surviving chats is preserved (no resort), so this never changes which
+     * chat the UI shows first for a user who stays under the cap - the overwhelming majority.
+     */
+    private fun applyChatRetentionCap(updated: List<GuruChat>): List<GuruChat> {
+        if (updated.size <= MAX_STORED_CHATS) return updated
+        val pinnedIds = updated.filter { it.isPinned }.map { it.id }.toSet()
+        val unpinnedKeepCount = (MAX_STORED_CHATS - pinnedIds.size).coerceAtLeast(0)
+        val keepUnpinnedIds = updated
+            .filterNot { it.isPinned }
+            .sortedByDescending { it.updatedAt }
+            .take(unpinnedKeepCount)
+            .map { it.id }
+            .toSet()
+        val keepIds = pinnedIds + keepUnpinnedIds
+        val kept = updated.filter { it.id in keepIds }
+        val dropped = updated.filterNot { it.id in keepIds }
+        if (dropped.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                dropped.forEach { chat ->
+                    runCatching { AiTutorStorage.deleteAttachmentsForChat(appCtx, chat, kept) }
+                }
+            }
+        }
+        return kept
+    }
+
+    private fun updateAndPersistChats(updatedRaw: List<GuruChat>, flushSynchronously: Boolean = false) {
         if (dataResetInProgress) return
+        val updated = applyChatRetentionCap(updatedRaw)
         chats = updated
         if (flushSynchronously) {
             // Prompt durability: land the user's message on disk BEFORE generation starts, so an
