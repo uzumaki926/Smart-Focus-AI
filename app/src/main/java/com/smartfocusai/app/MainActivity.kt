@@ -344,6 +344,24 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, hardBackBlockCallback)
         FocusSessionStore.registerListener(applicationContext, sessionPrefListener)
 
+        // 1.5: restore the live foreground timer notification/ticker when the app is reopened
+        // after its process died mid-session (OS memory kill, force-stop, crash). The store
+        // already restores correct remaining/paused/blocked state to the UI on its own, but the
+        // actual FocusTimerService instance and its ongoing notification do not come back without
+        // an explicit restart - and a foreground-launch context like this one (the user just
+        // opened the app) is required to legally call startForegroundService() again, unlike a
+        // background broadcast receiver. Only do this for a session that is actually running
+        // (not paused, not already expired): a paused session has nothing to tick/notify, and an
+        // already-expired one is completed exactly once by FocusHubScreen's own
+        // reconcileIfExpired() on first load (unchanged) - restarting the service for either
+        // would just start it and have it immediately stop itself with no visible effect.
+        run {
+            val snap = FocusSessionStore.getSnapshot(applicationContext)
+            if (snap.isActive && !snap.isPaused && snap.remainingMs > 0L && !FocusTimerService.isServiceRunning) {
+                FocusTimerService.start(applicationContext)
+            }
+        }
+
         handleNavigationIntent(intent)
 
         setContent {
