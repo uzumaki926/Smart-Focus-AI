@@ -42,7 +42,6 @@ class GuruNewFeaturesTest {
     @Test
     fun wordLimitEnforces2000WordInputCapAndReadingTime() {
         assertEquals(2_000, GuruWordLimit.MAX_USER_PROMPT_WORDS)
-        assertEquals(5_000, GuruWordLimit.MAX_AI_ANSWER_WORDS)
         assertEquals(0, GuruWordLimit.countWords("   "))
         assertEquals(4, GuruWordLimit.countWords("hello   world\nfrom  india"))
 
@@ -381,10 +380,10 @@ class GuruNewFeaturesTest {
 
     @Test
     fun adaptiveTokenBudgetMatchesPromptComplexity() {
-        assertEquals(380, DirectGoogleChatClient.computeAdaptiveMaxTokens("ky kar rahe ho", isCasual = true, wantsPdf = false, wantsSlides = false))
-        assertEquals(2_400, DirectGoogleChatClient.computeAdaptiveMaxTokens("explain Newton's first law", isCasual = false, wantsPdf = false, wantsSlides = false))
-        assertEquals(7_200, DirectGoogleChatClient.computeAdaptiveMaxTokens("write a detailed 4000 word complete chapter guide on thermodynamics", isCasual = false, wantsPdf = false, wantsSlides = false))
-        assertEquals(7_200, DirectGoogleChatClient.computeAdaptiveMaxTokens("organic chemistry notes", isCasual = false, wantsPdf = true, wantsSlides = false))
+        assertEquals(1_024, DirectGoogleChatClient.computeAdaptiveMaxTokens("ky kar rahe ho", isCasual = true, wantsPdf = false, wantsSlides = false))
+        assertEquals(8_192, DirectGoogleChatClient.computeAdaptiveMaxTokens("explain Newton's first law", isCasual = false, wantsPdf = false, wantsSlides = false))
+        assertEquals(16_384, DirectGoogleChatClient.computeAdaptiveMaxTokens("write a detailed 4000 word complete chapter guide on thermodynamics", isCasual = false, wantsPdf = false, wantsSlides = false))
+        assertEquals(16_384, DirectGoogleChatClient.computeAdaptiveMaxTokens("organic chemistry notes", isCasual = false, wantsPdf = true, wantsSlides = false))
         assertTrue(GuruIntentRouter.wantsLongDetailedAnswer("Explain complete history of India in 3000 words"))
         assertFalse(GuruIntentRouter.wantsLongDetailedAnswer("What is the formula for water?"))
     }

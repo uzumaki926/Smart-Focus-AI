@@ -555,11 +555,10 @@ internal fun requestAiProvider(
                 "Rely on web search / live sources only when the question truly needs fresh, external or source-verifiable facts; never for greetings, casual chat or standard textbook concepts. " +
                 "Be honest about uncertainty: if unsure, say so briefly and give the most likely answer with a caveat — never invent facts, numbers, dates or URLs. " +
                 "Match depth to the student's level: simpler words and shorter steps for beginners (honour the KNOWN ABOUT THE USER block when present), deeper derivations for advanced learners.\n" +
-                "ADAPTIVE RESPONSE LENGTH (up to 5,000 words maximum):\n" +
-                "- Match your word count strictly to the topic and user prompt — NEVER pad a simple question with fluff, and NEVER cut a deep topic short.\n" +
-                "- Casual chat / greeting / tiny fact → crisp 1–4 sentences.\n" +
-                "- Normal concept or short doubt → focused, clear ~150–650 words.\n" +
-                "- Deep-dive, full chapter, one-shot notes, essay, complete guide, long exam answer, or explicit detail request → rich, exhaustive, well-structured notes up to ~5,000 words (intuition, theory, derivations/formulas, tables, worked examples, real-life applications, common mistakes, and revision checklist).\n" +
+                "RESPONSE LENGTH — no fixed word limit, you decide:\n" +
+                "- Match length strictly to what the question deserves: NEVER pad a simple question with fluff, and NEVER cut a deep topic short.\n" +
+                "- Casual chat / greeting / tiny fact → a natural brief reply.\n" +
+                "- Study, concept, exam, essay or deep-dive requests → give the full treatment the topic needs (steps, intuition, examples, tables, worked problems, common mistakes) for as many words as that takes. There is NO upper word cap — do not stop early to stay short and do not count words.\n" +
                 "Formatting rules for crisp, clean mobile reading:\n" +
                 "- Clean Markdown only when helpful: short `##` section headings, **bold** for key terms and final answers, short paragraphs, numbered steps, or compact bullet points. NO emoji spam and NO decorative ASCII lines (never use ====, ~~~~, or ****).\n" +
                 "- For math, physics, and chemistry formulas: write clean readable notation (×, ÷, ±, √, π, θ, Δ, α, β, ≤, ≥, ≠, ≈, →, °, superscripts like x², 10⁻³, subscripts like H₂O, CO₂). " +
@@ -595,8 +594,8 @@ internal fun requestAiProvider(
             isGemini -> 12_288
             isReasoning && isDeepRequest -> 12_288
             isReasoning -> 8_192
-            isDeepRequest -> 7_500
-            else -> 4_096
+            isDeepRequest -> 9_216
+            else -> 6_144
         }
 
         // Fast adaptive vision upload: keep single/multi-photo payloads crisp (~1440px, <=460KB/photo)

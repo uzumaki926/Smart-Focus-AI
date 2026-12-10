@@ -1,8 +1,19 @@
 package com.smartfocusai.app
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.MediaStore
 import org.json.JSONArray
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Free, fully on-device long-term memory for the AI tutor.
@@ -13,13 +24,45 @@ import org.json.JSONArray
  * On every send the memory block is appended to the system instruction so the model
  * can personalise answers naturally.
  *
+ * The student stays in control: a dedicated "My Memory" screen shows every stored fact
+ * (with add & delete), the live capacity meter, and every change is mirrored to a plain
+ * text file in the phone's own files: `Documents/Smart Focus Memory/smart_focus_memory.txt`.
+ *
+ * Capacity rule: the memory may use at most **7% of the phone's total storage**
+ * (64 GB → ~4.5 GB, 128 GB → ~9 GB, 256 GB → ~18 GB …) plus a ROM-scaled fact-count
+ * ceiling, so it can never slow the phone down. Only genuinely useful facts are kept —
+ * never raw chat logs.
+ *
  * The student stays in control: sending "forget memory" / "clear memory" wipes it.
  */
 internal object SmartFocusMemory {
 
     private const val PREFS = "smart_focus_ai_memory"
     private const val KEY_FACTS = "facts_json"
-    private const val MAX_FACTS = 12
+
+    /** Memory budget = this share of the phone's total storage (7%). */
+    private const val STORAGE_SHARE = 7
+    /** Hard sanity ceiling on stored facts (efficiency guard; byte budget is the real limit). */
+    private const val ABSOLUTE_MAX_FACTS = 600
+    /** Facts injected into the chat prompt (latest N) so answers stay fast & light. */
+    private const val MAX_INJECTED_FACTS = 60
+    /** One fact is capped so a single note can never bloat the store. */
+    private const val MAX_SINGLE_FACT_CHARS = 500
+
+    private const val FOLDER_DISPLAY = "Smart Focus Memory"
+    private const val FILE_NAME = "smart_focus_memory.txt"
+
+    private val syncExecutor = Executors.newSingleThreadExecutor()
+
+    enum class AddResult { OK, EMPTY, DUPLICATE, FULL }
+
+    /** Live capacity snapshot for the My Memory screen. */
+    data class StorageInfo(
+        val factCount: Int,
+        val usedBytes: Long,
+        val capBytes: Long,
+        val totalBytes: Long
+    )
 
     private val clearCommandRegex = Regex(
         """(?i)^\s*(forget|clear|reset|delete)\s+(your\s+)?(all\s+)?(user\s+)?memory\b|^\s*memory\s+(clear|forget|reset)\b|^\s*yaad\s+mat\s+rakh"""
@@ -48,7 +91,7 @@ internal object SmartFocusMemory {
         "UPSC" to Regex("""(?i)\bupsc\b"""),
         "SSC" to Regex("""(?i)\bssc\b"""),
         "CLAT" to Regex("""(?i)\bclat\b"""),
-        "CAT" to Regex("""(?i)\bcat\s+exam\b|\bmba\s+entrance\b"""),
+        "CAT" to Regex("""(?i)\bcat\s*exam\b|\bmba\s*entrance\b"""),
         "NDA" to Regex("""(?i)\bnda\b""")
     )
 
@@ -59,12 +102,14 @@ internal object SmartFocusMemory {
         val prefs = prefs(context)
         if (clearCommandRegex.containsMatchIn(msg)) {
             save(prefs, emptyList())
+            scheduleFolderSync(context)
             return
         }
         val facts = extractFacts(msg)
         if (facts.isEmpty()) return
         val existing = load(prefs).toMutableList()
         var changed = false
+        val cap = storageCapBytes()
         for (fact in facts) {
             val prefix = fact.substringBefore(':') + ":"
             if (prefix in updatablePrefixes) {
@@ -75,27 +120,210 @@ internal object SmartFocusMemory {
                 continue
             }
             if (existing.none { it.equals(fact, ignoreCase = true) }) {
+                // Stop noting new facts once the storage budget is spent ("ab nahi ho sakta").
+                if (bytesOf(existing + fact) > cap) continue
                 existing.add(fact)
                 changed = true
             }
         }
-        while (existing.size > MAX_FACTS) {
-            existing.removeAt(0)
-            changed = true
+        enforceCaps(existing, cap)
+        if (changed) {
+            save(prefs, existing)
+            scheduleFolderSync(context)
         }
-        if (changed) save(prefs, existing)
     }
 
     /** Returns the memory block to append to the system instruction ("" when empty). */
     fun recall(context: Context): String {
         val facts = load(prefs(context))
         if (facts.isEmpty()) return ""
-        return facts.joinToString("\n") { "- $it" }
+        // Chat prompt stays light: inject only the latest facts, never the whole store.
+        val injected = if (facts.size > MAX_INJECTED_FACTS) facts.takeLast(MAX_INJECTED_FACTS) else facts
+        val bullets = injected.joinToString("\n") { "- $it" }
+        return if (injected.size < facts.size) {
+            "(${facts.size} memories stored — showing the latest ${injected.size})\n$bullets"
+        } else {
+            bullets
+        }
+    }
+
+    /** All stored facts for the My Memory screen. */
+    fun facts(context: Context): List<String> = load(prefs(context))
+
+    /** Live capacity numbers for the My Memory screen. */
+    fun storageInfo(context: Context): StorageInfo {
+        val facts = load(prefs(context))
+        val total = totalStorageBytes()
+        return StorageInfo(
+            factCount = facts.size,
+            usedBytes = bytesOf(facts),
+            capBytes = storageCapBytes(total),
+            totalBytes = total
+        )
+    }
+
+    /** Adds a fact written by the student themselves from the My Memory screen. */
+    fun addManualFact(context: Context, raw: String): AddResult {
+        val text = raw.trim().take(MAX_SINGLE_FACT_CHARS)
+        if (text.isEmpty()) return AddResult.EMPTY
+        val prefs = prefs(context)
+        val existing = load(prefs).toMutableList()
+        if (existing.any { it.equals(text, ignoreCase = true) }) return AddResult.DUPLICATE
+        val cap = storageCapBytes()
+        if (bytesOf(existing + text) > cap) return AddResult.FULL
+        val prefix = text.substringBefore(':') + ":"
+        if (prefix in updatablePrefixes) existing.removeAll { it.startsWith("$prefix ") }
+        existing.add(text)
+        enforceCaps(existing, cap)
+        save(prefs, existing)
+        scheduleFolderSync(context)
+        return AddResult.OK
+    }
+
+    /** Removes one fact from the My Memory screen. */
+    fun deleteFact(context: Context, fact: String) {
+        val prefs = prefs(context)
+        val existing = load(prefs).toMutableList()
+        if (existing.remove(fact)) {
+            save(prefs, existing)
+            scheduleFolderSync(context)
+        }
     }
 
     fun clear(context: Context) {
         save(prefs(context), emptyList())
+        scheduleFolderSync(context)
     }
+
+    // ---------------------------------------------------------------------
+    // Storage capacity (7% of the phone's ROM) & efficiency guards
+    // ---------------------------------------------------------------------
+
+    private fun totalStorageBytes(): Long = runCatching {
+        StatFs(Environment.getExternalStorageDirectory().path).totalBytes
+    }.getOrDefault(8L * 1024L * 1024L * 1024L)
+
+    private fun storageCapBytes(total: Long = totalStorageBytes()): Long =
+        (total / 100L) * STORAGE_SHARE
+
+    /** ROM-scaled fact ceiling: 64 GB → 192, 128 GB → 378, 256 GB+ → 600 (hard cap). */
+    private fun maxFactsFor(total: Long = totalStorageBytes()): Int {
+        val gb = total / (1024L * 1024L * 1024L)
+        return (gb * 3L).toInt().coerceIn(30, ABSOLUTE_MAX_FACTS)
+    }
+
+    private fun bytesOf(facts: List<String>): Long =
+        facts.joinToString("\n").toByteArray(Charsets.UTF_8).size.toLong()
+
+    private fun enforceCaps(facts: MutableList<String>, cap: Long) {
+        while (facts.size > maxFactsFor() || bytesOf(facts) > cap) {
+            if (facts.isEmpty()) break
+            facts.removeAt(0)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Phone-files mirror: Documents/Smart Focus Memory/smart_focus_memory.txt
+    // ---------------------------------------------------------------------
+
+    /** Mirrors the memory to the phone's file storage off the main thread (debounced by a single worker). */
+    fun scheduleFolderSync(context: Context) {
+        val appCtx = context.applicationContext
+        syncExecutor.execute {
+            runCatching { writeMemoryFolder(appCtx) }
+        }
+    }
+
+    private fun writeMemoryFolder(context: Context) {
+        val facts = load(prefs(context))
+        val total = totalStorageBytes()
+        val content = buildString {
+            appendLine("Smart Focus AI — My Memory")
+            appendLine("Updated: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}")
+            appendLine(
+                "${facts.size} memories · ${humanBytes(bytesOf(facts))} used of " +
+                    "${humanBytes(storageCapBytes(total))} limit (7% of ${humanBytes(total)} phone storage)"
+            )
+            appendLine()
+            appendLine("What Smart Focus AI has learned about you:")
+            if (facts.isEmpty()) {
+                appendLine("- (nothing yet — chat naturally or add notes in the app's My Memory screen)")
+            } else {
+                facts.forEach { appendLine("- $it") }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            writeToMediaStore(context, content)
+        } else {
+            writeToPublicLegacy(context, content)
+        }
+    }
+
+    /** Android 10+: create/update the file inside Documents/Smart Focus Memory with no permissions. */
+    private fun writeToMediaStore(context: Context, content: String) {
+        val resolver = context.contentResolver
+        val relativePath = Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER_DISPLAY + "/"
+        var uri: android.net.Uri? = null
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+            arrayOf(FILE_NAME, "$FOLDER_DISPLAY%"),
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                uri = ContentUris.withAppendedId(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    cursor.getLong(0)
+                )
+            }
+        }
+        val target = uri ?: run {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, FILE_NAME)
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+        }
+        resolver.openOutputStream(target, "wt")?.use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+        } ?: return
+        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        resolver.update(target, done, null, null)
+    }
+
+    /** Android 8–9: public Documents folder (WRITE_EXTERNAL_STORAGE), app-specific fallback. */
+    private fun writeToPublicLegacy(context: Context, content: String) {
+        val publicOk = runCatching {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                FOLDER_DISPLAY
+            )
+            dir.mkdirs()
+            File(dir, FILE_NAME).writeText(content, Charsets.UTF_8)
+        }.isSuccess
+        if (!publicOk) {
+            runCatching {
+                val base = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+                    ?: context.filesDir
+                val dir = File(base, FOLDER_DISPLAY)
+                dir.mkdirs()
+                File(dir, FILE_NAME).writeText(content, Charsets.UTF_8)
+            }
+        }
+    }
+
+    private fun humanBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        else -> "$bytes B"
+    }
+
+    /** Format helper for the My Memory screen capacity card. */
+    fun formatBytes(bytes: Long): String = humanBytes(bytes)
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

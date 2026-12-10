@@ -153,8 +153,8 @@ object DirectGoogleChatClient {
     }
 
     /**
-     * Computes adaptive `max_tokens` supporting up to ~5,000 words (~7,200 tokens) for deep-dive
-     * requests while keeping casual and quick replies fast & concise.
+     * Computes a generous `max_tokens` ceiling — the model itself decides how long the
+     * answer should be (no app-side word limit); short replies simply stop early.
      */
     internal fun computeAdaptiveMaxTokens(
         question: String,
@@ -162,9 +162,9 @@ object DirectGoogleChatClient {
         wantsPdf: Boolean,
         wantsSlides: Boolean = false
     ): Int {
-        if (isCasual) return 380
-        if (wantsPdf || wantsSlides || GuruIntentRouter.wantsLongDetailedAnswer(question)) return 7_200
-        return 2_400
+        if (isCasual) return 1_024
+        if (wantsPdf || wantsSlides || GuruIntentRouter.wantsLongDetailedAnswer(question)) return 16_384
+        return 8_192
     }
 
     internal fun filterRelevantSources(question: String, sources: List<GuruWebSource>): List<GuruWebSource> {

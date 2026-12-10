@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
@@ -969,6 +970,7 @@ fun AiTutorPage(
                         "web_search" -> "Web Search"
                         "connectors" -> "Connectors & Cloud"
                         "history" -> "Chat History"
+                        "memory" -> "My Memory"
                         else -> ""
                     },
                     color = FocusPalette.TextPrimary,
@@ -1115,6 +1117,24 @@ fun AiTutorPage(
                                             Icons.Default.Extension,
                                             contentDescription = "Connectors",
                                             tint = if (vm.isGoogleDriveConnected) FocusPalette.Marigold else Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    IconButton(
+                                        onClick = {
+                                            vm.clearStatusNotice()
+                                            vm.screen = "memory"
+                                        },
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Person,
+                                            contentDescription = "My Memory",
+                                            tint = Color.White,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -3291,6 +3311,10 @@ fun AiTutorPage(
                         vm.screen = "settings"
                     }
                 )
+            }
+
+            "memory" -> {
+                AiMemoryScreen(accent = accent)
             }
 
             else -> {

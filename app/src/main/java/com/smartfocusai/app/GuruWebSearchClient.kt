@@ -52,12 +52,11 @@ private const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
 /**
- * Word counting & clamping utilities for AI Tutor input (up to 2,000 words) and adaptive
- * output display (up to ~5,000 words).
+ * Word counting & clamping utilities for the AI Tutor *input* (up to 2,000 words).
+ * AI answers have NO word limit — the model decides the right length per prompt.
  */
 internal object GuruWordLimit {
     const val MAX_USER_PROMPT_WORDS = 2_000
-    const val MAX_AI_ANSWER_WORDS = 5_000
 
     private val wordTokenRegex = Regex("""\S+""")
 
@@ -404,7 +403,7 @@ internal object GuruIntentRouter {
         }.trim().take(120)
     }
 
-    /** Returns true when the user asks for an exhaustive, in-depth explanation (up to ~5,000 words). */
+    /** Returns true when the user asks for an exhaustive, in-depth explanation. */
     fun wantsLongDetailedAnswer(prompt: String): Boolean {
         val clean = prompt.trim()
         if (clean.isEmpty()) return false
