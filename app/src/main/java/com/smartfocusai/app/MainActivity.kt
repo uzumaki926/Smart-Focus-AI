@@ -60,6 +60,10 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -642,6 +646,32 @@ fun SmartFocusApp(
         }
     }
 
+    // Focus-session completion feedback that survives navigation: the Focus tab's own ticker
+    // (FocusHubScreen.syncFromStore) only runs while that tab is composed, so a session ending
+    // while the user is on Routine/AI Tutor previously produced no in-app feedback at all (only
+    // the system notification). This app-wide poller catches the same completedBannerPending
+    // transition and surfaces a Snackbar on any other tab, without consuming the banner flag -
+    // visiting Focus afterwards still shows the full FocusCompletionView exactly as before.
+    val completionSnackbarHostState = remember { SnackbarHostState() }
+    var lastSnackbarCompletionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val snap = FocusSessionStore.getSnapshot(context)
+            val completion = snap.lastCompletion
+            if (snap.completedBannerPending && completion != null && selectedPage != "Focus") {
+                val key = "${completion.todayCompletedSessions}_${completion.minutes}_${completion.label}"
+                if (key != lastSnackbarCompletionKey) {
+                    lastSnackbarCompletionKey = key
+                    completionSnackbarHostState.showSnackbar(
+                        message = "Session complete - ${completion.minutes} min of ${completion.label}. Open Focus to see details.",
+                        duration = SnackbarDuration.Long
+                    )
+                }
+            }
+            delay(1000L)
+        }
+    }
+
     LaunchedEffect(requestedTabNonce) {
         if (requestedTabNonce > 0) {
             selectedPage = requestedTab
@@ -1155,6 +1185,15 @@ fun SmartFocusApp(
                             onClick = { selectedPage = "AI Tutor" }
                         )
                     }
+                }
+                SnackbarHost(
+                    hostState = completionSnackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 64.dp)
+                ) { data ->
+                    Snackbar(snackbarData = data)
                 }
                 }
             }
