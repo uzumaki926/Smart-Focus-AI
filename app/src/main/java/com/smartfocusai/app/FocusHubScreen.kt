@@ -3054,6 +3054,13 @@ private fun FocusCompletionView(
             ) {
                 CompletionStatRow("Completed Duration", "${summary.minutes} min", FocusPaper.Coral)
                 CompletionStatRow("Subject", summary.label, FocusPaper.TextPrimary)
+                if (summary.blockedAttempts > 0) {
+                    CompletionStatRow(
+                        "Distracting Apps Blocked",
+                        "${summary.blockedAttempts}",
+                        FocusPaper.TextPrimary
+                    )
+                }
                 HorizontalDivider(color = FocusPaper.SandDeep)
                 CompletionStatRow(
                     "Today’s Total Focus",
