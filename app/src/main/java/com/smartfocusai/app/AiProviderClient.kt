@@ -314,8 +314,12 @@ internal fun validateCustomApiEndpoint(rawUrl: String): Result<String> {
         if (scheme != "https") {
             return Result.failure(Exception("Custom API URL must use https:// to protect your API key."))
         }
-        if (uri.host.isNullOrBlank()) {
+        val host = uri.host?.trim()?.lowercase()?.trim('[', ']').orEmpty()
+        if (host.isEmpty()) {
             return Result.failure(Exception("Custom API URL must include a valid host name."))
+        }
+        if (isLoopbackOrPrivateHost(host)) {
+            return Result.failure(Exception("Custom API URL cannot point to a local or private network address."))
         }
         Result.success(trimmed)
     } catch (_: Exception) {
