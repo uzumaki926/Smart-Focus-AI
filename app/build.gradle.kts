@@ -64,12 +64,15 @@ android {
         }
 
         getByName("release") {
-            // TEMPORARY: R8 disabled to isolate release-only tap crashes reported on the
-            // AI Tutor screen (debug/minify-off builds never crash). Working releases before
-            // b67f149 were minified fine, so once the real crasher is identified R8 can be
-            // re-enabled together with the keep rules below. Same signing key → in-place update.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 shrinking/obfuscation is scoped to third-party libraries only.
+            // com.smartfocusai.app.** itself is fully kept (see proguard-rules.pro) because an
+            // earlier attempt at full minification caused unreproduced release-only crashes on
+            // the AI Tutor screen with no device available in this environment to root-cause it.
+            // This still shrinks/obfuscates the large bundled deps (ML Kit, pdfbox-android,
+            // Compose runtime) and removes unused resources, which is where most of the APK-size
+            // and reverse-engineering-hardening benefit comes from anyway.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
