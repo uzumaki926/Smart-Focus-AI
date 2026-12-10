@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import java.io.File
 import java.text.SimpleDateFormat
@@ -260,6 +261,7 @@ internal object SmartFocusMemory {
     }
 
     /** Android 10+: create/update the file inside Documents/Smart Focus Memory with no permissions. */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeToMediaStore(context: Context, content: String) {
         val resolver = context.contentResolver
         val relativePath = Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER_DISPLAY + "/"
