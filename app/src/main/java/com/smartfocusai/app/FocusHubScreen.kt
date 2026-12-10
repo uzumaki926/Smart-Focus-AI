@@ -3332,6 +3332,9 @@ private fun FocusHistoryView(
                                 text = buildString {
                                     append(rec.status)
                                     append(" · ${formatRelativeTimestamp(rec.timestamp)}")
+                                    if (rec.blockedAttempts > 0) {
+                                        append(" · ${rec.blockedAttempts} blocked")
+                                    }
                                 },
                                 color = FocusPaper.TextMuted,
                                 fontSize = 11.sp
@@ -3344,7 +3347,13 @@ private fun FocusHistoryView(
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = "${rec.minutes}m",
+                                // Ended-early sessions show actual/planned ("12/25m"); completed
+                                // sessions show just the duration ("25m") since actual == planned.
+                                text = if (rec.minutes != rec.plannedMinutes) {
+                                    "${rec.minutes}/${rec.plannedMinutes}m"
+                                } else {
+                                    "${rec.minutes}m"
+                                },
                                 color = if (completed) Color.White else FocusPaper.Amber,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,

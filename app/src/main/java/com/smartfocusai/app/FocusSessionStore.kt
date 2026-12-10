@@ -25,7 +25,13 @@ data class FocusSessionRecord(
     val blockedAppsCount: Int,
     val blockedAttempts: Int = 0,
     val label: String = "Deep Study",
-    val strictMode: Boolean = false
+    val strictMode: Boolean = false,
+    // The originally selected/planned duration, distinct from `minutes` (the actual credited
+    // duration) when a session ends early. Defaults to `minutes` for callers/old stored JSON
+    // that predate this field, meaning they render as planned == actual (a safe assumption for
+    // every "Completed" record, which is the only status that existed before cancelSession() had
+    // a reachable UI entry point).
+    val plannedMinutes: Int = minutes
 )
 
 data class FocusCompletionSummary(
@@ -551,7 +557,8 @@ object FocusSessionStore {
                     blockedAppsCount = blockedCount,
                     blockedAttempts = blockedAttempts,
                     label = label,
-                    strictMode = strict
+                    strictMode = strict,
+                    plannedMinutes = (plannedSec / 60).coerceAtLeast(creditedMinutes)
                 )
             )
             editor
@@ -974,6 +981,7 @@ object FocusSessionStore {
                     .put("blockedAttempts", item.blockedAttempts)
                     .put("label", item.label)
                     .put("strictMode", item.strictMode)
+                    .put("plannedMinutes", item.plannedMinutes)
             )
         }
         return arr.toString()
@@ -985,15 +993,19 @@ object FocusSessionStore {
             val arr = JSONArray(json ?: "[]")
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
+                val parsedMinutes = obj.optInt("minutes", 1).coerceAtLeast(1)
                 result.add(
                     FocusSessionRecord(
-                        minutes = obj.optInt("minutes", 1).coerceAtLeast(1),
+                        minutes = parsedMinutes,
                         status = obj.optString("status", "Completed"),
                         timestamp = obj.optLong("timestamp", 0L),
                         blockedAppsCount = obj.optInt("blockedAppsCount", 0).coerceAtLeast(0),
                         blockedAttempts = obj.optInt("blockedAttempts", 0).coerceAtLeast(0),
                         label = obj.optString("label", DEFAULT_LABEL).ifBlank { DEFAULT_LABEL },
-                        strictMode = obj.optBoolean("strictMode", false)
+                        strictMode = obj.optBoolean("strictMode", false),
+                        // Older stored records predate this field; default to `minutes` so they
+                        // render as planned == actual rather than a misleading "0/X min".
+                        plannedMinutes = obj.optInt("plannedMinutes", parsedMinutes).coerceAtLeast(parsedMinutes)
                     )
                 )
             }
