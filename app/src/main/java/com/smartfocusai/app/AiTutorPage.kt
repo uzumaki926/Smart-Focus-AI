@@ -945,6 +945,25 @@ fun AiTutorPage(
         return
     }
 
+    var aiTutorProfileSeen by remember {
+        mutableStateOf(AppConsentPrefs.hasSeenAiTutorProfile(tutorConsentPrefs))
+    }
+
+    if (!aiTutorProfileSeen) {
+        AiTutorProfileOnboardingScreen(
+            accent = accent,
+            onDone = {
+                AppConsentPrefs.markAiTutorProfileSeen(tutorConsentPrefs)
+                aiTutorProfileSeen = true
+            },
+            onSkip = {
+                AppConsentPrefs.markAiTutorProfileSeen(tutorConsentPrefs)
+                aiTutorProfileSeen = true
+            }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()

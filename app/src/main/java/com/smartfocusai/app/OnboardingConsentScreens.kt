@@ -92,6 +92,7 @@ object AppConsentPrefs {
     internal const val KEY_PERMISSIONS_ONBOARDING_SEEN = "permissions_onboarding_seen_v1"
     internal const val KEY_AI_TUTOR_NOTICE_SEEN = "ai_tutor_first_notice_seen_v1"
     internal const val KEY_AI_TUTOR_API_GUIDE_SEEN = "ai_tutor_api_guide_seen_v1"
+    internal const val KEY_AI_TUTOR_PROFILE_SEEN = "ai_tutor_profile_onboarding_seen_v1"
 
     fun isPrivacyPolicyAccepted(prefs: SharedPreferences): Boolean =
         prefs.getBoolean(KEY_PRIVACY_POLICY_ACCEPTED, false)
@@ -141,6 +142,15 @@ object AppConsentPrefs {
     fun markAiTutorApiGuideSeen(prefs: SharedPreferences) {
         prefs.edit()
             .putBoolean(KEY_AI_TUTOR_API_GUIDE_SEEN, true)
+            .apply()
+    }
+
+    fun hasSeenAiTutorProfile(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(KEY_AI_TUTOR_PROFILE_SEEN, false)
+
+    fun markAiTutorProfileSeen(prefs: SharedPreferences) {
+        prefs.edit()
+            .putBoolean(KEY_AI_TUTOR_PROFILE_SEEN, true)
             .apply()
     }
 }

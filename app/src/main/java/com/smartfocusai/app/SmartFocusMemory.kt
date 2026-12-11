@@ -70,7 +70,12 @@ internal object SmartFocusMemory {
     )
 
     /** Facts that are single-value preferences: a new reading replaces the old one. */
-    private val updatablePrefixes = listOf("Language:", "Explanation level:")
+    private val updatablePrefixes = listOf(
+        "Language:", "Explanation level:",
+        // Student profile fields collected once by the AI Tutor profile onboarding screen —
+        // each is a single current value, so a later save must replace, not duplicate, it.
+        "Student name:", "Class:", "Board:", "Medium:", "Gender:", "Stream:", "Age:"
+    )
 
     private val devanagariRegex = Regex("""[\u0900-\u097F]""")
     private val hinglishSignalRegex = Regex(
