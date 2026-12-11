@@ -143,6 +143,14 @@ object AccessibilityHelper {
         val emergencyHandler = emergencyIntent.resolveActivity(pm)?.packageName
         if (emergencyHandler == packageName) return true
 
+        // Bug fix: allow the default launcher (home screen) so users are not
+        // trapped by the block screen when pressing Home during a session.
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        val launcherHandler = homeIntent.resolveActivity(pm)?.packageName
+        if (launcherHandler != null && launcherHandler == packageName) return true
+
         return false
     }
 

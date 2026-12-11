@@ -154,6 +154,13 @@ class FocusTimerService : Service() {
                     minutes = totalMinutes
                 )
 
+                // Bug fix: mark the focus-mode session state as completed so
+                // today's focus stats and the completion banner actually work.
+                AccessibilityHelper.completeFocusSessionState(
+                    context = this@FocusTimerService,
+                    completedMinutes = totalMinutes
+                )
+
                 val manager = getSystemService(NOTIFICATION_SERVICE)
                     as NotificationManager
 
@@ -237,6 +244,33 @@ class FocusTimerService : Service() {
 
             ACTION_EXIT -> {
                 handler.removeCallbacks(timerRunnable)
+                // Bug fix: only record a session if one was actually running.
+                // Pause reuses exitSession(), so skip recording when paused.
+                val modePrefs = getSharedPreferences(
+                    AccessibilityHelper.FOCUS_MODE_PREFS,
+                    MODE_PRIVATE
+                )
+                val isPausedSession = modePrefs.getBoolean(
+                    AccessibilityHelper.KEY_SESSION_PAUSED,
+                    false
+                )
+                if (isPausedSession) {
+                    prefs.edit()
+                        .putBoolean(RUNNING, false)
+                        .putLong(END_TIME, 0L)
+                        .remove(KEY_SESSION_START)
+                        .remove(KEY_PLANNED_SECONDS)
+                        .remove(KEY_ADDED_SECONDS)
+                        .apply()
+
+                    val manager = getSystemService(NOTIFICATION_SERVICE)
+                        as NotificationManager
+                    manager.cancel(NOTIFICATION_ID)
+
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 val startMs = prefs.getLong(KEY_SESSION_START, 0L)
                 val elapsedSeconds = if (startMs > 0L) {
                     ((System.currentTimeMillis() - startMs) / 1000L).coerceAtLeast(0L)
