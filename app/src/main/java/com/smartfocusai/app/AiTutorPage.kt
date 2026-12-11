@@ -70,9 +70,9 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
@@ -1049,31 +1049,22 @@ fun AiTutorPage(
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "AI Study Tutor",
-                                                color = Color.White,
-                                                fontSize = 19.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                letterSpacing = (-0.4).sp
-                                            )
-                                            Surface(
-                                                color = FocusPalette.Marigold.copy(alpha = 0.22f),
-                                                shape = RoundedCornerShape(99.dp),
-                                                border = BorderStroke(1.dp, FocusPalette.Marigold.copy(alpha = 0.55f))
-                                            ) {
-                                                Text(
-                                                    text = "IN-APP",
-                                                    color = FocusPalette.Marigold,
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
+                                        // NOTE: the old "IN-APP" chip used to sit right after this title
+                                        // in the same Row. On narrower screens the title text ate almost
+                                        // all of the Row's available width, leaving the chip only a sliver
+                                        // of space — Compose then wrapped its text one letter per line,
+                                        // producing a tall, odd-looking vertical pill that stretched the
+                                        // whole header card. The chip was purely decorative, so it was
+                                        // removed rather than reflowed, which keeps this header compact.
+                                        Text(
+                                            text = "AI Study Tutor",
+                                            color = Color.White,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = (-0.4).sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1132,7 +1123,7 @@ fun AiTutorPage(
                                             .background(Color.White.copy(alpha = 0.16f))
                                     ) {
                                         Icon(
-                                            Icons.Default.Person,
+                                            Icons.Default.Psychology,
                                             contentDescription = "My Memory",
                                             tint = Color.White,
                                             modifier = Modifier.size(18.dp)
@@ -3963,33 +3954,9 @@ fun AiTutorPage(
 
                     // Quick controls merged into the AI: web search, web photos, diagrams and
                     // PDF export are always available — the AI decides from the question itself.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(top = 4.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = FocusPalette.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, FocusPalette.Border),
-                            modifier = Modifier.clickable {
-                                vm.refreshConnectorState()
-                                vm.screen = "connectors"
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Extension, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(12.dp))
-                                Text("Connectors", color = FocusPalette.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
+                    // The standalone "Connectors" pill that used to sit right above the chat input
+                    // was removed here per user request (duplicate entry point - Connectors is still
+                    // reachable from the dashboard icon and the chat header icon, both unchanged).
 
                     Row(
                         modifier = Modifier

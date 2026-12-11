@@ -788,6 +788,7 @@ internal object GuruMathAndMarkdown {
                 } else {
                     val buf = StringBuilder(trimmed.removePrefix("$$").trim())
                     i++
+                    var guardLines = 0
                     while (i < lines.size) {
                         val cur = lines[i].trim()
                         if (cur.endsWith("$$")) {
@@ -799,9 +800,18 @@ internal object GuruMathAndMarkdown {
                             i++
                             break
                         }
+                        // Defensive guard: a missing closing "$$" must never swallow the rest of
+                        // the message into one giant, half-blank formula box. If a blank line, a
+                        // new block-math opener, or a runaway line count shows up first, treat the
+                        // "$$" as unterminated and stop here — the accumulated text still renders
+                        // as a (possibly incomplete) formula, and parsing resumes normally after it.
+                        if (cur.isEmpty() || cur.startsWith("$$") || cur.startsWith("\\[") || guardLines >= 24) {
+                            break
+                        }
                         if (buf.isNotEmpty()) buf.append('\n')
                         buf.append(cur)
                         i++
+                        guardLines++
                     }
                     buf.toString().trim()
                 }
@@ -824,6 +834,7 @@ internal object GuruMathAndMarkdown {
                 } else {
                     val buf = StringBuilder(trimmed.removePrefix("\\[").trim())
                     i++
+                    var guardLines = 0
                     while (i < lines.size) {
                         val cur = lines[i].trim()
                         if (cur.endsWith("\\]")) {
@@ -835,9 +846,15 @@ internal object GuruMathAndMarkdown {
                             i++
                             break
                         }
+                        // Same defensive guard as the "$$" block reader above — never let a
+                        // missing closing "\]" swallow the rest of the message.
+                        if (cur.isEmpty() || cur.startsWith("$$") || cur.startsWith("\\[") || guardLines >= 24) {
+                            break
+                        }
                         if (buf.isNotEmpty()) buf.append('\n')
                         buf.append(cur)
                         i++
+                        guardLines++
                     }
                     buf.toString().trim()
                 }
