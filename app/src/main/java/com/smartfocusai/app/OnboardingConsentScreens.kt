@@ -523,7 +523,7 @@ internal fun FullPrivacyPolicyDialog(
                         )
                         PolicySection(
                             "12. Publisher / Contact Notice",
-                            "Open-source project (no central developer server). Official developer entity name, privacy email, and Grievance Officer contact details will be published prior to any Google Play Store listing."
+                            "No central developer server stores or processes your data. Official developer entity name, privacy email, and Grievance Officer contact details will be published prior to any Google Play Store listing."
                         )
                     }
                     1 -> {
@@ -545,7 +545,7 @@ internal fun FullPrivacyPolicyDialog(
                         )
                         PolicySection(
                             "5. Third-Party API Terms & Quotas",
-                            "Your API keys, rate limits, and billing (if any) are governed by the respective provider (Google, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Hugging Face, Pollinations, Tavily). Open-source app provided as-is under the MIT License."
+                            "Your API keys, rate limits, and billing (if any) are governed by the respective provider (Google, OpenRouter, Groq, Cerebras, Cloudflare, Mistral, OpenAI, Hugging Face, Pollinations, Tavily)."
                         )
                     }
                     2 -> {

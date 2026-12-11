@@ -1,6 +1,5 @@
 # Smart Focus AI
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform: Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026--35)-3DDC84)
 ![Language: Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF)
 ![UI: Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)
@@ -49,7 +48,6 @@
 
 - 📖 **[User Guide](USER_GUIDE.md)** — Setup, free API keys, diagram examples & troubleshooting
 - 🔒 **[Privacy Policy](PRIVACY_POLICY.md)** — Local-first storage, permissions & third-party disclosures
-- ⚖️ **[License (MIT)](LICENSE)** — Open-source license
 
 ---
 
