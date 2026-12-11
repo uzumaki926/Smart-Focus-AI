@@ -1,0 +1,264 @@
+package com.smartfocusai.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/** One question style the Test Dashboard can generate / grade. */
+internal enum class GuruTestType(val id: String, val label: String) {
+    MCQ("mcq", "MCQ"),
+    VERY_SHORT("very_short", "Very Short Answer"),
+    SHORT("short", "Short Answer"),
+    LONG("long", "Long / Descriptive Answer"),
+    NUMERICAL("numerical", "Numerical");
+
+    companion object {
+        fun fromId(id: String): GuruTestType = entries.firstOrNull { it.id == id } ?: MCQ
+    }
+}
+
+internal data class GuruTestQuestion(
+    val id: String,
+    val text: String,
+    val options: List<String> = emptyList(),
+    val correctOptionIndex: Int = -1,
+    val referenceAnswer: String = "",
+    val marks: Int = 1
+)
+
+internal data class GuruTestPaper(
+    val id: String,
+    val subject: String,
+    val chapter: String,
+    val typeId: String,
+    val board: String,
+    val classLevel: String,
+    val questions: List<GuruTestQuestion>,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val totalMarks: Int get() = questions.sumOf { it.marks }
+}
+
+internal data class GuruTestQuestionResult(
+    val questionId: String,
+    val questionText: String,
+    val options: List<String>,
+    val correctAnswerDisplay: String,
+    val userAnswer: String,
+    val marksAwarded: Int,
+    val marksTotal: Int,
+    val status: String, // "correct" | "wrong" | "unattempted"
+    val remark: String = ""
+)
+
+internal data class GuruTestAttempt(
+    val id: String,
+    val subject: String,
+    val chapter: String,
+    val typeId: String,
+    val board: String,
+    val classLevel: String,
+    val takenAt: Long,
+    val totalMarks: Int,
+    val obtainedMarks: Int,
+    val questionResults: List<GuruTestQuestionResult>
+)
+
+/** Static, instant (no network) subject lists per class/stream, plus which subjects carry numericals. */
+internal object GuruTestCurriculum {
+
+    val QUESTION_COUNT_OPTIONS = listOf(10, 20, 25, 30, 50, 70, 100)
+
+    private val NUMERICAL_SUBJECTS = setOf(
+        "Mathematics", "Physics", "Chemistry", "Science", "Accountancy", "Economics"
+    )
+
+    fun subjectsFor(classLevel: String?, stream: String?): List<String> {
+        val cls = classLevel?.trim()?.toIntOrNull()
+        return when {
+            cls == null -> listOf("Mathematics", "Science", "English", "Social Science", "Hindi")
+            cls <= 5 -> listOf("Mathematics", "English", "Hindi", "Environmental Studies")
+            cls in 6..10 -> listOf("Mathematics", "Science", "Social Science", "English", "Hindi")
+            cls in 11..12 -> when (stream?.trim()?.lowercase()) {
+                "commerce" -> listOf("Accountancy", "Business Studies", "Economics", "English", "Mathematics")
+                "arts" -> listOf("History", "Political Science", "Geography", "Economics", "English")
+                else -> listOf("Physics", "Chemistry", "Mathematics", "Biology", "English")
+            }
+            else -> listOf("Mathematics", "Science", "English")
+        }
+    }
+
+    fun typesFor(subject: String): List<GuruTestType> {
+        val all = GuruTestType.entries
+        return if (subject in NUMERICAL_SUBJECTS) all else all.filter { it != GuruTestType.NUMERICAL }
+    }
+
+    fun defaultMarksFor(type: GuruTestType): Int = when (type) {
+        GuruTestType.MCQ -> 1
+        GuruTestType.VERY_SHORT -> 1
+        GuruTestType.SHORT -> 2
+        GuruTestType.LONG -> 5
+        GuruTestType.NUMERICAL -> 3
+    }
+}
+
+/** Builds the exact instructions sent to the AI to generate one test paper or grade one attempt. */
+internal object GuruTestPrompts {
+
+    fun buildGenerationPrompt(
+        subject: String,
+        chapter: String,
+        type: GuruTestType,
+        count: Int,
+        board: String,
+        classLevel: String,
+        medium: String,
+        avoidRepeatingQuestions: List<String>
+    ): String {
+        val typeInstruction = when (type) {
+            GuruTestType.MCQ -> "multiple-choice questions, each with exactly 4 options and exactly one correct option"
+            GuruTestType.VERY_SHORT -> "very short answer questions (one-line answers, 1 mark each)"
+            GuruTestType.SHORT -> "short answer questions (2-3 marks each, a few lines)"
+            GuruTestType.LONG -> "long / descriptive answer questions (5 marks each, detailed answers)"
+            GuruTestType.NUMERICAL -> "numerical problems that end in one clear final numeric answer"
+        }
+        val schema = if (type == GuruTestType.MCQ) {
+            """Each item must look like {"q": "question text", "options": ["A","B","C","D"], "correct": 0, "marks": 1} where "correct" is the 0-based index of the right option."""
+        } else {
+            """Each item must look like {"q": "question text", "answer": "a concise correct/model answer used only for grading reference", "marks": ${GuruTestCurriculum.defaultMarksFor(type)}}."""
+        }
+        val avoidBlock = if (avoidRepeatingQuestions.isNotEmpty()) {
+            "\nThe student already attempted these questions on this chapter before — do not repeat them unless a question is genuinely important enough that real exams ask it again and again:\n" +
+                avoidRepeatingQuestions.joinToString("\n") { "- $it" }
+        } else ""
+        return """
+            Create exactly $count $typeInstruction for a Class $classLevel $board board exam on the subject "$subject", chapter "$chapter".
+            Only include questions that are genuinely important or exam-likely for this board and class — real past-paper style questions, not trivia from every corner of the chapter.
+            Write the question text in the $medium medium.
+            Reply with ONLY a raw JSON array, no markdown code fences, no extra text before or after it.
+            $schema$avoidBlock
+        """.trimIndent()
+    }
+
+    fun buildChapterListPrompt(subject: String, board: String, classLevel: String): String {
+        return """
+            List the chapter or unit names, in syllabus order, for Class $classLevel $board board subject "$subject" for the current academic year.
+            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].
+        """.trimIndent()
+    }
+
+    fun buildGradingPrompt(
+        items: List<Pair<GuruTestQuestion, String>>,
+        board: String,
+        classLevel: String
+    ): String {
+        val itemsJson = JSONArray()
+        items.forEachIndexed { idx, pair ->
+            val (question, answer) = pair
+            itemsJson.put(
+                JSONObject()
+                    .put("index", idx)
+                    .put("question", question.text)
+                    .put("referenceAnswer", question.referenceAnswer)
+                    .put("studentAnswer", answer)
+                    .put("maxMarks", question.marks)
+            )
+        }
+        return """
+            You are grading a Class $classLevel $board board exam answer sheet. For each item below, award marks out of its maxMarks the way a real, fair board examiner would (partial marks are fine for partially correct numerical or descriptive answers), and give one short remark per item.
+            Items (JSON): $itemsJson
+            Reply with ONLY a raw JSON array, no markdown code fences, no extra text: one object per item, same order, each shaped like {"index":0,"marksAwarded":2,"remark":"short remark"}.
+        """.trimIndent()
+    }
+}
+
+/** Robust, best-effort parsing of the AI's raw text replies for test generation / grading. */
+internal object GuruTestJsonParser {
+
+    private fun extractJsonArrayText(raw: String): String? {
+        val start = raw.indexOf('[')
+        val end = raw.lastIndexOf(']')
+        if (start == -1 || end == -1 || end < start) return null
+        return raw.substring(start, end + 1)
+    }
+
+    fun parseStringArray(raw: String): List<String>? = runCatching {
+        val cleaned = extractJsonArrayText(raw) ?: return null
+        val arr = JSONArray(cleaned)
+        val out = (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotBlank() }
+        out.ifEmpty { null }
+    }.getOrNull()
+
+    fun parseGeneratedQuestions(raw: String, type: GuruTestType): List<GuruTestQuestion>? = runCatching {
+        val cleaned = extractJsonArrayText(raw) ?: return null
+        val arr = JSONArray(cleaned)
+        val out = mutableListOf<GuruTestQuestion>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val text = o.optString("q").ifBlank { o.optString("question") }.trim()
+            if (text.isBlank()) continue
+            val marks = o.optInt("marks", GuruTestCurriculum.defaultMarksFor(type)).coerceIn(1, 20)
+            if (type == GuruTestType.MCQ) {
+                val optsArr = o.optJSONArray("options") ?: continue
+                val opts = (0 until optsArr.length()).map { optsArr.optString(it).trim() }.filter { it.isNotBlank() }
+                if (opts.size < 2) continue
+                val correct = o.optInt("correct", -1)
+                if (correct < 0 || correct >= opts.size) continue
+                out.add(
+                    GuruTestQuestion(
+                        id = UUID.randomUUID().toString(),
+                        text = text,
+                        options = opts,
+                        correctOptionIndex = correct,
+                        marks = marks
+                    )
+                )
+            } else {
+                val answer = o.optString("answer").trim()
+                out.add(
+                    GuruTestQuestion(
+                        id = UUID.randomUUID().toString(),
+                        text = text,
+                        referenceAnswer = answer,
+                        marks = marks
+                    )
+                )
+            }
+        }
+        out.ifEmpty { null }
+    }.getOrNull()
+
+    /** Maps the AI's graded `{"index":..}` replies back onto [attempted] (question, student answer) in order. */
+    fun parseGradingResponse(
+        raw: String,
+        attempted: List<Pair<GuruTestQuestion, String>>
+    ): List<GuruTestQuestionResult>? = runCatching {
+        val cleaned = extractJsonArrayText(raw) ?: return null
+        val arr = JSONArray(cleaned)
+        val byIndex = HashMap<Int, JSONObject>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val idx = o.optInt("index", -1)
+            if (idx >= 0) byIndex[idx] = o
+        }
+        if (byIndex.isEmpty()) return null
+        attempted.mapIndexed { idx, pair ->
+            val (q, studentAnswer) = pair
+            val o = byIndex[idx]
+            val marksAwarded = (o?.optInt("marksAwarded", 0) ?: 0).coerceIn(0, q.marks)
+            val remark = o?.optString("remark").orEmpty()
+            val status = if (marksAwarded >= q.marks) "correct" else if (marksAwarded <= 0) "wrong" else "correct"
+            GuruTestQuestionResult(
+                questionId = q.id,
+                questionText = q.text,
+                options = emptyList(),
+                correctAnswerDisplay = q.referenceAnswer,
+                userAnswer = studentAnswer,
+                marksAwarded = marksAwarded,
+                marksTotal = q.marks,
+                status = status,
+                remark = remark
+            )
+        }
+    }.getOrNull()
+}

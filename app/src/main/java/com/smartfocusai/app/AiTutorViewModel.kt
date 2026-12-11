@@ -70,6 +70,29 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var currentChatId by mutableStateOf("")
     var screen by mutableStateOf("dashboard")
 
+    // ---------------- Test Dashboard & Result Dashboard state ----------------
+    // Shared Subject -> Chapter -> Paper Type selection flow used by BOTH "Test" (generates &
+    // takes a brand-new paper) and "Result" (jumps straight to the already-submitted answers).
+    var testFlowMode by mutableStateOf("") // "test" | "result"
+    var testStep by mutableStateOf("subject") // subject -> chapter -> type -> count(test only) -> taking/outcome
+    var testSelectedSubject by mutableStateOf("")
+    var testSelectedChapter by mutableStateOf("")
+    var testSelectedType by mutableStateOf<GuruTestType?>(null)
+    var testSelectedCount by mutableStateOf(20)
+    var testChapterOptions by mutableStateOf<List<String>>(emptyList())
+    var testChapterLoading by mutableStateOf(false)
+    var testChapterError by mutableStateOf("")
+    var testManualChapterInput by mutableStateOf("")
+    var testGenerating by mutableStateOf(false)
+    var testGenerationError by mutableStateOf("")
+    var currentTestPaper by mutableStateOf<GuruTestPaper?>(null)
+    val testUserAnswers = mutableStateMapOf<String, String>() // questionId -> option index (MCQ) or free text
+    var testGrading by mutableStateOf(false)
+    var testGradingError by mutableStateOf("")
+    var currentTestAttempt by mutableStateOf<GuruTestAttempt?>(null)
+    var resultViewAttempt by mutableStateOf<GuruTestAttempt?>(null)
+    var resultLookedUp by mutableStateOf(false)
+
     var messageInput by mutableStateOf("")
     // Each chat owns its generation, stream and cancellation token. Switching chats never
     // transfers a stream to a different conversation or blocks a new request there.
@@ -2926,6 +2949,330 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 finishGeneration(targetId, cancelFlag)
             }
         }
+    }
+
+    // =====================================================================================
+    // Test Dashboard + Result Dashboard
+    // Fresh, standalone system (does not reuse GuruStudyTools.kt's in-chat quiz parser/UI).
+    // Subject list comes straight from the stored student profile (Board + Class + Stream) —
+    // never re-asked. Chapters/questions/grading are AI-generated through the SAME provider
+    // credentials already saved for chat, using a dedicated JSON-only system prompt so the
+    // normal tutor persona instructions never leak into a graded exam paper.
+    // =====================================================================================
+
+    private fun profileFact(prefix: String): String =
+        SmartFocusMemory.facts(appCtx)
+            .firstOrNull { it.startsWith(prefix, ignoreCase = true) }
+            ?.substringAfter(":")
+            ?.trim()
+            .orEmpty()
+
+    fun studentClassLevel(): String = profileFact("Class:")
+    fun studentBoard(): String = profileFact("Board:").ifBlank { "CBSE" }
+    fun studentStream(): String = profileFact("Stream:")
+    fun studentMedium(): String = profileFact("Medium:").ifBlank { "English" }
+
+    fun testSubjectOptions(): List<String> =
+        GuruTestCurriculum.subjectsFor(studentClassLevel(), studentStream())
+
+    /** Resets all Test/Result flow state and opens the shared selector at the Subject step. */
+    private fun resetTestFlow(mode: String) {
+        testFlowMode = mode
+        testStep = "subject"
+        testSelectedSubject = ""
+        testSelectedChapter = ""
+        testSelectedType = null
+        testSelectedCount = 20
+        testChapterOptions = emptyList()
+        testChapterLoading = false
+        testChapterError = ""
+        testManualChapterInput = ""
+        testGenerating = false
+        testGenerationError = ""
+        currentTestPaper = null
+        testUserAnswers.clear()
+        testGrading = false
+        testGradingError = ""
+        currentTestAttempt = null
+        resultViewAttempt = null
+        resultLookedUp = false
+    }
+
+    fun startTestFlow() {
+        resetTestFlow("test")
+        screen = "test_flow"
+    }
+
+    fun startResultFlow() {
+        resetTestFlow("result")
+        screen = "test_flow"
+    }
+
+    fun backToTestFlowStep(step: String) {
+        testStep = step
+        if (step == "subject") {
+            testSelectedChapter = ""
+            testSelectedType = null
+        } else if (step == "chapter") {
+            testSelectedType = null
+        }
+    }
+
+    /** Resolves the active AI provider + credentials for a JSON-only Test/Result request. */
+    private fun resolveTestProvider(): Triple<GuruProvider, String, String>? {
+        val provider = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
+            ?: availableProviders().firstOrNull()
+            ?: return null
+        val key = savedKeys[provider.id].orEmpty()
+        val model = savedModels[provider.id].orEmpty().trim().ifBlank { if (provider.id == "custom") "" else AUTO_MODEL_ID }
+        val customEndpoint = if (provider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
+        if (key.isBlank()) return null
+        return Triple(provider, model, customEndpoint)
+    }
+
+    private val TEST_JSON_SYSTEM_PROMPT =
+        "You are an exam-question and grading engine for Indian school boards. " +
+            "You NEVER write conversational text, greetings, explanations outside the data, or markdown code fences. " +
+            "You ALWAYS reply with exactly one raw JSON array and nothing else — no leading or trailing text."
+
+    /** Runs one JSON-only AI request, trying auto-picked candidate models in order like the Settings connection test. */
+    private suspend fun requestTestJson(prompt: String, taskKind: AiTaskKind): Result<String> {
+        val resolved = resolveTestProvider() ?: return Result.failure(Exception("Connect an API key in Settings first."))
+        val (provider, model, customEndpoint) = resolved
+        return withContext(Dispatchers.IO) {
+            val apiKey = savedKeys[provider.id].orEmpty()
+            val routed = AiAutoModelRouter.resolveCandidates(
+                providerId = provider.id,
+                configuredModel = model,
+                apiKey = apiKey,
+                taskKind = taskKind,
+                allowLiveDiscovery = true,
+                maxCandidates = 4,
+                cloudflareAccountId = if (provider.id == "cloudflare") customEndpoint else ""
+            )
+            val candidates = routed.candidates.ifEmpty { listOf(provider.defaultModel).filter { it.isNotBlank() } }
+            var lastErr: Throwable = Exception("No available model found.")
+            for (candidate in candidates) {
+                val res = requestAiProvider(
+                    providerId = provider.id,
+                    apiKey = apiKey,
+                    model = candidate,
+                    messages = listOf(GuruChatMessage(prompt, true)),
+                    customApiUrl = customEndpoint,
+                    includeImages = false,
+                    systemPromptOverride = TEST_JSON_SYSTEM_PROMPT,
+                    readTimeoutMs = 120_000
+                )
+                if (res.isSuccess) return@withContext res
+                val msg = res.exceptionOrNull()?.message ?: "Unknown error"
+                lastErr = res.exceptionOrNull() ?: Exception(msg)
+                if (AiAutoModelRouter.isAuthOrKeyError(msg)) break
+            }
+            Result.failure(lastErr)
+        }
+    }
+
+    /** Fetches the current syllabus chapter list for the selected subject (AI-backed, falls back to manual entry). */
+    fun selectTestSubjectAndLoadChapters(subject: String) {
+        testSelectedSubject = subject
+        testStep = "chapter"
+        testChapterOptions = emptyList()
+        testChapterError = ""
+        testChapterLoading = true
+        viewModelScope.launch {
+            val prompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel())
+            val result = requestTestJson(prompt, AiTaskKind.CHAT)
+            testChapterLoading = false
+            if (result.isSuccess) {
+                val chapters = GuruTestJsonParser.parseStringArray(result.getOrDefault(""))
+                if (chapters != null) {
+                    testChapterOptions = chapters
+                } else {
+                    testChapterError = "Couldn't read the chapter list — type the chapter name below instead."
+                }
+            } else {
+                testChapterError = result.exceptionOrNull()?.message
+                    ?: "Couldn't load chapters — type the chapter name below instead."
+            }
+        }
+    }
+
+    fun selectTestChapter(chapter: String) {
+        if (chapter.isBlank()) return
+        testSelectedChapter = chapter.trim()
+        testStep = "type"
+    }
+
+    fun selectTestType(type: GuruTestType) {
+        testSelectedType = type
+        testStep = if (testFlowMode == "test") "count" else "outcome"
+        if (testFlowMode == "result") loadResultOutcome()
+    }
+
+    fun selectTestCount(count: Int) {
+        testSelectedCount = count
+        generateTestPaper()
+    }
+
+    /** Generates a brand-new paper; by default avoids literally repeating this chapter's past questions. */
+    private fun generateTestPaper() {
+        val subject = testSelectedSubject
+        val chapter = testSelectedChapter
+        val type = testSelectedType ?: return
+        testGenerating = true
+        testGenerationError = ""
+        testStep = "taking"
+        viewModelScope.launch {
+            val avoid = withContext(Dispatchers.IO) {
+                GuruTestStorage.questionTextsFor(appCtx, subject, chapter, type.id)
+            }
+            val prompt = GuruTestPrompts.buildGenerationPrompt(
+                subject = subject,
+                chapter = chapter,
+                type = type,
+                count = testSelectedCount,
+                board = studentBoard(),
+                classLevel = studentClassLevel(),
+                medium = studentMedium(),
+                avoidRepeatingQuestions = avoid
+            )
+            val result = requestTestJson(prompt, AiTaskKind.DEEP_REASONING)
+            testGenerating = false
+            if (result.isFailure) {
+                testGenerationError = result.exceptionOrNull()?.message ?: "Could not generate the test. Try again."
+                testStep = "count"
+                return@launch
+            }
+            val questions = GuruTestJsonParser.parseGeneratedQuestions(result.getOrDefault(""), type)
+            if (questions.isNullOrEmpty()) {
+                testGenerationError = "Could not generate valid questions. Try again."
+                testStep = "count"
+                return@launch
+            }
+            val paper = GuruTestPaper(
+                id = UUID.randomUUID().toString(),
+                subject = subject,
+                chapter = chapter,
+                typeId = type.id,
+                board = studentBoard(),
+                classLevel = studentClassLevel(),
+                questions = questions
+            )
+            currentTestPaper = paper
+            withContext(Dispatchers.IO) { GuruTestStorage.savePaper(appCtx, paper) }
+        }
+    }
+
+    fun setTestAnswer(questionId: String, answer: String) {
+        testUserAnswers[questionId] = answer
+    }
+
+    /** Grades the attempt: MCQs are graded instantly & locally; Q&A/Numerical go through one AI grading pass. */
+    fun submitTest() {
+        val paper = currentTestPaper ?: return
+        val type = GuruTestType.fromId(paper.typeId)
+        testGrading = true
+        testGradingError = ""
+        viewModelScope.launch {
+            val results = if (type == GuruTestType.MCQ) {
+                paper.questions.map { q ->
+                    val chosenRaw = testUserAnswers[q.id]
+                    val chosen = chosenRaw?.toIntOrNull()
+                    val status = when {
+                        chosen == null -> "unattempted"
+                        chosen == q.correctOptionIndex -> "correct"
+                        else -> "wrong"
+                    }
+                    val marksAwarded = if (status == "correct") q.marks else 0
+                    GuruTestQuestionResult(
+                        questionId = q.id,
+                        questionText = q.text,
+                        options = q.options,
+                        correctAnswerDisplay = q.options.getOrElse(q.correctOptionIndex) { "" },
+                        userAnswer = chosen?.let { q.options.getOrNull(it) }.orEmpty(),
+                        marksAwarded = marksAwarded,
+                        marksTotal = q.marks,
+                        status = status
+                    )
+                }
+            } else {
+                val attempted = paper.questions.filter { !testUserAnswers[it.id].isNullOrBlank() }
+                val unattempted = paper.questions.filterNot { !testUserAnswers[it.id].isNullOrBlank() }
+                val gradedAttempted: List<GuruTestQuestionResult> = if (attempted.isNotEmpty()) {
+                    val pairs = attempted.map { it to testUserAnswers[it.id].orEmpty() }
+                    val prompt = GuruTestPrompts.buildGradingPrompt(pairs, studentBoard(), studentClassLevel())
+                    val res = requestTestJson(prompt, AiTaskKind.CHAT)
+                    val parsed = res.getOrNull()?.let { GuruTestJsonParser.parseGradingResponse(it, pairs) }
+                    parsed ?: pairs.map { (q, ans) ->
+                        // AI grading unavailable — fail safe to ungraded/zero rather than block submission.
+                        GuruTestQuestionResult(
+                            questionId = q.id,
+                            questionText = q.text,
+                            options = emptyList(),
+                            correctAnswerDisplay = q.referenceAnswer,
+                            userAnswer = ans,
+                            marksAwarded = 0,
+                            marksTotal = q.marks,
+                            status = "wrong",
+                            remark = "Could not auto-grade this answer."
+                        )
+                    }
+                } else emptyList()
+                val ungraded = unattempted.map { q ->
+                    GuruTestQuestionResult(
+                        questionId = q.id,
+                        questionText = q.text,
+                        options = emptyList(),
+                        correctAnswerDisplay = q.referenceAnswer,
+                        userAnswer = "",
+                        marksAwarded = 0,
+                        marksTotal = q.marks,
+                        status = "unattempted"
+                    )
+                }
+                // Preserve original paper order in the final result list.
+                val byId = (gradedAttempted + ungraded).associateBy { it.questionId }
+                paper.questions.mapNotNull { byId[it.id] }
+            }
+
+            val attempt = GuruTestAttempt(
+                id = UUID.randomUUID().toString(),
+                subject = paper.subject,
+                chapter = paper.chapter,
+                typeId = paper.typeId,
+                board = paper.board,
+                classLevel = paper.classLevel,
+                takenAt = System.currentTimeMillis(),
+                totalMarks = results.sumOf { it.marksTotal },
+                obtainedMarks = results.sumOf { it.marksAwarded },
+                questionResults = results
+            )
+            withContext(Dispatchers.IO) { GuruTestStorage.saveAttempt(appCtx, attempt) }
+            currentTestAttempt = attempt
+            testGrading = false
+            testStep = "outcome"
+        }
+    }
+
+    /** Result dashboard: jumps straight to the most recent recorded attempt for this Subject/Chapter/Type — never starts a new test. */
+    private fun loadResultOutcome() {
+        val subject = testSelectedSubject
+        val chapter = testSelectedChapter
+        val type = testSelectedType ?: return
+        resultLookedUp = false
+        viewModelScope.launch {
+            val attempts = withContext(Dispatchers.IO) {
+                GuruTestStorage.attemptsFor(appCtx, subject, chapter, type.id)
+            }
+            resultViewAttempt = attempts.maxByOrNull { it.takenAt }
+            resultLookedUp = true
+        }
+    }
+
+    fun retakeCurrentTest() {
+        testUserAnswers.clear()
+        currentTestAttempt = null
+        testStep = "count"
     }
 }
 

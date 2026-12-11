@@ -566,9 +566,23 @@ fun AiTutorPage(
         vm.screen = "dashboard"
     }
 
+    // Shared Test/Result flow screen steps back one step at a time instead of jumping
+    // straight to the dashboard, since Subject -> Chapter -> Type (-> Count) is a multi-step wizard.
+    fun handleTestFlowBack() {
+        when (vm.testStep) {
+            "chapter" -> vm.backToTestFlowStep("subject")
+            "type" -> vm.backToTestFlowStep("chapter")
+            "count" -> vm.backToTestFlowStep("type")
+            "outcome" -> if (vm.testFlowMode == "result") vm.backToTestFlowStep("type") else navigateToDashboard()
+            else -> navigateToDashboard()
+        }
+    }
+
     BackHandler(enabled = vm.screen != "dashboard") {
         if (vm.screen == "settings") {
             vm.finishSettings()
+        } else if (vm.screen == "test_flow") {
+            handleTestFlowBack()
         } else {
             navigateToDashboard()
         }
@@ -976,7 +990,7 @@ fun AiTutorPage(
                     .padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { navigateToDashboard() }) {
+                IconButton(onClick = { if (vm.screen == "test_flow") handleTestFlowBack() else navigateToDashboard() }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
@@ -990,6 +1004,7 @@ fun AiTutorPage(
                         "connectors" -> "Connectors & Cloud"
                         "history" -> "Chat History"
                         "memory" -> "My Memory"
+                        "test_flow" -> if (vm.testFlowMode == "test") "Test" else "Result"
                         else -> ""
                     },
                     color = FocusPalette.TextPrimary,
@@ -1393,6 +1408,39 @@ fun AiTutorPage(
                                 )
                             }
 
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TutorFeatureCard(
+                                    title = "Test",
+                                    subtitle = "Board-style MCQ/Q&A/Numerical exam papers",
+                                    icon = Icons.Default.Psychology,
+                                    gradientColors = listOf(FocusPalette.CoralDeep, FocusPalette.Coral),
+                                    borderColor = FocusPalette.CoralDeep,
+                                    iconBg = FocusPalette.Marigold,
+                                    isDarkCard = true,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        vm.clearStatusNotice()
+                                        vm.startTestFlow()
+                                    }
+                                )
+                                TutorFeatureCard(
+                                    title = "Result",
+                                    subtitle = "See your already-given test's answers & marks",
+                                    icon = Icons.Default.Flag,
+                                    gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                                    borderColor = FocusPalette.Border,
+                                    iconBg = FocusPalette.Violet,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        vm.clearStatusNotice()
+                                        vm.startResultFlow()
+                                    }
+                                )
+                            }
+
                             TutorFeatureCard(
                                 title = "Mistake Notebook",
                                 subtitle = "Review missed questions · saved only on this device",
@@ -1477,6 +1525,10 @@ fun AiTutorPage(
                         }
                     }
                 }
+            }
+
+            "test_flow" -> {
+                GuruTestFlowScreen(vm = vm)
             }
 
             "web_search" -> {
