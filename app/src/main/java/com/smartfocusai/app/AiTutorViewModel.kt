@@ -77,7 +77,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var testStep by mutableStateOf("subject") // subject -> chapter -> type -> count(test only) -> taking/outcome
     var testSelectedSubject by mutableStateOf("")
     var testSelectedChapter by mutableStateOf("")
-    var testSelectedType by mutableStateOf<GuruTestType?>(null)
+    internal var testSelectedType by mutableStateOf<GuruTestType?>(null)
     var testSelectedCount by mutableStateOf(20)
     var testChapterOptions by mutableStateOf<List<String>>(emptyList())
     var testChapterLoading by mutableStateOf(false)
@@ -85,12 +85,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var testManualChapterInput by mutableStateOf("")
     var testGenerating by mutableStateOf(false)
     var testGenerationError by mutableStateOf("")
-    var currentTestPaper by mutableStateOf<GuruTestPaper?>(null)
+    internal var currentTestPaper by mutableStateOf<GuruTestPaper?>(null)
     val testUserAnswers = mutableStateMapOf<String, String>() // questionId -> option index (MCQ) or free text
     var testGrading by mutableStateOf(false)
     var testGradingError by mutableStateOf("")
-    var currentTestAttempt by mutableStateOf<GuruTestAttempt?>(null)
-    var resultViewAttempt by mutableStateOf<GuruTestAttempt?>(null)
+    internal var currentTestAttempt by mutableStateOf<GuruTestAttempt?>(null)
+    internal var resultViewAttempt by mutableStateOf<GuruTestAttempt?>(null)
     var resultLookedUp by mutableStateOf(false)
 
     var messageInput by mutableStateOf("")
@@ -3103,7 +3103,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testStep = "type"
     }
 
-    fun selectTestType(type: GuruTestType) {
+    internal fun selectTestType(type: GuruTestType) {
         testSelectedType = type
         testStep = if (testFlowMode == "test") "count" else "outcome"
         if (testFlowMode == "result") loadResultOutcome()
