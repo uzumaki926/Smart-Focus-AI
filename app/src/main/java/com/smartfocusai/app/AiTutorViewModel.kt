@@ -3138,6 +3138,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         } finally {
+            // Mark this subject as "checked" for the academic year no matter what happened above —
+            // including when the web search found nothing usable to save. Otherwise a subject with
+            // a weak/empty search result would show the "learning syllabus" hint and re-fetch every
+            // single time it gets reselected, instead of just once.
+            withContext(Dispatchers.IO) { GuruSyllabusMemory.markAttempted(appCtx, clean) }
             syllabusFetchInFlight.remove(clean)
             syllabusKnowledgeLoading = false
         }

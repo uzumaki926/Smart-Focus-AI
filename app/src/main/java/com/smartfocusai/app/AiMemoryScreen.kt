@@ -63,6 +63,11 @@ internal fun AiMemoryScreen(accent: Color) {
         info = SmartFocusMemory.storageInfo(context)
     }
 
+    // Background syllabus/marking-scheme/paper-structure cache facts power test generation behind
+    // the scenes — they aren't something the student typed or recognises as "about them", so keep
+    // this list to facts that actually read like personal memories.
+    val visibleFacts = remember(facts) { facts.filterNot { GuruSyllabusMemory.isInternalFact(it) } }
+
     // Android 8–9 only: the public Documents folder needs WRITE_EXTERNAL_STORAGE once.
     // Android 10+ writes through MediaStore with no permission at all.
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
@@ -217,7 +222,7 @@ internal fun AiMemoryScreen(accent: Color) {
             fontWeight = FontWeight.ExtraBold
         )
 
-        if (facts.isEmpty()) {
+        if (visibleFacts.isEmpty()) {
             Surface(
                 color = FocusPalette.Card,
                 shape = RoundedCornerShape(14.dp),
@@ -234,7 +239,7 @@ internal fun AiMemoryScreen(accent: Color) {
                 )
             }
         } else {
-            facts.forEach { fact ->
+            visibleFacts.forEach { fact ->
                 Surface(
                     color = FocusPalette.Card,
                     shape = RoundedCornerShape(12.dp),

@@ -29,12 +29,35 @@ internal object GuruSyllabusMemory {
     private fun syllabusPrefix(subject: String) = "Syllabus ${subject.trim()}:"
     private fun markingSchemePrefix(subject: String) = "MarkingScheme ${subject.trim()}:"
     private fun paperStructurePrefix(subject: String) = "PaperStructure ${subject.trim()}:"
+    private fun attemptedPrefix(subject: String) = "SyllabusAttempted ${subject.trim()}:"
 
-    /** True when a fact for this subject already exists AND was fetched for the current academic year. */
+    private val INTERNAL_FACT_PREFIXES = listOf("Syllabus ", "MarkingScheme ", "PaperStructure ", "SyllabusAttempted ")
+
+    /** True for the background syllabus/marking-scheme/paper-structure cache facts this object
+     * writes — these power test generation & grading behind the scenes and aren't something the
+     * student typed or would recognise as "about them", so the My Memory screen hides them. */
+    fun isInternalFact(fact: String): Boolean = INTERNAL_FACT_PREFIXES.any { fact.startsWith(it) }
+
+    /** True once we've already tried to fetch this subject's syllabus knowledge for the current
+     * academic year — whether or not the web search actually turned up anything useful to save.
+     * Without this, a subject whose search came back empty would keep showing the "learning
+     * syllabus" loading hint and re-querying every single time it's reselected. */
     fun hasFreshKnowledge(context: Context, subject: String): Boolean {
         val year = currentAcademicYear()
-        val prefix = syllabusPrefix(subject)
-        return SmartFocusMemory.facts(context).any { it.startsWith(prefix) && it.contains("[$year]") }
+        val facts = SmartFocusMemory.facts(context)
+        val syllabusTag = syllabusPrefix(subject)
+        val attemptedTag = attemptedPrefix(subject)
+        return facts.any { (it.startsWith(syllabusTag) || it.startsWith(attemptedTag)) && it.contains("[$year]") }
+    }
+
+    /** Records that this subject's syllabus knowledge was already (attempted to be) fetched this
+     * academic year — call this once the fetch attempt finishes, success or not, so it is never
+     * retried again and again within the same year. */
+    fun markAttempted(context: Context, subject: String) {
+        val year = currentAcademicYear()
+        val prefix = attemptedPrefix(subject)
+        SmartFocusMemory.facts(context).filter { it.startsWith(prefix) }.forEach { SmartFocusMemory.deleteFact(context, it) }
+        SmartFocusMemory.addManualFact(context, "$prefix checked [$year]")
     }
 
     private fun storedBody(context: Context, prefix: String): String {
