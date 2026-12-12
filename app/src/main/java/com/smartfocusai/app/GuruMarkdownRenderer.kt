@@ -166,7 +166,7 @@ internal object GuruMathAndMarkdown {
         while (guard++ < 8) {
             val m = matrixEnvRegex.find(s) ?: break
             val env = m.groupValues[1]
-            val rows = m.groupValues[2].split("\\\\\\\\")
+            val rows = m.groupValues[2].split("\\\\")
                 .map { row -> row.split("&").map { cell -> formatMathExpression(cell).trim() } }
                 .filter { row -> row.any { it.isNotBlank() } }
             val rendered = if (rows.isEmpty()) {
