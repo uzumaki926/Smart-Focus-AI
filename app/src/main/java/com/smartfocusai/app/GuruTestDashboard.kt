@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -204,10 +205,22 @@ private fun TestTakingStep(vm: AiTutorViewModel) {
     val paper = vm.currentTestPaper ?: return
     val type = GuruTestType.fromId(paper.typeId)
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text("${paper.subject} · ${paper.chapter}", color = FocusPalette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text("${paper.board} · Class ${paper.classLevel} · ${type.label} · ${paper.questions.size} Qs · ${paper.totalMarks} marks",
-                color = FocusPalette.TextMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            Spacer(Modifier.size(6.dp))
+            // A small, compact pill instead of a wide text block — keeps this header tight.
+            Box(
+                modifier = Modifier
+                    .background(FocusPalette.Surface, RoundedCornerShape(10.dp))
+                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    "${paper.board} · Class ${paper.classLevel} · ${type.label} · ${paper.questions.size} Qs · ${paper.totalMarks} marks",
+                    color = FocusPalette.TextMuted,
+                    fontSize = 11.sp
+                )
+            }
         }
         HorizontalDivider(color = FocusPalette.Border)
         LazyColumn(
@@ -222,20 +235,6 @@ private fun TestTakingStep(vm: AiTutorViewModel) {
         }
         if (vm.testGradingError.isNotBlank()) {
             Text(vm.testGradingError, color = FocusPalette.Rose, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        }
-        Button(
-            onClick = { vm.submitTest() },
-            enabled = !vm.testGrading,
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = FocusPalette.CoralDeep)
-        ) {
-            if (vm.testGrading) {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Grading…", color = Color.White, fontWeight = FontWeight.Bold)
-            } else {
-                Text("Submit", color = Color.White, fontWeight = FontWeight.Bold)
-            }
         }
     }
 }
@@ -389,7 +388,12 @@ private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFre
             }
             items(attempt.questionResults.size) { idx ->
                 val r = attempt.questionResults[idx]
-                ResultQuestionRow(index = idx + 1, result = r)
+                ResultQuestionRow(
+                    index = idx + 1,
+                    result = r,
+                    type = GuruTestType.fromId(attempt.typeId),
+                    onAskInChat = { vm.askTestQuestionInChat(it) }
+                )
             }
         }
         Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -424,13 +428,25 @@ private fun StatChip(label: String, count: Int, color: Color) {
     }
 }
 
+/** MCQ/Numerical answers are one short line — safe to show right here in Result.
+ * Short/Very Short/Long descriptive answers are paragraphs — keep Result clean like a chat
+ * (question only) and let the student tap through to chat for the full written answer. */
+private fun isShortInlineAnswerType(type: GuruTestType): Boolean =
+    type == GuruTestType.MCQ || type == GuruTestType.NUMERICAL
+
 @Composable
-private fun ResultQuestionRow(index: Int, result: GuruTestQuestionResult) {
+private fun ResultQuestionRow(
+    index: Int,
+    result: GuruTestQuestionResult,
+    type: GuruTestType,
+    onAskInChat: (String) -> Unit
+) {
     val (statusLabel, statusColor) = when (result.status) {
         "correct" -> "Correct" to FocusPalette.Emerald
         "wrong" -> "Wrong" to FocusPalette.Rose
         else -> "Unattempted" to FocusPalette.Marigold
     }
+    val showInline = isShortInlineAnswerType(type)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -449,14 +465,41 @@ private fun ResultQuestionRow(index: Int, result: GuruTestQuestionResult) {
             Spacer(Modifier.size(8.dp))
             Text("${result.marksAwarded}/${result.marksTotal}", color = FocusPalette.TextMuted, fontSize = 11.5.sp)
         }
-        if (result.userAnswer.isNotBlank()) {
-            Text("Your answer: ${result.userAnswer}", color = FocusPalette.TextSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 6.dp))
-        }
-        if (result.correctAnswerDisplay.isNotBlank()) {
-            Text("Correct answer: ${result.correctAnswerDisplay}", color = FocusPalette.TextSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
-        }
-        if (result.remark.isNotBlank()) {
-            Text(result.remark, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
+        if (showInline) {
+            // Short, one-line answers (numbers / option letters) — fine to show right here, and
+            // tappable to ask the AI to explain this question further in chat.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clickable { onAskInChat(result.questionText) }
+            ) {
+                if (result.userAnswer.isNotBlank()) {
+                    Text("Your answer: ${result.userAnswer}", color = FocusPalette.TextSecondary, fontSize = 12.5.sp)
+                }
+                if (result.correctAnswerDisplay.isNotBlank()) {
+                    Text("Correct answer: ${result.correctAnswerDisplay}", color = FocusPalette.TextSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
+                }
+                if (result.remark.isNotBlank()) {
+                    Text(result.remark, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        } else {
+            // Long/descriptive answer — keep this screen clean like a chat: just the question,
+            // plus a tap-through to read the full written answer in chat.
+            if (result.remark.isNotBlank()) {
+                Text(result.remark, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .clickable { onAskInChat(result.questionText) }
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Answer in chat", color = FocusPalette.Coral, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

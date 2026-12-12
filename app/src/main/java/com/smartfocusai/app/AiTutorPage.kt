@@ -1012,6 +1012,26 @@ fun AiTutorPage(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                // Submit lives next to the "Test" title (not a big bar hogging the bottom of the
+                // screen) so the question list below stays clean and scrolls freely.
+                if (vm.screen == "test_flow" && vm.testFlowMode == "test" && vm.testStep == "taking" &&
+                    vm.currentTestPaper != null && !vm.testGenerating
+                ) {
+                    Button(
+                        onClick = { vm.submitTest() },
+                        enabled = !vm.testGrading,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = FocusPalette.CoralDeep)
+                    ) {
+                        if (vm.testGrading) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.size(6.dp))
+                            Text("Grading…", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        } else {
+                            Text("Submit", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
             }
             HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.7f))
         }

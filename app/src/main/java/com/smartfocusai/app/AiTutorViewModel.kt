@@ -92,6 +92,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     internal var currentTestAttempt by mutableStateOf<GuruTestAttempt?>(null)
     internal var resultViewAttempt by mutableStateOf<GuruTestAttempt?>(null)
     var resultLookedUp by mutableStateOf(false)
+    // In-memory cache of chapter lists already fetched this app session, keyed by board+class+
+    // subject — so re-entering Test/Result for a subject you've already opened opens the chapter
+    // list instantly instead of re-querying the AI every single time.
+    private val chapterCache = HashMap<String, List<String>>()
 
     var messageInput by mutableStateOf("")
     // Each chat owns its generation, stream and cancellation token. Switching chats never
@@ -3136,13 +3140,24 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun selectTestSubjectAndLoadChapters(subject: String) {
         testSelectedSubject = subject
         testStep = "chapter"
-        testChapterOptions = emptyList()
         testChapterError = ""
-        testChapterLoading = true
         // Background, best-effort: learns this subject's real current-year syllabus/marking scheme/
         // paper structure via web search so later test generation & grading can use it — never
         // blocks the chapter list UI above.
         viewModelScope.launch { ensureSyllabusKnowledge(subject) }
+
+        val cacheKey = chapterCacheKey(subject)
+        val cached = chapterCache[cacheKey]
+        if (cached != null) {
+            // Already fetched this subject's chapter list earlier this session — open instantly,
+            // no re-fetch, no loading spinner flash.
+            testChapterOptions = cached
+            testChapterLoading = false
+            return
+        }
+
+        testChapterOptions = emptyList()
+        testChapterLoading = true
         viewModelScope.launch {
             val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
             val prompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus)
@@ -3152,6 +3167,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 val chapters = GuruTestJsonParser.parseStringArray(result.getOrDefault(""))
                 if (chapters != null) {
                     testChapterOptions = chapters
+                    chapterCache[cacheKey] = chapters
                 } else {
                     testChapterError = "Couldn't read the chapter list — type the chapter name below instead."
                 }
@@ -3161,6 +3177,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
+
+    private fun chapterCacheKey(subject: String): String =
+        "${studentBoard()}|${studentClassLevel()}|${subject.trim().lowercase(java.util.Locale.ROOT)}"
 
     fun selectTestChapter(chapter: String) {
         if (chapter.isBlank()) return
@@ -3349,6 +3368,15 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testUserAnswers.clear()
         currentTestAttempt = null
         testStep = "count"
+    }
+
+    /** Sends a Result-screen question into a fresh AI chat and jumps there, so long/descriptive
+     * answers are read in chat instead of cluttering the Result list. */
+    fun askTestQuestionInChat(questionText: String) {
+        val q = questionText.trim()
+        if (q.isBlank() || loading || readingDocument || processingImage) return
+        createNewChat(initialInput = q)
+        sendMessage()
     }
 }
 
