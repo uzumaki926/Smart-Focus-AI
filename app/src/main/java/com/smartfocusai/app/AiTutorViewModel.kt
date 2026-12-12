@@ -76,6 +76,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var testFlowMode by mutableStateOf("") // "test" | "result"
     var testStep by mutableStateOf("subject") // subject -> chapter -> type -> count(test only) -> taking/outcome
     var testSelectedSubject by mutableStateOf("")
+    // Only meaningful for language subjects (English/Hindi): "" | "literature" | "grammar".
+    var testSelectedCategory by mutableStateOf("")
     var testSelectedChapter by mutableStateOf("")
     internal var testSelectedType by mutableStateOf<GuruTestType?>(null)
     var testSelectedCount by mutableStateOf(20)
@@ -2996,6 +2998,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testFlowMode = mode
         testStep = "subject"
         testSelectedSubject = ""
+        testSelectedCategory = ""
         testSelectedChapter = ""
         testSelectedType = null
         testSelectedCount = 20
@@ -3027,6 +3030,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun backToTestFlowStep(step: String) {
         testStep = step
         if (step == "subject") {
+            testSelectedCategory = ""
+            testSelectedChapter = ""
+            testSelectedType = null
+        } else if (step == "category") {
             testSelectedChapter = ""
             testSelectedType = null
         } else if (step == "chapter") {
@@ -3139,17 +3146,40 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     /** Fetches the current syllabus chapter list for the selected subject (AI-backed, falls back to manual entry). */
     fun selectTestSubjectAndLoadChapters(subject: String) {
         testSelectedSubject = subject
-        testStep = "chapter"
+        testSelectedCategory = ""
         testChapterError = ""
         // Background, best-effort: learns this subject's real current-year syllabus/marking scheme/
         // paper structure via web search so later test generation & grading can use it — never
         // blocks the chapter list UI above.
         viewModelScope.launch { ensureSyllabusKnowledge(subject) }
 
-        val cacheKey = chapterCacheKey(subject)
+        if (GuruTestCurriculum.isLanguageSubject(subject)) {
+            // English/Hindi are split into Literature (prose/poetry chapters) and Grammar — ask
+            // which section before loading either list.
+            testStep = "category"
+            return
+        }
+        testStep = "chapter"
+        loadChaptersForCurrentSelection()
+    }
+
+    /** Picks Literature or Grammar for a language subject (English/Hindi), then loads that
+     * section's own topic list — the two are never mixed together. */
+    fun selectTestCategory(category: String) {
+        testSelectedCategory = category
+        testStep = "chapter"
+        loadChaptersForCurrentSelection()
+    }
+
+    private fun loadChaptersForCurrentSelection() {
+        val subject = testSelectedSubject
+        val category = testSelectedCategory
+        testChapterError = ""
+
+        val cacheKey = chapterCacheKey(subject, category)
         val cached = chapterCache[cacheKey]
         if (cached != null) {
-            // Already fetched this subject's chapter list earlier this session — open instantly,
+            // Already fetched this subject/section's list earlier this session — open instantly,
             // no re-fetch, no loading spinner flash.
             testChapterOptions = cached
             testChapterLoading = false
@@ -3159,8 +3189,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testChapterOptions = emptyList()
         testChapterLoading = true
         viewModelScope.launch {
-            val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
-            val prompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus)
+            val prompt = if (category == "grammar") {
+                GuruTestPrompts.buildGrammarTopicListPrompt(subject, studentBoard(), studentClassLevel())
+            } else {
+                val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
+                GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus)
+            }
             val result = requestTestJson(prompt, AiTaskKind.CHAT)
             testChapterLoading = false
             if (result.isSuccess) {
@@ -3169,17 +3203,17 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     testChapterOptions = chapters
                     chapterCache[cacheKey] = chapters
                 } else {
-                    testChapterError = "Couldn't read the chapter list — type the chapter name below instead."
+                    testChapterError = "Couldn't read the list — type the chapter/topic name below instead."
                 }
             } else {
                 testChapterError = result.exceptionOrNull()?.message
-                    ?: "Couldn't load chapters — type the chapter name below instead."
+                    ?: "Couldn't load the list — type the chapter/topic name below instead."
             }
         }
     }
 
-    private fun chapterCacheKey(subject: String): String =
-        "${studentBoard()}|${studentClassLevel()}|${subject.trim().lowercase(java.util.Locale.ROOT)}"
+    private fun chapterCacheKey(subject: String, category: String): String =
+        "${studentBoard()}|${studentClassLevel()}|${subject.trim().lowercase(java.util.Locale.ROOT)}|$category"
 
     fun selectTestChapter(chapter: String) {
         if (chapter.isBlank()) return

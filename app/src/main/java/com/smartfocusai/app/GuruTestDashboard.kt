@@ -56,6 +56,7 @@ internal fun GuruTestFlowScreen(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize()) {
         when (vm.testStep) {
             "subject" -> TestSubjectStep(vm)
+            "category" -> TestCategoryStep(vm)
             "chapter" -> TestChapterStep(vm)
             "type" -> TestTypeStep(vm)
             "count" -> TestCountStep(vm)
@@ -112,9 +113,29 @@ private fun TestSubjectStep(vm: AiTutorViewModel) {
 }
 
 @Composable
-private fun TestChapterStep(vm: AiTutorViewModel) {
+private fun TestCategoryStep(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        StepHeader(vm.testSelectedSubject, "Pick a chapter")
+        StepHeader(vm.testSelectedSubject, "Pick a section")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(
+                listOf(
+                    "literature" to "📖 Literature (Prose & Poetry)",
+                    "grammar" to "✍️ Grammar"
+                )
+            ) { (id, label) ->
+                PickerRow(label, FocusPalette.Coral) { vm.selectTestCategory(id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TestChapterStep(vm: AiTutorViewModel) {
+    val isGrammar = vm.testSelectedCategory == "grammar"
+    val noun = if (isGrammar) "topic" else "chapter"
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        val subtitle = if (vm.testSelectedCategory.isNotBlank()) "Pick a ${if (isGrammar) "grammar topic" else "chapter"}" else "Pick a chapter"
+        StepHeader(vm.testSelectedSubject, subtitle)
         if (vm.syllabusKnowledgeLoading) {
             Text(
                 "🔎 Learning this subject's current-year syllabus, marking scheme & paper pattern from the web in the background…",
@@ -128,7 +149,11 @@ private fun TestChapterStep(vm: AiTutorViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = FocusPalette.Coral)
                     Spacer(Modifier.size(10.dp))
-                    Text("Loading current syllabus chapters…", color = FocusPalette.TextMuted, fontSize = 12.5.sp)
+                    Text(
+                        if (isGrammar) "Loading grammar topics…" else "Loading current syllabus chapters…",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 12.5.sp
+                    )
                 }
             }
             return
@@ -145,12 +170,12 @@ private fun TestChapterStep(vm: AiTutorViewModel) {
             Text(vm.testChapterError, color = FocusPalette.Rose, fontSize = 12.5.sp, modifier = Modifier.padding(bottom = 10.dp))
         }
         if (vm.testChapterOptions.isEmpty()) {
-            Text("Or type the chapter name:", color = FocusPalette.TextMuted, fontSize = 12.5.sp, modifier = Modifier.padding(bottom = 6.dp))
+            Text("Or type the $noun name:", color = FocusPalette.TextMuted, fontSize = 12.5.sp, modifier = Modifier.padding(bottom = 6.dp))
             OutlinedTextField(
                 value = vm.testManualChapterInput,
                 onValueChange = { vm.testManualChapterInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("e.g. Light — Reflection and Refraction") },
+                placeholder = { Text(if (isGrammar) "e.g. Active and Passive Voice" else "e.g. Light — Reflection and Refraction") },
                 singleLine = true
             )
             Spacer(Modifier.size(10.dp))

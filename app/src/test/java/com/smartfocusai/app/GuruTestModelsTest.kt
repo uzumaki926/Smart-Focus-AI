@@ -86,6 +86,36 @@ class GuruTestModelsTest {
     }
 
     @Test
+    fun hindiStaysOfferedInEveryStreamThroughClass12() {
+        assertTrue(GuruTestCurriculum.subjectsFor("11", "Commerce").contains("Hindi"))
+        assertTrue(GuruTestCurriculum.subjectsFor("12", "Arts").contains("Hindi"))
+        assertTrue(GuruTestCurriculum.subjectsFor("12", "Science").contains("Hindi"))
+        assertTrue(GuruTestCurriculum.subjectsFor("12", null).contains("Hindi"))
+    }
+
+    @Test
+    fun englishAndHindiAreTheOnlyLanguageSubjectsWithAGrammarSection() {
+        assertTrue(GuruTestCurriculum.isLanguageSubject("English"))
+        assertTrue(GuruTestCurriculum.isLanguageSubject("Hindi"))
+        assertEquals(false, GuruTestCurriculum.isLanguageSubject("Mathematics"))
+    }
+
+    @Test
+    fun chapterListPromptKeepsGrammarSeparateFromLiteratureForLanguageSubjects() {
+        val englishPrompt = GuruTestPrompts.buildChapterListPrompt("English", "CBSE", "10")
+        assertTrue(englishPrompt.contains("do NOT include Grammar topics"))
+        val mathsPrompt = GuruTestPrompts.buildChapterListPrompt("Mathematics", "CBSE", "10")
+        assertEquals(false, mathsPrompt.contains("do NOT include Grammar topics"))
+    }
+
+    @Test
+    fun grammarTopicListPromptMentionsTheSubjectAndBoard() {
+        val prompt = GuruTestPrompts.buildGrammarTopicListPrompt("Hindi", "UP Board", "12")
+        assertTrue(prompt.contains("Hindi Grammar topics"))
+        assertTrue(prompt.contains("UP Board"))
+    }
+
+    @Test
     fun fromIdFallsBackToMcqForUnknownIds() {
         assertEquals(GuruTestType.MCQ, GuruTestType.fromId("does-not-exist"))
         assertEquals(GuruTestType.NUMERICAL, GuruTestType.fromId("numerical"))

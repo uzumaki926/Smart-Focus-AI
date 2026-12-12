@@ -73,18 +73,23 @@ internal object GuruTestCurriculum {
         "Mathematics", "Physics", "Chemistry", "Science", "Accountancy", "Economics"
     )
 
+    /** Subjects that have both literature/prose-poem chapters AND a separate Grammar section. */
+    private val LANGUAGE_SUBJECTS = setOf("English", "Hindi")
+
     fun subjectsFor(classLevel: String?, stream: String?): List<String> {
         val cls = classLevel?.trim()?.toIntOrNull()
         return when {
             cls == null -> listOf("Mathematics", "Science", "English", "Social Science", "Hindi")
             cls <= 5 -> listOf("Mathematics", "English", "Hindi", "Environmental Studies")
             cls in 6..10 -> listOf("Mathematics", "Science", "Social Science", "English", "Hindi")
+            // Hindi stays compulsory for most boards (e.g. UP Board) right through Class 11-12,
+            // so it must be offered in every stream here, not just up to Class 10.
             cls in 11..12 -> when (stream?.trim()?.lowercase()) {
-                "commerce" -> listOf("Accountancy", "Business Studies", "Economics", "English", "Mathematics")
-                "arts" -> listOf("History", "Political Science", "Geography", "Economics", "English")
-                else -> listOf("Physics", "Chemistry", "Mathematics", "Biology", "English")
+                "commerce" -> listOf("Accountancy", "Business Studies", "Economics", "English", "Hindi", "Mathematics")
+                "arts" -> listOf("History", "Political Science", "Geography", "Economics", "English", "Hindi")
+                else -> listOf("Physics", "Chemistry", "Mathematics", "Biology", "English", "Hindi")
             }
-            else -> listOf("Mathematics", "Science", "English")
+            else -> listOf("Mathematics", "Science", "English", "Hindi")
         }
     }
 
@@ -92,6 +97,8 @@ internal object GuruTestCurriculum {
         val all = GuruTestType.entries
         return if (subject in NUMERICAL_SUBJECTS) all else all.filter { it != GuruTestType.NUMERICAL }
     }
+
+    fun isLanguageSubject(subject: String): Boolean = subject.trim() in LANGUAGE_SUBJECTS
 
     fun defaultMarksFor(type: GuruTestType): Int = when (type) {
         GuruTestType.MCQ -> 1
@@ -152,9 +159,23 @@ internal object GuruTestPrompts {
         val knownBlock = if (knownSyllabusContext.isNotBlank()) {
             "\nReal current-year syllabus found via web search for this subject (prefer this over your own memory when it conflicts): $knownSyllabusContext"
         } else ""
+        // For a language subject (English/Hindi) this list is the Literature section only — Grammar
+        // has its own separate topic list via buildGrammarTopicListPrompt, so don't mix the two.
+        val literatureOnlyBlock = if (GuruTestCurriculum.isLanguageSubject(subject)) {
+            "\nList ONLY the prose, poetry and supplementary-reader chapter/lesson names (literature) here — do NOT include Grammar topics, they are handled separately."
+        } else ""
         return """
             List the chapter or unit names, in syllabus order, for Class $classLevel $board board subject "$subject" for the current academic year.
-            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].$knownBlock
+            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].$knownBlock$literatureOnlyBlock
+        """.trimIndent()
+    }
+
+    /** Separate Grammar topic list for a language subject (English/Hindi) — e.g. Tenses, Voice,
+     * Sandhi, Samas — kept apart from the Literature chapter list above. */
+    fun buildGrammarTopicListPrompt(subject: String, board: String, classLevel: String): String {
+        return """
+            List the standard $subject Grammar topics taught as part of the Class $classLevel $board board $subject syllabus for the current academic year (for example, for English: Tenses, Active and Passive Voice, Narration, Modals, Articles, Clauses, Determiners, Punctuation; for Hindi: Sandhi, Samas, Alankar, Vachya, Karak, Kaal, Muhavare, Paryayvachi/Vilom Shabd — pick the ones genuinely in this board's syllabus, in the same language/script the subject is normally taught in).
+            Reply with ONLY a raw JSON array of topic name strings, in a sensible teaching order, no markdown code fences, no extra text, for example ["Tenses","Active and Passive Voice"].
         """.trimIndent()
     }
 

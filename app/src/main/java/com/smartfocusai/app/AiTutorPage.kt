@@ -570,7 +570,10 @@ fun AiTutorPage(
     // straight to the dashboard, since Subject -> Chapter -> Type (-> Count) is a multi-step wizard.
     fun handleTestFlowBack() {
         when (vm.testStep) {
-            "chapter" -> vm.backToTestFlowStep("subject")
+            "category" -> vm.backToTestFlowStep("subject")
+            "chapter" -> vm.backToTestFlowStep(
+                if (GuruTestCurriculum.isLanguageSubject(vm.testSelectedSubject)) "category" else "subject"
+            )
             "type" -> vm.backToTestFlowStep("chapter")
             "count" -> vm.backToTestFlowStep("type")
             "outcome" -> if (vm.testFlowMode == "result") vm.backToTestFlowStep("type") else navigateToDashboard()
