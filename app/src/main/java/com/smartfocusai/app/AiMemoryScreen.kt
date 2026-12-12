@@ -113,19 +113,16 @@ internal fun AiMemoryScreen(accent: Color) {
                     letterSpacing = 0.4.sp
                 )
                 Text(
-                    text = "${info.factCount} memories · ${SmartFocusMemory.formatBytes(info.usedBytes)} used of " +
-                        "${SmartFocusMemory.formatBytes(info.capBytes)} limit",
+                    text = "Phone storage: ${SmartFocusMemory.formatBytes(info.totalBytes)}",
                     color = FocusPalette.TextPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Limit = 7% of your ${SmartFocusMemory.formatBytes(info.totalBytes)} phone storage " +
-                        "(64 GB → ~4.5 GB, 128 GB → ~9 GB, 256 GB → ~18 GB). Only useful facts are kept — " +
-                        "never raw chats — so the phone stays fast.",
-                    color = FocusPalette.TextMuted,
-                    fontSize = 10.8.sp,
-                    lineHeight = 15.sp
+                    text = "AI is using ${SmartFocusMemory.formatBytes(info.usedBytes)} of this storage",
+                    color = FocusPalette.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
                 Box(
                     modifier = Modifier
@@ -143,9 +140,9 @@ internal fun AiMemoryScreen(accent: Color) {
                     )
                 }
                 Text(
-                    text = "Phone file: Documents/Smart Focus Memory/smart_focus_memory.txt",
+                    text = "${SmartFocusMemory.formatBytes(info.usedBytes)} used of ${SmartFocusMemory.formatBytes(info.capBytes)} allowed",
                     color = FocusPalette.TextMuted,
-                    fontSize = 10.3.sp
+                    fontSize = 10.8.sp
                 )
             }
         }

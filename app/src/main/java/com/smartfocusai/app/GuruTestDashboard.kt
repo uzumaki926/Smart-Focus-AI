@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -348,6 +349,7 @@ private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFre
     val dateStr = remember(attempt.takenAt) {
         SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(attempt.takenAt))
     }
+    var showDeleteConfirm by remember(attempt.id) { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -396,7 +398,11 @@ private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFre
                 )
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             OutlinedButton(
                 onClick = { vm.screen = "dashboard" },
                 modifier = Modifier.weight(1f)
@@ -412,7 +418,39 @@ private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFre
                     Text("Retake (new questions)", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
+            OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = FocusPalette.Rose),
+                border = androidx.compose.foundation.BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.5f))
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete this test", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
+            }
         }
+    }
+
+    if (showDeleteConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = FocusPalette.Surface,
+            title = { Text("Delete this test?", color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This permanently deletes this Test along with its Result — both disappear together, right now. This can't be undone.",
+                    color = FocusPalette.TextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showDeleteConfirm = false
+                    vm.deleteTestAttempt(attempt)
+                }) { Text("Delete", color = FocusPalette.Rose, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel", color = FocusPalette.TextMuted) }
+            }
+        )
     }
 }
 
@@ -482,6 +520,24 @@ private fun ResultQuestionRow(
                 }
                 if (result.remark.isNotBlank()) {
                     Text(result.remark, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
+                }
+                if (type == GuruTestType.NUMERICAL) {
+                    // The final answer alone isn't enough for a numerical — offer the full
+                    // worked-out, step-by-step solution in chat too.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .clickable {
+                                onAskInChat(
+                                    "Solve this numerical step by step, showing every step of the working and the formula used:\n${result.questionText}"
+                                )
+                            }
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Step-by-step answer in chat", color = FocusPalette.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         } else {

@@ -3378,5 +3378,22 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         createNewChat(initialInput = q)
         sendMessage()
     }
+
+    /** Permanently deletes a Test and, since a Test and its Result are the exact same stored
+     * attempt, its Result disappears automatically at the same time. */
+    internal fun deleteTestAttempt(attempt: GuruTestAttempt) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                GuruTestStorage.deleteAttempt(appCtx, attempt.id)
+                GuruTestStorage.deletePapersFor(appCtx, attempt.subject, attempt.chapter, attempt.typeId)
+            }
+            if (currentTestAttempt?.id == attempt.id) currentTestAttempt = null
+            if (resultViewAttempt?.id == attempt.id) {
+                resultViewAttempt = null
+                resultLookedUp = true
+            }
+            screen = "dashboard"
+        }
+    }
 }
 

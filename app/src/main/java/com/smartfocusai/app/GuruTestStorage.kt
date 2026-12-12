@@ -98,6 +98,24 @@ internal object GuruTestStorage {
             .distinct()
             .take(limit)
 
+    /** Permanently deletes one specific attempt by id. A "Test" and its "Result" are the same
+     * stored attempt record, so deleting it here removes both at once. */
+    fun deleteAttempt(context: Context, attemptId: String) = synchronized(ioLock) {
+        val remaining = loadAttempts(context).filterNot { it.id == attemptId }
+        writeAtomically(attemptsFile(context), serializeAttemptsJson(remaining))
+    }
+
+    /** Clears any generated papers left over for this subject+chapter+type combo — tidies up
+     * storage once the only attempt referencing them has been deleted. */
+    fun deletePapersFor(context: Context, subject: String, chapter: String, typeId: String) = synchronized(ioLock) {
+        val remaining = loadPapers(context).filterNot {
+            it.subject.equals(subject, ignoreCase = true) &&
+                it.chapter.equals(chapter, ignoreCase = true) &&
+                it.typeId == typeId
+        }
+        writeAtomically(papersFile(context), serializePapersJson(remaining))
+    }
+
     // ---------- JSON (de)serialization ----------
 
     private fun serializePapersJson(papers: List<GuruTestPaper>): String {
