@@ -192,7 +192,15 @@ private fun TestChapterStep(vm: AiTutorViewModel) {
 private fun TestTypeStep(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         StepHeader(vm.testSelectedChapter, "Pick a question type")
-        val types = remember { GuruTestCurriculum.typesFor(vm.testSelectedSubject) }
+        // Result only ever has something to show for MCQ/Numerical — Long/Short/Very Short never
+        // produce a graded attempt, so don't offer a dead end here.
+        val types = remember {
+            if (vm.testFlowMode == "result") {
+                GuruTestCurriculum.resultEligibleTypesFor(vm.testSelectedSubject)
+            } else {
+                GuruTestCurriculum.typesFor(vm.testSelectedSubject)
+            }
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(types) { type ->
                 PickerRow(type.label, FocusPalette.Emerald) { vm.selectTestType(type) }
@@ -274,12 +282,14 @@ private fun QuestionTakingCard(index: Int, question: GuruTestQuestion, type: Gur
             .border(1.dp, FocusPalette.Border, RoundedCornerShape(16.dp))
             .padding(14.dp)
     ) {
-        Text("Q$index. ${question.text}  (${question.marks} mark${if (question.marks > 1) "s" else ""})",
+        val questionText = remember(question.text) { GuruMathAndMarkdown.humanizeForPlainText(question.text) }
+        Text("Q$index. $questionText  (${question.marks} mark${if (question.marks > 1) "s" else ""})",
             color = FocusPalette.TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.size(10.dp))
         if (type == GuruTestType.MCQ) {
             val selected = vm.testUserAnswers[question.id]?.toIntOrNull()
-            question.options.forEachIndexed { i, opt ->
+            question.options.forEachIndexed { i, rawOpt ->
+                val opt = remember(rawOpt) { GuruMathAndMarkdown.humanizeForPlainText(rawOpt) }
                 val isSelected = selected == i
                 Row(
                     modifier = Modifier
@@ -307,7 +317,8 @@ private fun QuestionTakingCard(index: Int, question: GuruTestQuestion, type: Gur
                     )
                 }
             }
-        } else {
+        } else if (type == GuruTestType.NUMERICAL) {
+            // A single number/short working is quick enough to actually type on a phone.
             var text by remember(question.id) { mutableStateOf(vm.testUserAnswers[question.id].orEmpty()) }
             OutlinedTextField(
                 value = text,
@@ -316,8 +327,19 @@ private fun QuestionTakingCard(index: Int, question: GuruTestQuestion, type: Gur
                     vm.setTestAnswer(question.id, it)
                 },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(if (type == GuruTestType.NUMERICAL) "Your numeric answer / working" else "Your answer") }
+                placeholder = { Text("Your numeric answer / working") }
             )
+        } else {
+            // Long/Short/Very Short: nobody realistically types a full written answer into a
+            // phone text box — just show the question, and let chat give the real answer.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable { vm.askTestQuestionInChat(question.text) }
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Answer in chat", color = FocusPalette.Coral, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -325,7 +347,7 @@ private fun QuestionTakingCard(index: Int, question: GuruTestQuestion, type: Gur
 @Composable
 private fun TestOutcomeStep(vm: AiTutorViewModel) {
     val attempt = vm.currentTestAttempt ?: return
-    OutcomeSummary(attempt = attempt, vm = vm, isFreshSubmission = true)
+    OutcomeSummary(attempt = attempt, vm = vm)
 }
 
 @Composable
@@ -354,11 +376,11 @@ private fun ResultOutcomeStep(vm: AiTutorViewModel) {
         }
         return
     }
-    OutcomeSummary(attempt = attempt, vm = vm, isFreshSubmission = false)
+    OutcomeSummary(attempt = attempt, vm = vm)
 }
 
 @Composable
-private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFreshSubmission: Boolean) {
+private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel) {
     val percent = if (attempt.totalMarks > 0) (attempt.obtainedMarks * 100f / attempt.totalMarks) else 0f
     val correctCount = attempt.questionResults.count { it.status == "correct" }
     val wrongCount = attempt.questionResults.count { it.status == "wrong" }
@@ -374,8 +396,9 @@ private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFre
     val dateStr = remember(attempt.takenAt) {
         SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(attempt.takenAt))
     }
-    var showDeleteConfirm by remember(attempt.id) { mutableStateOf(false) }
 
+    // Back to Dashboard / Retake / Delete live in the header's overflow menu now (see
+    // AiTutorPage.kt) — keeps this screen a clean, full-height answer review like a chat.
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
@@ -423,59 +446,6 @@ private fun OutcomeSummary(attempt: GuruTestAttempt, vm: AiTutorViewModel, isFre
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = { vm.screen = "dashboard" },
-                modifier = Modifier.weight(1f)
-            ) { Text("Back to Dashboard") }
-            if (isFreshSubmission) {
-                Button(
-                    onClick = { vm.retakeCurrentTest() },
-                    modifier = Modifier.weight(1f),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = FocusPalette.CoralDeep)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("Retake (new questions)", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-            OutlinedButton(
-                onClick = { showDeleteConfirm = true },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = FocusPalette.Rose),
-                border = androidx.compose.foundation.BorderStroke(1.dp, FocusPalette.Rose.copy(alpha = 0.5f))
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete this test", tint = FocusPalette.Rose, modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-
-    if (showDeleteConfirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = FocusPalette.Surface,
-            title = { Text("Delete this test?", color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "This permanently deletes this Test along with its Result — both disappear together, right now. This can't be undone.",
-                    color = FocusPalette.TextMuted,
-                    fontSize = 13.sp
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    showDeleteConfirm = false
-                    vm.deleteTestAttempt(attempt)
-                }) { Text("Delete", color = FocusPalette.Rose, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel", color = FocusPalette.TextMuted) }
-            }
-        )
     }
 }
 
@@ -510,6 +480,10 @@ private fun ResultQuestionRow(
         else -> "Unattempted" to FocusPalette.Marigold
     }
     val showInline = isShortInlineAnswerType(type)
+    val questionText = remember(result.questionText) { GuruMathAndMarkdown.humanizeForPlainText(result.questionText) }
+    val userAnswerText = remember(result.userAnswer) { GuruMathAndMarkdown.humanizeForPlainText(result.userAnswer) }
+    val correctAnswerText = remember(result.correctAnswerDisplay) { GuruMathAndMarkdown.humanizeForPlainText(result.correctAnswerDisplay) }
+    val remarkText = remember(result.remark) { GuruMathAndMarkdown.humanizeForPlainText(result.remark) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -518,7 +492,7 @@ private fun ResultQuestionRow(
             .padding(13.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Q$index. ${result.questionText}", color = FocusPalette.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("Q$index. $questionText", color = FocusPalette.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.size(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -538,13 +512,13 @@ private fun ResultQuestionRow(
                     .clickable { onAskInChat(result.questionText) }
             ) {
                 if (result.userAnswer.isNotBlank()) {
-                    Text("Your answer: ${result.userAnswer}", color = FocusPalette.TextSecondary, fontSize = 12.5.sp)
+                    Text("Your answer: $userAnswerText", color = FocusPalette.TextSecondary, fontSize = 12.5.sp)
                 }
                 if (result.correctAnswerDisplay.isNotBlank()) {
-                    Text("Correct answer: ${result.correctAnswerDisplay}", color = FocusPalette.TextSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
+                    Text("Correct answer: $correctAnswerText", color = FocusPalette.TextSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
                 }
                 if (result.remark.isNotBlank()) {
-                    Text(result.remark, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
+                    Text(remarkText, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
                 }
                 if (type == GuruTestType.NUMERICAL) {
                     // The final answer alone isn't enough for a numerical — offer the full
@@ -569,7 +543,7 @@ private fun ResultQuestionRow(
             // Long/descriptive answer — keep this screen clean like a chat: just the question,
             // plus a tap-through to read the full written answer in chat.
             if (result.remark.isNotBlank()) {
-                Text(result.remark, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp))
+                Text(remarkText, color = FocusPalette.TextMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp))
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,

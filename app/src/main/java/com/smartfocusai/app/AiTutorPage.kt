@@ -73,6 +73,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
@@ -456,6 +457,8 @@ fun AiTutorPage(
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
     // In-app AI content Report / Flag dialog target: (chatId, messageIndex, message)
     var messageToFlag by remember { mutableStateOf<Triple<String, Int, GuruChatMessage>?>(null) }
+    var showOutcomeMenu by remember { mutableStateOf(false) }
+    var testAttemptToDelete by remember { mutableStateOf<GuruTestAttempt?>(null) }
     var showWipeAllDataDialog by remember { mutableStateOf(false) }
     var zoomedLocalImagePath by remember { mutableStateOf<String?>(null) }
     var cropPendingTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
@@ -646,6 +649,35 @@ fun AiTutorPage(
             },
             dismissButton = {
                 TextButton(onClick = { chatToDelete = null }) {
+                    Text("Cancel", color = FocusPalette.TextMuted)
+                }
+            }
+        )
+    }
+
+    val deleteAttemptTarget = testAttemptToDelete
+    if (deleteAttemptTarget != null) {
+        AlertDialog(
+            onDismissRequest = { testAttemptToDelete = null },
+            containerColor = FocusPalette.Surface,
+            title = { Text("Delete this test?", color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This permanently deletes this Test along with its Result — both disappear together, right now. This can't be undone.",
+                    color = FocusPalette.TextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteTestAttempt(deleteAttemptTarget)
+                        testAttemptToDelete = null
+                    }
+                ) { Text("Delete", color = FocusPalette.Rose, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { testAttemptToDelete = null }) {
                     Text("Cancel", color = FocusPalette.TextMuted)
                 }
             }
@@ -1016,9 +1048,11 @@ fun AiTutorPage(
                     modifier = Modifier.weight(1f)
                 )
                 // Submit lives next to the "Test" title (not a big bar hogging the bottom of the
-                // screen) so the question list below stays clean and scrolls freely.
+                // screen) so the question list below stays clean and scrolls freely. Long/Short/
+                // Very Short papers never collect a typed answer, so there's nothing to submit.
                 if (vm.screen == "test_flow" && vm.testFlowMode == "test" && vm.testStep == "taking" &&
-                    vm.currentTestPaper != null && !vm.testGenerating
+                    vm.currentTestPaper != null && !vm.testGenerating &&
+                    GuruTestCurriculum.needsTypedSubmission(GuruTestType.fromId(vm.currentTestPaper!!.typeId))
                 ) {
                     Button(
                         onClick = { vm.submitTest() },
@@ -1032,6 +1066,50 @@ fun AiTutorPage(
                             Text("Grading…", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         } else {
                             Text("Submit", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+                // Back to Dashboard / Retake / Delete used to be a row of buttons hogging the
+                // bottom of the Test/Result outcome screen — now tucked into a compact overflow
+                // menu right here next to the title instead.
+                if (vm.screen == "test_flow" && vm.testStep == "outcome") {
+                    val outcomeAttempt = if (vm.testFlowMode == "test") vm.currentTestAttempt else vm.resultViewAttempt
+                    if (outcomeAttempt != null) {
+                        Box {
+                            IconButton(onClick = { showOutcomeMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Test options", tint = FocusPalette.TextPrimary)
+                            }
+                            DropdownMenu(
+                                expanded = showOutcomeMenu,
+                                onDismissRequest = { showOutcomeMenu = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Back to Dashboard", color = FocusPalette.TextPrimary) },
+                                    onClick = {
+                                        showOutcomeMenu = false
+                                        navigateToDashboard()
+                                    }
+                                )
+                                if (vm.testFlowMode == "test") {
+                                    DropdownMenuItem(
+                                        text = { Text("Retake (new questions)", color = FocusPalette.TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showOutcomeMenu = false
+                                            vm.retakeCurrentTest()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Delete this test", color = FocusPalette.Rose) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
+                                    onClick = {
+                                        showOutcomeMenu = false
+                                        testAttemptToDelete = outcomeAttempt
+                                    }
+                                )
+                            }
                         }
                     }
                 }

@@ -87,4 +87,30 @@ class GuruMarkdownRendererTest {
         assertFalse(clean.contains("`"))
         assertTrue(clean.contains("π r²"))
     }
+
+    @Test
+    fun humanizesRawLatexInFlashcardsAndTestQuestionsInsteadOfShowingSpecialCharacters() {
+        // Bare, un-delimited LaTeX commands (as flagged by the user) must never show the literal
+        // backslash syntax on a flashcard/question card.
+        val sinTheta = GuruMathAndMarkdown.humanizeForPlainText("Find \\sin\\theta for a right triangle.")
+        assertFalse(sinTheta.contains("\\sin"))
+        assertFalse(sinTheta.contains("\\theta"))
+        assertTrue(sinTheta.contains("sinθ"))
+
+        val degreeAngle = GuruMathAndMarkdown.humanizeForPlainText("The angle is \\theta = 90^\\circ exactly.")
+        assertFalse(degreeAngle.contains("\\theta"))
+        assertFalse(degreeAngle.contains("\\circ"))
+        assertTrue(degreeAngle.contains("θ"))
+        assertTrue(degreeAngle.contains("90"))
+
+        // $$...$$ block math (as seen in AI-authored torque questions) must be flattened too.
+        val blockMath = GuruMathAndMarkdown.humanizeForPlainText("Given $$\\tau_{max} = p E$$, find the torque.")
+        assertFalse(blockMath.contains("$$"))
+        assertFalse(blockMath.contains("\\tau"))
+
+        // Leftover markdown emphasis must not leak onto the card either.
+        val withBold = GuruMathAndMarkdown.humanizeForPlainText("**Define** momentum: \$p = mv\$.")
+        assertFalse(withBold.contains("**"))
+        assertTrue(withBold.contains("p = mv"))
+    }
 }

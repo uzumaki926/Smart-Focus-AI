@@ -120,4 +120,23 @@ class GuruTestModelsTest {
         assertEquals(GuruTestType.MCQ, GuruTestType.fromId("does-not-exist"))
         assertEquals(GuruTestType.NUMERICAL, GuruTestType.fromId("numerical"))
     }
+
+    @Test
+    fun onlyMcqAndNumericalNeedATypedAnswerBox() {
+        assertTrue(GuruTestCurriculum.needsTypedSubmission(GuruTestType.MCQ))
+        assertTrue(GuruTestCurriculum.needsTypedSubmission(GuruTestType.NUMERICAL))
+        assertEquals(false, GuruTestCurriculum.needsTypedSubmission(GuruTestType.VERY_SHORT))
+        assertEquals(false, GuruTestCurriculum.needsTypedSubmission(GuruTestType.SHORT))
+        assertEquals(false, GuruTestCurriculum.needsTypedSubmission(GuruTestType.LONG))
+    }
+
+    @Test
+    fun resultEligibleTypesExcludeDescriptiveAnswerTypes() {
+        val eligible = GuruTestCurriculum.resultEligibleTypesFor("Mathematics")
+        assertTrue(eligible.contains(GuruTestType.MCQ))
+        assertTrue(eligible.contains(GuruTestType.NUMERICAL))
+        assertEquals(false, eligible.contains(GuruTestType.VERY_SHORT))
+        assertEquals(false, eligible.contains(GuruTestType.SHORT))
+        assertEquals(false, eligible.contains(GuruTestType.LONG))
+    }
 }

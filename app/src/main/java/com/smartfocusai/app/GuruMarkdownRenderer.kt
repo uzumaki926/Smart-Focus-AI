@@ -669,6 +669,38 @@ internal object GuruMathAndMarkdown {
         return s.trim()
     }
 
+    /**
+     * Flattens raw AI-generated text (markdown + `$$...$$`/`\[...\]` block math + `$...$`/`\(...\)`
+     * inline math + loose un-delimited LaTeX like `\sin\theta` or `90^\circ`) into clean, readable
+     * plain text for UI surfaces that render a single `Text()` and can't host the full block-based
+     * `GuruMarkdownText` renderer — e.g. flashcards and test question cards. Chat already renders
+     * math correctly via `GuruMarkdownText`; this gives flashcards/tests the same readability.
+     */
+    internal fun humanizeForPlainText(raw: String): String {
+        if (raw.isBlank()) return raw
+        return try {
+            var s = raw
+            // Flatten $$ ... $$ and \[ ... \] block math the same way inline math gets flattened —
+            // these show up often in AI-authored test questions (e.g. "$$\tau_{max} = pE$$").
+            s = Regex("""\$\$(.+?)\$\$""", RegexOption.DOT_MATCHES_ALL).replace(s) { m -> formatMathExpression(m.groupValues[1]) }
+            s = Regex("""\\\[(.+?)\\]""", RegexOption.DOT_MATCHES_ALL).replace(s) { m -> formatMathExpression(m.groupValues[1]) }
+            // Inline $...$ / \(...\) math plus any remaining bare backslash commands (\theta, \circ, …).
+            s = formatLooseLatexOutsideCode(s)
+            // Strip leftover markdown emphasis so it never leaks onto the screen as literal asterisks.
+            s = s.replace(Regex("""\*\*\*(.+?)\*\*\*"""), "$1")
+                .replace(Regex("""\*\*(.+?)\*\*"""), "$1")
+                .replace(Regex("""__(.+?)__"""), "$1")
+                .replace(Regex("""~~(.+?)~~"""), "$1")
+                .replace(Regex("""`([^`]+)`"""), "$1")
+                .replace(Regex("""(?<!\w)\*([^*\n]+)\*(?!\w)"""), "$1")
+                .replace("**", "")
+            s.trim()
+        } catch (t: Throwable) {
+            // Never let math humanizing crash a flashcard/question screen — show the raw text.
+            raw
+        }
+    }
+
     /** Replaces inline `\(...\)` and `$...$` math (while protecting currency like `$50`). */
     internal fun convertInlineMathInText(text: String): String {
         var s = text

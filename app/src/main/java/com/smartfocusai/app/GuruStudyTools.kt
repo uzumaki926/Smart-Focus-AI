@@ -628,8 +628,11 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
                 )
             }
             Spacer(Modifier.height(14.dp))
+            val displayText = remember(card, flipped) {
+                GuruMathAndMarkdown.humanizeForPlainText(if (flipped) card.back else card.front)
+            }
             Text(
-                text = if (flipped) card.back else card.front,
+                text = displayText,
                 color = FocusPalette.TextPrimary,
                 fontSize = if (flipped) 14.sp else 17.sp,
                 fontWeight = if (flipped) FontWeight.Medium else FontWeight.ExtraBold,
@@ -765,14 +768,16 @@ private fun McqQuizBody(mcqs: List<GuruMcqItem>, onIncorrect: (Int, GuruMcqItem,
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
+                val questionText = remember(item.question) { GuruMathAndMarkdown.humanizeForPlainText(item.question) }
                 Text(
-                    text = "Q${qIdx + 1}. ${item.question}",
+                    text = "Q${qIdx + 1}. $questionText",
                     color = FocusPalette.TextPrimary,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     lineHeight = 19.sp
                 )
-                item.options.forEachIndexed { oIdx, optText ->
+                item.options.forEachIndexed { oIdx, rawOptText ->
+                    val optText = remember(rawOptText) { GuruMathAndMarkdown.humanizeForPlainText(rawOptText) }
                     val letter = ('A' + oIdx)
                     val isPicked = picked == oIdx
                     val isCorrect = item.correctIndex == oIdx
@@ -822,8 +827,9 @@ private fun McqQuizBody(mcqs: List<GuruMcqItem>, onIncorrect: (Int, GuruMcqItem,
                     }
                 }
                 if (picked != null && item.explanation.isNotBlank()) {
+                    val explanationText = remember(item.explanation) { GuruMathAndMarkdown.humanizeForPlainText(item.explanation) }
                     Text(
-                        text = "Tip: ${item.explanation}",
+                        text = "Tip: $explanationText",
                         color = FocusPalette.TextSecondary,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
@@ -871,10 +877,10 @@ private fun MistakeNotebookBody(
         Surface(color = FocusPalette.Surface, shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, FocusPalette.Border), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(item.question, color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(GuruMathAndMarkdown.humanizeForPlainText(item.question), color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 if (item.topic.isNotBlank()) Text(item.topic, color = FocusPalette.TextMuted, fontSize = 10.5.sp, maxLines = 1)
-                Text("Answer: ${item.options[item.correctIndex]}", color = FocusPalette.Emerald, fontSize = 12.sp)
-                if (item.explanation.isNotBlank()) Text(item.explanation, color = FocusPalette.TextSecondary, fontSize = 12.sp)
+                Text("Answer: ${GuruMathAndMarkdown.humanizeForPlainText(item.options[item.correctIndex])}", color = FocusPalette.Emerald, fontSize = 12.sp)
+                if (item.explanation.isNotBlank()) Text(GuruMathAndMarkdown.humanizeForPlainText(item.explanation), color = FocusPalette.TextSecondary, fontSize = 12.sp)
                 val due = if (item.mastered) "Mastered" else if (item.nextReviewAt <= now) "Due for review" else "Review scheduled"
                 Text("$due · missed ${item.missedCount} time(s)", color = FocusPalette.TextMuted, fontSize = 10.5.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {

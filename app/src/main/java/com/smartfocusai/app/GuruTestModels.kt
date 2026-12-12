@@ -100,6 +100,16 @@ internal object GuruTestCurriculum {
 
     fun isLanguageSubject(subject: String): Boolean = subject.trim() in LANGUAGE_SUBJECTS
 
+    /** MCQ (tap an option) and Numerical (type one number) are quick enough to actually answer and
+     * grade on a phone. Very Short / Short / Long descriptive answers are not — realistically no
+     * student types a full written answer into a mobile text box, so those skip typing/grading
+     * entirely: just the question is shown, with the real answer available in chat instead. */
+    fun needsTypedSubmission(type: GuruTestType): Boolean = type == GuruTestType.MCQ || type == GuruTestType.NUMERICAL
+
+    /** Only MCQ/Numerical ever produce a graded attempt, so only those make sense to offer under
+     * the Result dashboard — Long/Short/Very Short never create a Result to look up. */
+    fun resultEligibleTypesFor(subject: String): List<GuruTestType> = typesFor(subject).filter { needsTypedSubmission(it) }
+
     fun defaultMarksFor(type: GuruTestType): Int = when (type) {
         GuruTestType.MCQ -> 1
         GuruTestType.VERY_SHORT -> 1
