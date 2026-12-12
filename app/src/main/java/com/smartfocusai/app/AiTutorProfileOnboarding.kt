@@ -50,7 +50,7 @@ private val CLASS_OPTIONS = listOf(
     "6", "7", "8", "9", "10", "11", "12", "College / Other"
 )
 private val BOARD_OPTIONS = listOf(
-    "CBSE", "ICSE", "UP Board", "MP Board", "Maharashtra Board", "Other State Board"
+    "CBSE", "ICSE", "UP Board", "MP Board", "Maharashtra Board", "Other"
 )
 private val MEDIUM_OPTIONS = listOf("English", "Hindi")
 private val GENDER_OPTIONS = listOf("Male", "Female", "Prefer not to say")
@@ -75,20 +75,26 @@ fun AiTutorProfileOnboardingScreen(
     var name by remember { mutableStateOf("") }
     var selectedClass by remember { mutableStateOf<String?>(null) }
     var selectedBoard by remember { mutableStateOf<String?>(null) }
+    var customBoardName by remember { mutableStateOf("") }
     var selectedMedium by remember { mutableStateOf<String?>(null) }
     var selectedGender by remember { mutableStateOf<String?>(null) }
     var selectedStream by remember { mutableStateOf<String?>(null) }
     var age by remember { mutableStateOf("") }
 
     val showStream = selectedClass == "11" || selectedClass == "12"
+    // "Other" needs the actual board name typed in — without it the AI can't tailor the real
+    // syllabus/marking scheme/paper pattern to e.g. Bihar Board, Rajasthan Board, Karnataka Board.
+    val showCustomBoard = selectedBoard == "Other"
     val canContinue = name.isNotBlank() && selectedClass != null &&
-        selectedBoard != null && selectedMedium != null && selectedGender != null
+        selectedBoard != null && (!showCustomBoard || customBoardName.isNotBlank()) &&
+        selectedMedium != null && selectedGender != null
 
     fun saveAndContinue() {
+        val boardValue = if (showCustomBoard) customBoardName.trim() else selectedBoard.orEmpty()
         val facts = buildList {
             add("Student name: ${name.trim()}")
             selectedClass?.let { add("Class: $it") }
-            selectedBoard?.let { add("Board: $it") }
+            if (boardValue.isNotBlank()) add("Board: $boardValue")
             selectedMedium?.let { add("Medium: $it") }
             selectedGender?.let { add("Gender: $it") }
             if (showStream) selectedStream?.let { add("Stream: $it") }
@@ -169,6 +175,20 @@ fun AiTutorProfileOnboardingScreen(
             }
             ProfilePickerSection(title = "Board", options = BOARD_OPTIONS, selected = selectedBoard, accent = accent) {
                 selectedBoard = it
+            }
+            if (showCustomBoard) {
+                OutlinedTextField(
+                    value = customBoardName,
+                    onValueChange = { if (it.length <= 60) customBoardName = it },
+                    label = { Text("Your board's name") },
+                    placeholder = { Text("e.g. Bihar Board, Rajasthan Board, Karnataka Board") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent,
+                        cursorColor = accent
+                    )
+                )
             }
             ProfilePickerSection(title = "Medium of study", options = MEDIUM_OPTIONS, selected = selectedMedium, accent = accent) {
                 selectedMedium = it

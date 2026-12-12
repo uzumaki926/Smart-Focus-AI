@@ -3194,22 +3194,38 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testChapterOptions = emptyList()
         testChapterLoading = true
         viewModelScope.launch {
-            val prompt = if (category == "grammar") {
+            val isGrammar = category == "grammar"
+            val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
+            val prompt = if (isGrammar) {
                 GuruTestPrompts.buildGrammarTopicListPrompt(subject, studentBoard(), studentClassLevel())
             } else {
-                val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
                 GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus)
             }
-            val result = requestTestJson(prompt, AiTaskKind.CHAT)
-            testChapterLoading = false
-            if (result.isSuccess) {
-                val chapters = GuruTestJsonParser.parseStringArray(result.getOrDefault(""))
-                if (chapters != null) {
-                    testChapterOptions = chapters
-                    chapterCache[cacheKey] = chapters
-                } else {
-                    testChapterError = "Couldn't read the list — type the chapter/topic name below instead."
+            var result = requestTestJson(prompt, AiTaskKind.CHAT)
+            var chapters = if (result.isSuccess) GuruTestJsonParser.parseStringArray(result.getOrDefault("")) else null
+
+            // A real full-year textbook chapter list is almost never just 2-3 entries — if the
+            // model returned a suspiciously short list, it most likely under-recalled the full
+            // syllabus (sometimes because a too-short/partial web-search excerpt nudged it to only
+            // list what that excerpt happened to mention). Retry once, pure-knowledge, no excerpt,
+            // and keep whichever attempt came back longer — this is the actual fix for chapters
+            // loading fully sometimes and only partially other times.
+            if (!isGrammar && knownSyllabus.isNotBlank() && (chapters?.size ?: 0) in 1..3) {
+                val retryPrompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), "")
+                val retryResult = requestTestJson(retryPrompt, AiTaskKind.CHAT)
+                val retryChapters = if (retryResult.isSuccess) GuruTestJsonParser.parseStringArray(retryResult.getOrDefault("")) else null
+                if ((retryChapters?.size ?: 0) > (chapters?.size ?: 0)) {
+                    chapters = retryChapters
+                    result = retryResult
                 }
+            }
+
+            testChapterLoading = false
+            if (chapters != null) {
+                testChapterOptions = chapters
+                chapterCache[cacheKey] = chapters
+            } else if (result.isSuccess) {
+                testChapterError = "Couldn't read the list — type the chapter/topic name below instead."
             } else {
                 testChapterError = result.exceptionOrNull()?.message
                     ?: "Couldn't load the list — type the chapter/topic name below instead."

@@ -156,18 +156,34 @@ internal object GuruTestPrompts {
         val structureBlock = if (paperStructureContext.isNotBlank()) {
             "\nReal $board exam paper structure (from web search) — match this question style/weightage where relevant: $paperStructureContext"
         } else ""
+        // Physics/Chemistry/Maths/Biology lean heavily on exact notation (equations, chemical
+        // formulas, units, Greek letters, matrices) — a question that drops this into plain ASCII
+        // text instead of real notation becomes genuinely unreadable (e.g. "H2O" vs "H_2O", a
+        // garbled run of numbers instead of an actual matrix). Spell out exactly how to write it.
+        val notationBlock = if (subject.trim() in setOf("Physics", "Chemistry", "Mathematics", "Biology", "Science")) {
+            "\nWrite every equation, formula, chemical reaction and unit exactly the way it is printed in the real textbook, using proper LaTeX so it renders correctly — not plain ASCII approximations: " +
+                "wrap inline math in single \$...\$ and standalone/important equations in \$\$...\$\$; " +
+                "use real subscripts/superscripts, e.g. H_2O, CO_2, x^2, v_0 (never plain H2O or x2 as bare text); " +
+                "use proper Greek letters and symbols, e.g. \\theta, \\pi, \\alpha, \\Delta, \\omega, \\rightarrow, \\rightleftharpoons, °C, Ω, µ; " +
+                "write a chemical equation as a real balanced equation with \\rightarrow or \\rightleftharpoons between reactants and products, e.g. \$2H_2 + O_2 \\rightarrow 2H_2O\$; " +
+                "write a matrix or determinant using \\begin{bmatrix}...\\end{bmatrix} / \\begin{vmatrix}...\\end{vmatrix} with rows separated by \\\\ and columns by &, never as a bare run of numbers with no structure; " +
+                "always include correct SI units (kg, m/s, N, J, mol, etc.) exactly where a real textbook question would."
+        } else ""
         return """
             Create exactly $count $typeInstruction for a Class $classLevel $board board exam on the subject "$subject", chapter "$chapter".
-            Only include questions that are genuinely important or exam-likely for this board and class — real past-paper style questions, not trivia from every corner of the chapter.
+            Only include questions that are genuinely important or exam-likely for this board and class — real past-paper style questions, not trivia from every corner of the chapter, written exactly the way they would appear in the real printed textbook/question bank (clear, precise, unambiguous).
             Write the question text in the $medium medium.
             Reply with ONLY a raw JSON array, no markdown code fences, no extra text before or after it.
-            $schema$avoidBlock$syllabusBlock$structureBlock
+            $schema$avoidBlock$syllabusBlock$structureBlock$notationBlock
         """.trimIndent()
     }
 
     fun buildChapterListPrompt(subject: String, board: String, classLevel: String, knownSyllabusContext: String = ""): String {
+        // The web-search excerpt is supplementary confirmation, never a hard cap — a short or
+        // partial excerpt (the search engine only grabbed one page/section) must never cause the
+        // model to shorten its own, more complete knowledge of the full official chapter list.
         val knownBlock = if (knownSyllabusContext.isNotBlank()) {
-            "\nReal current-year syllabus found via web search for this subject (prefer this over your own memory when it conflicts): $knownSyllabusContext"
+            "\nReal current-year syllabus excerpt found via web search for this subject (use it to fix names/order/spelling, but it may be incomplete — your final list must still include every chapter from your own knowledge even if a chapter isn't mentioned in this excerpt): $knownSyllabusContext"
         } else ""
         // For a language subject (English/Hindi) this list is the Literature section only — Grammar
         // has its own separate topic list via buildGrammarTopicListPrompt, so don't mix the two.
@@ -175,7 +191,7 @@ internal object GuruTestPrompts {
             "\nList ONLY the prose, poetry and supplementary-reader chapter/lesson names (literature) here — do NOT include Grammar topics, they are handled separately."
         } else ""
         return """
-            List the chapter or unit names, in syllabus order, for Class $classLevel $board board subject "$subject" for the current academic year.
+            List EVERY chapter or unit name, in syllabus order, for Class $classLevel $board board subject "$subject" for the current academic year — the COMPLETE official textbook table of contents, not a short sample. A full-year NCERT/state-board textbook for one subject almost always has somewhere between 8 and 20 chapters; if you can only think of 2-3, you are very likely missing most of the book — think harder and list all of them.
             Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].$knownBlock$literatureOnlyBlock
         """.trimIndent()
     }

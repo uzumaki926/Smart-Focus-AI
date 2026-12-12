@@ -109,6 +109,42 @@ internal object GuruMathAndMarkdown {
         'v' to 'ᵥ', 'x' to 'ₓ'
     )
 
+    /** Matches a LaTeX matrix/array environment so it can be flattened into one readable,
+     * single-line bracket notation instead of letting the generic \begin/\end stripper below
+     * dump its rows and columns into a confusing wall of numbers (e.g. a 2×2 "x+1 & 2 \\ 3 &
+     * y-1" turning into unreadable "x+1 2 3 y-1" with no separators). */
+    private val matrixEnvRegex = Regex(
+        """\\begin\{(pmatrix|bmatrix|vmatrix|Vmatrix|Bmatrix|matrix|array)\}(?:\{[^}]*\})?(.*?)\\end\{\1\}""",
+        RegexOption.DOT_MATCHES_ALL
+    )
+
+    private fun matrixBrackets(env: String): Pair<String, String> = when (env) {
+        "pmatrix" -> "(" to ")"
+        "vmatrix" -> "|" to "|"
+        "Vmatrix" -> "‖" to "‖"
+        "Bmatrix" -> "{" to "}"
+        else -> "[" to "]" // bmatrix, matrix, array
+    }
+
+    /** Flattens every matrix/array environment in [text] into "[a, b; c, d]"-style single-line
+     * notation (rows separated by "; ", cells by ", ", bracket shape matching the environment) —
+     * readable in a single Text() instead of a jumbled mess, and multiple matrices side by side
+     * (e.g. in "A = B" or "A × B") each stay visually self-contained. */
+    private fun replaceMatrixEnvironments(text: String): String {
+        var s = text
+        var guard = 0
+        while (guard++ < 8) {
+            val m = matrixEnvRegex.find(s) ?: break
+            val (open, close) = matrixBrackets(m.groupValues[1])
+            val rows = m.groupValues[2].split("\\\\")
+                .map { row -> row.split("&").map { cell -> formatMathExpression(cell) }.filter { it.isNotBlank() } }
+                .filter { it.isNotEmpty() }
+            val rendered = open + rows.joinToString("; ") { it.joinToString(", ") } + close
+            s = s.substring(0, m.range.first) + rendered + s.substring(m.range.last + 1)
+        }
+        return s
+    }
+
     private val commonFractions = mapOf(
         ("1" to "2") to "½",
         ("1" to "3") to "⅓",
@@ -410,6 +446,11 @@ internal object GuruMathAndMarkdown {
     fun formatMathExpression(raw: String): String {
         var s = raw.trim()
         if (s.isEmpty()) return ""
+
+        // Matrices/arrays need their row/column structure preserved as readable brackets —
+        // handle them before the generic environment stripper below, which would otherwise
+        // delete \begin/\end and leave every number run together with no separators.
+        s = replaceMatrixEnvironments(s)
 
         // Strip enclosing environments like \begin{aligned}...\end{aligned}
         s = s.replace(Regex("""\\begin\{[^}]*\}"""), "")

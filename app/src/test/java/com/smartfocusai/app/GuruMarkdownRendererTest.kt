@@ -22,6 +22,26 @@ class GuruMarkdownRendererTest {
     }
 
     @Test
+    fun formatsMatricesAsReadableSingleLineBracketNotationInsteadOfAJumbleOfNumbers() {
+        // A 2x2 equation A = B must stay two visually separate, readable matrices.
+        val equation = GuruMathAndMarkdown.formatMathExpression(
+            "\\begin{bmatrix} x+1 & 2 \\\\ 3 & y-1 \\end{bmatrix} = \\begin{bmatrix} 4 & 2 \\\\ 3 & 5 \\end{bmatrix}"
+        )
+        assertEquals("[x+1, 2; 3, y-1] = [4, 2; 3, 5]", equation)
+
+        // Two matrices multiplied side by side (no explicit operator in the LaTeX) must not merge
+        // their numbers together into one unreadable run.
+        val product = GuruMathAndMarkdown.formatMathExpression(
+            "\\begin{bmatrix}1 & 2 \\\\ -1 & 3\\end{bmatrix} \\begin{bmatrix}2 & 0 \\\\ 1 & 4\\end{bmatrix}"
+        )
+        assertEquals("[1, 2; -1, 3] [2, 0; 1, 4]", product)
+
+        // pmatrix / vmatrix use round / pipe brackets respectively, matching real math notation.
+        assertEquals("(1, 0; 0, 1)", GuruMathAndMarkdown.formatMathExpression("\\begin{pmatrix}1 & 0 \\\\ 0 & 1\\end{pmatrix}"))
+        assertEquals("|2, 1; 1, 3|", GuruMathAndMarkdown.formatMathExpression("\\begin{vmatrix}2 & 1 \\\\ 1 & 3\\end{vmatrix}"))
+    }
+
+    @Test
     fun extractsStackedFractionForQuadraticFormula() {
         val stacked = GuruMathAndMarkdown.tryExtractStackedFraction(
             "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"
