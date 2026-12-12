@@ -1495,6 +1495,18 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         // Free on-device memory: learn the user's name/class/exam/etc. from what they type.
         SmartFocusMemory.ingest(appCtx, effectiveQuestion)
 
+        // Requirement #5: if the student is asking about syllabus/marking scheme/exam pattern in
+        // normal chat, learn it via web search in the background too (not just from the Test
+        // dashboard) — purely a side effect, never blocks or changes this message's own answer.
+        if (GuruIntentRouter.isSyllabusOrExamPatternRequest(effectiveQuestion)) {
+            val mentionedSubject = testSubjectOptions().firstOrNull {
+                effectiveQuestion.contains(it, ignoreCase = true)
+            }
+            if (mentionedSubject != null) {
+                viewModelScope.launch { ensureSyllabusKnowledge(mentionedSubject) }
+            }
+        }
+
         // Instant in-chat PDF export for whole chat or follow-up ("iska pdf bana do" / "is chat ka pdf bana do")
         val isWholeChatPdf = !hasAttachment &&
             baseMessagesPreview.isNotEmpty() && GuruIntentRouter.isWholeChatPdfRequest(effectiveQuestion)
@@ -3072,6 +3084,54 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // Requirement #5: real web-search-backed current-year syllabus / marking scheme / paper
+    // structure knowledge, cached per subject per academic year in SmartFocusMemory.
+    private val syllabusFetchInFlight = HashSet<String>()
+    var syllabusKnowledgeLoading by mutableStateOf(false)
+
+    /** Learns (via web search + AI distillation) and stores the current-year syllabus, marking
+     * scheme and paper structure for [subject] — a no-op once already fresh for this academic year. */
+    private suspend fun ensureSyllabusKnowledge(subject: String) {
+        val clean = subject.trim()
+        if (clean.isBlank()) return
+        if (GuruSyllabusMemory.hasFreshKnowledge(appCtx, clean)) return
+        if (clean in syllabusFetchInFlight) return
+        syllabusFetchInFlight.add(clean)
+        syllabusKnowledgeLoading = true
+        try {
+            val board = studentBoard()
+            val classLevel = studentClassLevel()
+            val year = GuruSyllabusMemory.currentAcademicYear()
+            val tavilyKey = savedTavilyKey
+            val rawWebText = withContext(Dispatchers.IO) {
+                val q1 = GuruSyllabusMemory.syllabusSearchQuery(board, classLevel, clean, year)
+                val q2 = GuruSyllabusMemory.markingAndPatternSearchQuery(board, classLevel, clean, year)
+                val r1 = searchGuruWeb(apiKey = tavilyKey, query = q1, maxResults = 4, includeImages = false).getOrNull()
+                val r2 = searchGuruWeb(apiKey = tavilyKey, query = q2, maxResults = 4, includeImages = false).getOrNull()
+                buildString {
+                    if (!r1?.contextText.isNullOrBlank()) append(r1!!.contextText.take(2500))
+                    if (!r2?.contextText.isNullOrBlank()) {
+                        if (isNotEmpty()) append("\n\n")
+                        append(r2!!.contextText.take(2500))
+                    }
+                }
+            }
+            if (rawWebText.isBlank()) return
+            val distillPrompt = GuruSyllabusMemory.buildDistillPrompt(clean, board, classLevel, year, rawWebText.take(5000))
+            val res = requestTestJson(distillPrompt, AiTaskKind.CHAT)
+            val parsed = res.getOrNull()?.let { GuruSyllabusMemory.parseDistillResponse(it) }
+            if (parsed != null) {
+                val (syllabus, markingScheme, paperStructure) = parsed
+                withContext(Dispatchers.IO) {
+                    GuruSyllabusMemory.saveDistilled(appCtx, clean, syllabus, markingScheme, paperStructure)
+                }
+            }
+        } finally {
+            syllabusFetchInFlight.remove(clean)
+            syllabusKnowledgeLoading = false
+        }
+    }
+
     /** Fetches the current syllabus chapter list for the selected subject (AI-backed, falls back to manual entry). */
     fun selectTestSubjectAndLoadChapters(subject: String) {
         testSelectedSubject = subject
@@ -3079,8 +3139,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testChapterOptions = emptyList()
         testChapterError = ""
         testChapterLoading = true
+        // Background, best-effort: learns this subject's real current-year syllabus/marking scheme/
+        // paper structure via web search so later test generation & grading can use it — never
+        // blocks the chapter list UI above.
+        viewModelScope.launch { ensureSyllabusKnowledge(subject) }
         viewModelScope.launch {
-            val prompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel())
+            val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
+            val prompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus)
             val result = requestTestJson(prompt, AiTaskKind.CHAT)
             testChapterLoading = false
             if (result.isSuccess) {
@@ -3123,6 +3188,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testGenerationError = ""
         testStep = "taking"
         viewModelScope.launch {
+            // Make sure the real current-year syllabus/marking scheme/paper structure is known
+            // before generating — guarantees exam-accurate questions even on a student's very
+            // first test for this subject (later tests reuse the cached memory instantly).
+            ensureSyllabusKnowledge(subject)
             val avoid = withContext(Dispatchers.IO) {
                 GuruTestStorage.questionTextsFor(appCtx, subject, chapter, type.id)
             }
@@ -3134,7 +3203,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 board = studentBoard(),
                 classLevel = studentClassLevel(),
                 medium = studentMedium(),
-                avoidRepeatingQuestions = avoid
+                avoidRepeatingQuestions = avoid,
+                syllabusContext = GuruSyllabusMemory.storedSyllabus(appCtx, subject),
+                paperStructureContext = GuruSyllabusMemory.storedPaperStructure(appCtx, subject)
             )
             val result = requestTestJson(prompt, AiTaskKind.DEEP_REASONING)
             testGenerating = false
@@ -3200,7 +3271,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 val unattempted = paper.questions.filterNot { !testUserAnswers[it.id].isNullOrBlank() }
                 val gradedAttempted: List<GuruTestQuestionResult> = if (attempted.isNotEmpty()) {
                     val pairs = attempted.map { it to testUserAnswers[it.id].orEmpty() }
-                    val prompt = GuruTestPrompts.buildGradingPrompt(pairs, studentBoard(), studentClassLevel())
+                    val prompt = GuruTestPrompts.buildGradingPrompt(
+                        pairs,
+                        studentBoard(),
+                        studentClassLevel(),
+                        markingSchemeContext = GuruSyllabusMemory.storedMarkingScheme(appCtx, paper.subject)
+                    )
                     val res = requestTestJson(prompt, AiTaskKind.CHAT)
                     val parsed = res.getOrNull()?.let { GuruTestJsonParser.parseGradingResponse(it, pairs) }
                     parsed ?: pairs.map { (q, ans) ->

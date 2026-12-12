@@ -411,6 +411,21 @@ internal object GuruIntentRouter {
         return deepDiveAnswerPatterns.any { it.containsMatchIn(clean) }
     }
 
+    private val syllabusOrExamPatternPatterns = listOf(
+        Regex("""(?i)\bsyllabus\b"""),
+        Regex("""(?i)\b(marking|mark)\s*scheme\b"""),
+        Regex("""(?i)\bexam\s*(pattern|structure)\b|\bpaper\s*(pattern|structure|design)\b|\bblueprint\b"""),
+        Regex("""(?i)\bquestion\s*paper\s*(format|design)\b"""),
+        Regex("""पाठ्यक्रम|सिलेबस|मार्किंग\s*स्कीम|परीक्षा\s*पैटर्न|पेपर\s*पैटर्न""")
+    )
+
+    /** Detects when the student is asking about their board's syllabus, marking scheme or exam/paper pattern. */
+    fun isSyllabusOrExamPatternRequest(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.length < 4) return false
+        return syllabusOrExamPatternPatterns.any { it.containsMatchIn(clean) }
+    }
+
     fun isPdfExportRequest(prompt: String): Boolean =
         pdfRequestPatterns.any { it.containsMatchIn(prompt.trim()) }
 

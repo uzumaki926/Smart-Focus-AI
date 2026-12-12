@@ -113,7 +113,9 @@ internal object GuruTestPrompts {
         board: String,
         classLevel: String,
         medium: String,
-        avoidRepeatingQuestions: List<String>
+        avoidRepeatingQuestions: List<String>,
+        syllabusContext: String = "",
+        paperStructureContext: String = ""
     ): String {
         val typeInstruction = when (type) {
             GuruTestType.MCQ -> "multiple-choice questions, each with exactly 4 options and exactly one correct option"
@@ -131,26 +133,36 @@ internal object GuruTestPrompts {
             "\nThe student already attempted these questions on this chapter before — do not repeat them unless a question is genuinely important enough that real exams ask it again and again:\n" +
                 avoidRepeatingQuestions.joinToString("\n") { "- $it" }
         } else ""
+        val syllabusBlock = if (syllabusContext.isNotBlank()) {
+            "\nReal current-year ($board) syllabus for this subject (from web search) — stay within these topics: $syllabusContext"
+        } else ""
+        val structureBlock = if (paperStructureContext.isNotBlank()) {
+            "\nReal $board exam paper structure (from web search) — match this question style/weightage where relevant: $paperStructureContext"
+        } else ""
         return """
             Create exactly $count $typeInstruction for a Class $classLevel $board board exam on the subject "$subject", chapter "$chapter".
             Only include questions that are genuinely important or exam-likely for this board and class — real past-paper style questions, not trivia from every corner of the chapter.
             Write the question text in the $medium medium.
             Reply with ONLY a raw JSON array, no markdown code fences, no extra text before or after it.
-            $schema$avoidBlock
+            $schema$avoidBlock$syllabusBlock$structureBlock
         """.trimIndent()
     }
 
-    fun buildChapterListPrompt(subject: String, board: String, classLevel: String): String {
+    fun buildChapterListPrompt(subject: String, board: String, classLevel: String, knownSyllabusContext: String = ""): String {
+        val knownBlock = if (knownSyllabusContext.isNotBlank()) {
+            "\nReal current-year syllabus found via web search for this subject (prefer this over your own memory when it conflicts): $knownSyllabusContext"
+        } else ""
         return """
             List the chapter or unit names, in syllabus order, for Class $classLevel $board board subject "$subject" for the current academic year.
-            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].
+            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].$knownBlock
         """.trimIndent()
     }
 
     fun buildGradingPrompt(
         items: List<Pair<GuruTestQuestion, String>>,
         board: String,
-        classLevel: String
+        classLevel: String,
+        markingSchemeContext: String = ""
     ): String {
         val itemsJson = JSONArray()
         items.forEachIndexed { idx, pair ->
@@ -164,9 +176,12 @@ internal object GuruTestPrompts {
                     .put("maxMarks", question.marks)
             )
         }
+        val schemeBlock = if (markingSchemeContext.isNotBlank()) {
+            "\nThe real $board marking scheme for this subject (from web search) — award marks exactly the way this scheme describes, same to same, not your own guess: $markingSchemeContext"
+        } else ""
         return """
             You are grading a Class $classLevel $board board exam answer sheet. For each item below, award marks out of its maxMarks the way a real, fair board examiner would (partial marks are fine for partially correct numerical or descriptive answers), and give one short remark per item.
-            Items (JSON): $itemsJson
+            Items (JSON): $itemsJson$schemeBlock
             Reply with ONLY a raw JSON array, no markdown code fences, no extra text: one object per item, same order, each shaped like {"index":0,"marksAwarded":2,"remark":"short remark"}.
         """.trimIndent()
     }

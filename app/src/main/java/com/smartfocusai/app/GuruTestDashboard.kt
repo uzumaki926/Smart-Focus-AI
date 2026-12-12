@@ -113,6 +113,14 @@ private fun TestSubjectStep(vm: AiTutorViewModel) {
 private fun TestChapterStep(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         StepHeader(vm.testSelectedSubject, "Pick a chapter")
+        if (vm.syllabusKnowledgeLoading) {
+            Text(
+                "🔎 Learning this subject's current-year syllabus, marking scheme & paper pattern from the web in the background…",
+                color = FocusPalette.TextMuted,
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+        }
         if (vm.testChapterLoading) {
             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
