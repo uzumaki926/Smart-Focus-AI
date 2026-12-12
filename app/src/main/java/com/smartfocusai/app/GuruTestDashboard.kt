@@ -55,6 +55,7 @@ import java.util.Locale
 internal fun GuruTestFlowScreen(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize()) {
         when (vm.testStep) {
+            "syllabus_gate" -> TestSyllabusGateStep(vm)
             "subject" -> TestSubjectStep(vm)
             "category" -> TestCategoryStep(vm)
             "chapter" -> TestChapterStep(vm)
@@ -95,6 +96,26 @@ private fun PickerRow(label: String, accentColor: Color, onClick: () -> Unit) {
             Spacer(Modifier.size(10.dp))
             Text(label, color = FocusPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+@Composable
+private fun TestSyllabusGateStep(vm: AiTutorViewModel) {
+    // Item 30a: shown once per Test entry when the student skipped syllabus upload during
+    // onboarding and still hasn't uploaded anything since -- a nag, never a hard block, so
+    // "Continue"/"Skip" both just move on to the normal subject picker either way.
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        GuruSyllabusUploadScreen(
+            accent = FocusPalette.Coral,
+            vm = vm,
+            title = "Upload your syllabus first",
+            subtitle = "Questions and marking will follow your exact uploaded syllabus once you add it here. " +
+                "You can still continue without uploading -- it's optional.",
+            showSkip = true,
+            primaryActionLabel = "Continue to Test",
+            onPrimaryAction = { vm.backToTestFlowStep("subject") },
+            onSkip = { vm.backToTestFlowStep("subject") }
+        )
     }
 }
 
@@ -231,7 +252,15 @@ private fun TestTakingStep(vm: AiTutorViewModel) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = FocusPalette.Coral)
                 Spacer(Modifier.size(12.dp))
-                Text("Preparing your ${vm.testSelectedCount}-question paper…", color = FocusPalette.TextMuted, fontSize = 13.sp)
+                Text(
+                    if (vm.testGenerationDone > 0) {
+                        "Preparing your ${vm.testGenerationTarget}-question paper… ${vm.testGenerationDone}/${vm.testGenerationTarget} ready"
+                    } else {
+                        "Preparing your ${vm.testSelectedCount}-question paper…"
+                    },
+                    color = FocusPalette.TextMuted,
+                    fontSize = 13.sp
+                )
             }
         }
         return
@@ -329,18 +358,10 @@ private fun QuestionTakingCard(index: Int, question: GuruTestQuestion, type: Gur
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Your numeric answer / working") }
             )
-        } else {
-            // Long/Short/Very Short: nobody realistically types a full written answer into a
-            // phone text box — just show the question, and let chat give the real answer.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { vm.askTestQuestionInChat(question.text) }
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = FocusPalette.Coral, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.size(6.dp))
-                Text("Answer in chat", color = FocusPalette.Coral, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            }
         }
+        // Long/Short/Very Short: nobody realistically types a full written answer into a phone
+        // text box, so there is no input here at all — just the question above. "Answer in chat"
+        // only shows up later, per question, on the Result screen once the test is finished.
     }
 }
 

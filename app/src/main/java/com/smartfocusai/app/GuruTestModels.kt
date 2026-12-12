@@ -132,7 +132,8 @@ internal object GuruTestPrompts {
         medium: String,
         avoidRepeatingQuestions: List<String>,
         syllabusContext: String = "",
-        paperStructureContext: String = ""
+        paperStructureContext: String = "",
+        uploadedSyllabusContext: String = ""
     ): String {
         val typeInstruction = when (type) {
             GuruTestType.MCQ -> "multiple-choice questions, each with exactly 4 options and exactly one correct option"
@@ -156,6 +157,11 @@ internal object GuruTestPrompts {
         val structureBlock = if (paperStructureContext.isNotBlank()) {
             "\nReal $board exam paper structure (from web search) — match this question style/weightage where relevant: $paperStructureContext"
         } else ""
+        // Item 30a: a syllabus the student uploaded themselves is ground truth and overrides the
+        // web-searched context above — question topics/pattern must follow it exactly.
+        val uploadedBlock = if (uploadedSyllabusContext.isNotBlank()) {
+            "\nThe student uploaded their OWN official syllabus document for this subject — it is the single source of truth and OVERRIDES any other syllabus/pattern assumption above. Every question must strictly match the topics, depth and question pattern described in it:\n$uploadedSyllabusContext"
+        } else ""
         // Physics/Chemistry/Maths/Biology lean heavily on exact notation (equations, chemical
         // formulas, units, Greek letters, matrices) — a question that drops this into plain ASCII
         // text instead of real notation becomes genuinely unreadable (e.g. "H2O" vs "H_2O", a
@@ -174,11 +180,11 @@ internal object GuruTestPrompts {
             Only include questions that are genuinely important or exam-likely for this board and class — real past-paper style questions, not trivia from every corner of the chapter, written exactly the way they would appear in the real printed textbook/question bank (clear, precise, unambiguous).
             Write the question text in the $medium medium.
             Reply with ONLY a raw JSON array, no markdown code fences, no extra text before or after it.
-            $schema$avoidBlock$syllabusBlock$structureBlock$notationBlock
+            $schema$avoidBlock$syllabusBlock$structureBlock$uploadedBlock$notationBlock
         """.trimIndent()
     }
 
-    fun buildChapterListPrompt(subject: String, board: String, classLevel: String, knownSyllabusContext: String = ""): String {
+    fun buildChapterListPrompt(subject: String, board: String, classLevel: String, knownSyllabusContext: String = "", uploadedSyllabusContext: String = ""): String {
         // The web-search excerpt is supplementary confirmation, never a hard cap — a short or
         // partial excerpt (the search engine only grabbed one page/section) must never cause the
         // model to shorten its own, more complete knowledge of the full official chapter list.
@@ -190,9 +196,14 @@ internal object GuruTestPrompts {
         val literatureOnlyBlock = if (GuruTestCurriculum.isLanguageSubject(subject)) {
             "\nList ONLY the prose, poetry and supplementary-reader chapter/lesson names (literature) here — do NOT include Grammar topics, they are handled separately."
         } else ""
+        // Item 30a: the student's own uploaded syllabus overrides general knowledge — the chapter
+        // list must come from it when present.
+        val uploadedBlock = if (uploadedSyllabusContext.isNotBlank()) {
+            "\nThe student uploaded their OWN official syllabus document for this subject — base the chapter list strictly on it instead of general assumptions:\n$uploadedSyllabusContext"
+        } else ""
         return """
             List EVERY chapter or unit name, in syllabus order, for Class $classLevel $board board subject "$subject" for the current academic year — the COMPLETE official textbook table of contents, not a short sample. A full-year NCERT/state-board textbook for one subject almost always has somewhere between 8 and 20 chapters; if you can only think of 2-3, you are very likely missing most of the book — think harder and list all of them.
-            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].$knownBlock$literatureOnlyBlock
+            Reply with ONLY a raw JSON array of chapter name strings, no markdown code fences, no extra text, for example ["Chapter 1 name","Chapter 2 name"].$knownBlock$literatureOnlyBlock$uploadedBlock
         """.trimIndent()
     }
 
@@ -209,7 +220,8 @@ internal object GuruTestPrompts {
         items: List<Pair<GuruTestQuestion, String>>,
         board: String,
         classLevel: String,
-        markingSchemeContext: String = ""
+        markingSchemeContext: String = "",
+        uploadedSyllabusContext: String = ""
     ): String {
         val itemsJson = JSONArray()
         items.forEachIndexed { idx, pair ->
@@ -226,9 +238,14 @@ internal object GuruTestPrompts {
         val schemeBlock = if (markingSchemeContext.isNotBlank()) {
             "\nThe real $board marking scheme for this subject (from web search) — award marks exactly the way this scheme describes, same to same, not your own guess: $markingSchemeContext"
         } else ""
+        // Item 30a: the student's own uploaded syllabus/exam pattern overrides the web-searched
+        // marking scheme when present — grade strictly to it.
+        val uploadedBlock = if (uploadedSyllabusContext.isNotBlank()) {
+            "\nThe student uploaded their OWN official syllabus/marking-scheme document — grade strictly following it, overriding any other marking assumption above:\n$uploadedSyllabusContext"
+        } else ""
         return """
             You are grading a Class $classLevel $board board exam answer sheet. For each item below, award marks out of its maxMarks the way a real, fair board examiner would (partial marks are fine for partially correct numerical or descriptive answers), and give one short remark per item.
-            Items (JSON): $itemsJson$schemeBlock
+            Items (JSON): $itemsJson$schemeBlock$uploadedBlock
             Reply with ONLY a raw JSON array, no markdown code fences, no extra text: one object per item, same order, each shaped like {"index":0,"marksAwarded":2,"remark":"short remark"}.
         """.trimIndent()
     }

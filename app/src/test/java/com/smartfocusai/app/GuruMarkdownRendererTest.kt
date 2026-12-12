@@ -22,23 +22,53 @@ class GuruMarkdownRendererTest {
     }
 
     @Test
-    fun formatsMatricesAsReadableSingleLineBracketNotationInsteadOfAJumbleOfNumbers() {
-        // A 2x2 equation A = B must stay two visually separate, readable matrices.
+    fun formatsMatricesAsARealVisuallyStackedTwoDimensionalGrid() {
+        // A 2x2 equation A = B must render as real, multi-row, visually-stacked matrices --
+        // never flattened back into the old single-line "[a, b; c, d]" bracket-with-semicolons
+        // notation the user explicitly rejected (that read like a jumble, not a textbook matrix).
         val equation = GuruMathAndMarkdown.formatMathExpression(
             "\\begin{bmatrix} x+1 & 2 \\\\ 3 & y-1 \\end{bmatrix} = \\begin{bmatrix} 4 & 2 \\\\ 3 & 5 \\end{bmatrix}"
         )
-        assertEquals("[x+1, 2; 3, y-1] = [4, 2; 3, 5]", equation)
+        // Real stacked bracket pieces: a top-left/top-right pair over a bottom-left/bottom-right
+        // pair (like print), not a single flat "[" / "]".
+        assertTrue(equation.contains("\u23A1")) // top-left square-bracket corner
+        assertTrue(equation.contains("\u23A4")) // top-right square-bracket corner
+        assertTrue(equation.contains("\u23A3")) // bottom-left square-bracket corner
+        assertTrue(equation.contains("\u23A6")) // bottom-right square-bracket corner
+        assertFalse(equation.contains(";")) // never the old flattened "a, b; c, d" notation
+        // Two 2-row matrices means at least 4 non-blank rendered lines (rows visually stacked).
+        val nonBlankLines = equation.lines().filter { it.isNotBlank() }
+        assertTrue("Expected the matrices to render across multiple stacked lines, got:\n$equation", nonBlankLines.size >= 4)
+        // Every original cell value is still present somewhere in the rendered grid.
+        listOf("x+1", "2", "3", "y-1", "4", "5").forEach { cell ->
+            assertTrue("Missing cell \"$cell\" in rendered matrix:\n$equation", equation.contains(cell))
+        }
 
-        // Two matrices multiplied side by side (no explicit operator in the LaTeX) must not merge
-        // their numbers together into one unreadable run.
+        // Two matrices multiplied side by side (no explicit operator in the LaTeX) must still stay
+        // two visually distinct, independently bracketed stacked grids.
         val product = GuruMathAndMarkdown.formatMathExpression(
             "\\begin{bmatrix}1 & 2 \\\\ -1 & 3\\end{bmatrix} \\begin{bmatrix}2 & 0 \\\\ 1 & 4\\end{bmatrix}"
         )
-        assertEquals("[1, 2; -1, 3] [2, 0; 1, 4]", product)
+        assertFalse(product.contains(";"))
+        assertTrue(product.lines().filter { it.isNotBlank() }.size >= 4)
+        listOf("1", "2", "-1", "3", "0", "4").forEach { cell ->
+            assertTrue("Missing cell \"$cell\" in rendered product:\n$product", product.contains(cell))
+        }
+    }
 
-        // pmatrix / vmatrix use round / pipe brackets respectively, matching real math notation.
-        assertEquals("(1, 0; 0, 1)", GuruMathAndMarkdown.formatMathExpression("\\begin{pmatrix}1 & 0 \\\\ 0 & 1\\end{pmatrix}"))
-        assertEquals("|2, 1; 1, 3|", GuruMathAndMarkdown.formatMathExpression("\\begin{vmatrix}2 & 1 \\\\ 1 & 3\\end{vmatrix}"))
+    @Test
+    fun pmatrixAndVmatrixUseRealRoundAndPipeStackedBrackets() {
+        // pmatrix / vmatrix use stacked round / pipe brackets respectively, matching real math
+        // notation -- not the generic square bracket used for bmatrix/matrix/array.
+        val pm = GuruMathAndMarkdown.formatMathExpression("\\begin{pmatrix}1 & 0 \\\\ 0 & 1\\end{pmatrix}")
+        assertTrue(pm.contains("\u239B")) // top round-bracket hook
+        assertTrue(pm.contains("\u239D")) // bottom round-bracket hook
+        assertFalse(pm.contains("["))
+
+        val vm = GuruMathAndMarkdown.formatMathExpression("\\begin{vmatrix}2 & 1 \\\\ 1 & 3\\end{vmatrix}")
+        assertTrue(vm.contains("|"))
+        assertTrue(vm.lines().filter { it.isNotBlank() }.size >= 2)
+        listOf("2", "1", "3").forEach { cell -> assertTrue(vm.contains(cell)) }
     }
 
     @Test
@@ -132,5 +162,25 @@ class GuruMarkdownRendererTest {
         val withBold = GuruMathAndMarkdown.humanizeForPlainText("**Define** momentum: \$p = mv\$.")
         assertFalse(withBold.contains("**"))
         assertTrue(withBold.contains("p = mv"))
+    }
+
+    @Test
+    fun stripsDollarDelimitersEvenAroundPlainVariableNamesWithNoLatexCommands() {
+        // A bare $AB$/$BA$ (no LaTeX command inside, just plain variable letters, as seen in real
+        // matrix multiplication questions) must never leak the literal dollar signs onto the
+        // screen -- the delimiters must be stripped either way, even when there's nothing to
+        // "format" inside them.
+        val q1 = GuruMathAndMarkdown.humanizeForPlainText("If A and B are matrices, then \$AB\$ find the result.")
+        assertFalse(q1.contains("$"))
+        assertTrue(q1.contains("AB"))
+
+        val q2 = GuruMathAndMarkdown.convertInlineMathInText("Find \$BA\$ for the given matrices.")
+        assertFalse(q2.contains("$"))
+        assertTrue(q2.contains("BA"))
+
+        // Currency-like dollar amounts must still be left alone.
+        val price = GuruMathAndMarkdown.convertInlineMathInText("The ticket costs \$50 and water is \$60.")
+        assertTrue(price.contains("\$50"))
+        assertTrue(price.contains("\$60"))
     }
 }

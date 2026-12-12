@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
@@ -1013,6 +1014,31 @@ fun AiTutorPage(
         return
     }
 
+    var aiTutorSyllabusSeen by remember {
+        mutableStateOf(AppConsentPrefs.hasSeenAiTutorSyllabus(tutorConsentPrefs))
+    }
+
+    if (!aiTutorSyllabusSeen) {
+        GuruSyllabusUploadScreen(
+            accent = accent,
+            vm = vm,
+            title = "Add your syllabus (optional)",
+            subtitle = "Upload your own subject syllabus so questions and marking match it exactly -- " +
+                "or skip for now and add it later any time.",
+            showSkip = true,
+            primaryActionLabel = "Continue",
+            onPrimaryAction = {
+                AppConsentPrefs.markAiTutorSyllabusSeen(tutorConsentPrefs)
+                aiTutorSyllabusSeen = true
+            },
+            onSkip = {
+                AppConsentPrefs.markAiTutorSyllabusSeen(tutorConsentPrefs)
+                aiTutorSyllabusSeen = true
+            }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1039,6 +1065,7 @@ fun AiTutorPage(
                         "connectors" -> "Connectors & Cloud"
                         "history" -> "Chat History"
                         "memory" -> "My Memory"
+                        "syllabus_manager" -> "Manage Syllabus"
                         "test_flow" -> if (vm.testFlowMode == "test") "Test" else "Result"
                         else -> ""
                     },
@@ -1049,7 +1076,10 @@ fun AiTutorPage(
                 )
                 // Submit lives next to the "Test" title (not a big bar hogging the bottom of the
                 // screen) so the question list below stays clean and scrolls freely. Long/Short/
-                // Very Short papers never collect a typed answer, so there's nothing to submit.
+                // Very Short papers never collect a typed answer, so there's nothing to submit —
+                // the student reviews those at their own pace and exits via the back arrow; the
+                // "Answer in chat" affordance for them lives on the Result screen's review rows,
+                // not here on the live Test-taking screen (see GuruTestDashboard.kt).
                 if (vm.screen == "test_flow" && vm.testFlowMode == "test" && vm.testStep == "taking" &&
                     vm.currentTestPaper != null && !vm.testGenerating &&
                     GuruTestCurriculum.needsTypedSubmission(GuruTestType.fromId(vm.currentTestPaper!!.typeId))
@@ -1260,6 +1290,24 @@ fun AiTutorPage(
                                         Icon(
                                             Icons.Default.Psychology,
                                             contentDescription = "My Memory",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    IconButton(
+                                        onClick = {
+                                            vm.clearStatusNotice()
+                                            vm.screen = "syllabus_manager"
+                                        },
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                    ) {
+                                        Icon(
+                                            Icons.Default.CloudUpload,
+                                            contentDescription = "Manage Syllabus",
                                             tint = Color.White,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -3478,6 +3526,22 @@ fun AiTutorPage(
 
             "memory" -> {
                 AiMemoryScreen(accent = accent)
+            }
+
+            "syllabus_manager" -> {
+                // Item 30a: must be changeable/re-uploadable any time, not locked after
+                // onboarding -- this is that permanent entry point.
+                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    GuruSyllabusUploadScreen(
+                        accent = accent,
+                        vm = vm,
+                        title = "Manage your syllabus",
+                        subtitle = "Upload, replace, or remove a subject's syllabus any time -- question generation and marking always follow whatever is uploaded here.",
+                        showSkip = false,
+                        primaryActionLabel = "Done",
+                        onPrimaryAction = { navigateToDashboard() }
+                    )
+                }
             }
 
             else -> {

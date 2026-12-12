@@ -86,6 +86,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var testChapterError by mutableStateOf("")
     var testManualChapterInput by mutableStateOf("")
     var testGenerating by mutableStateOf(false)
+    // How many questions have been generated so far in the current (possibly multi-chunk,
+    // multi-provider) generation run — lets the loading screen show real progress instead of a
+    // silent spinner for large papers (50-100 questions).
+    var testGenerationDone by mutableStateOf(0)
+    var testGenerationTarget by mutableStateOf(0)
     var testGenerationError by mutableStateOf("")
     internal var currentTestPaper by mutableStateOf<GuruTestPaper?>(null)
     val testUserAnswers = mutableStateMapOf<String, String>() // questionId -> option index (MCQ) or free text
@@ -3020,11 +3025,31 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun startTestFlow() {
         resetTestFlow("test")
         screen = "test_flow"
+        // Item 30a: nag (never hard-block) the student once per Test entry to upload their own
+        // syllabus if they skipped it during onboarding and still haven't uploaded anything since.
+        if (!GuruUploadedSyllabus.hasAnyUpload(appCtx)) {
+            testStep = "syllabus_gate"
+        }
     }
 
     fun startResultFlow() {
         resetTestFlow("result")
         screen = "test_flow"
+        // The student already picked a subject/board/chapter/type once, to take the Test in the
+        // first place — Result should never make them repeat that selection, it should just show
+        // the most recently taken test's marks straight away. Only fall back to the manual
+        // subject/chapter/type picker (the old behavior) if nothing has ever been attempted yet.
+        viewModelScope.launch {
+            val latest = withContext(Dispatchers.IO) { GuruTestStorage.attemptedCombos(appCtx).firstOrNull() }
+            if (latest != null) {
+                testSelectedSubject = latest.subject
+                testSelectedChapter = latest.chapter
+                testSelectedType = GuruTestType.fromId(latest.typeId)
+                testStep = "outcome"
+                resultViewAttempt = latest
+                resultLookedUp = true
+            }
+        }
     }
 
     fun backToTestFlowStep(step: String) {
@@ -3041,55 +3066,57 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Resolves the active AI provider + credentials for a JSON-only Test/Result request. */
-    private fun resolveTestProvider(): Triple<GuruProvider, String, String>? {
-        val provider = allProviders().firstOrNull { it.id == selectedProviderId && isProviderSavedConnected(it.id) }
-            ?: availableProviders().firstOrNull()
-            ?: return null
-        val key = savedKeys[provider.id].orEmpty()
-        val model = savedModels[provider.id].orEmpty().trim().ifBlank { if (provider.id == "custom") "" else AUTO_MODEL_ID }
-        val customEndpoint = if (provider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
-        if (key.isBlank()) return null
-        return Triple(provider, model, customEndpoint)
-    }
-
     private val TEST_JSON_SYSTEM_PROMPT =
         "You are an exam-question and grading engine for Indian school boards. " +
             "You NEVER write conversational text, greetings, explanations outside the data, or markdown code fences. " +
             "You ALWAYS reply with exactly one raw JSON array and nothing else — no leading or trailing text."
 
-    /** Runs one JSON-only AI request, trying auto-picked candidate models in order like the Settings connection test. */
+    /** Runs one JSON-only AI request, trying auto-picked candidate models in order like the Settings
+     * connection test — and, crucially, falling through to every other connected provider/API key
+     * (not just the currently selected one) the moment one key is rate-limited/out of quota, so a
+     * long test-generation run keeps going on a different key instead of failing outright. */
     private suspend fun requestTestJson(prompt: String, taskKind: AiTaskKind): Result<String> {
-        val resolved = resolveTestProvider() ?: return Result.failure(Exception("Connect an API key in Settings first."))
-        val (provider, model, customEndpoint) = resolved
+        val connected = availableProviders()
+        if (connected.isEmpty()) return Result.failure(Exception("Connect an API key in Settings first."))
+        // Try the student's actively selected provider first (keeps behavior predictable / cheapest
+        // model first), then fall through to every other connected provider in turn.
+        val ordered = connected.sortedByDescending { it.id == selectedProviderId }
         return withContext(Dispatchers.IO) {
-            val apiKey = savedKeys[provider.id].orEmpty()
-            val routed = AiAutoModelRouter.resolveCandidates(
-                providerId = provider.id,
-                configuredModel = model,
-                apiKey = apiKey,
-                taskKind = taskKind,
-                allowLiveDiscovery = true,
-                maxCandidates = 4,
-                cloudflareAccountId = if (provider.id == "cloudflare") customEndpoint else ""
-            )
-            val candidates = routed.candidates.ifEmpty { listOf(provider.defaultModel).filter { it.isNotBlank() } }
             var lastErr: Throwable = Exception("No available model found.")
-            for (candidate in candidates) {
-                val res = requestAiProvider(
+            for (provider in ordered) {
+                val apiKey = savedKeys[provider.id].orEmpty()
+                if (apiKey.isBlank()) continue
+                val model = savedModels[provider.id].orEmpty().trim().ifBlank { if (provider.id == "custom") "" else AUTO_MODEL_ID }
+                val customEndpoint = if (provider.id == "cloudflare") savedCloudflareAccountId else savedCustomUrl
+                val routed = AiAutoModelRouter.resolveCandidates(
                     providerId = provider.id,
+                    configuredModel = model,
                     apiKey = apiKey,
-                    model = candidate,
-                    messages = listOf(GuruChatMessage(prompt, true)),
-                    customApiUrl = customEndpoint,
-                    includeImages = false,
-                    systemPromptOverride = TEST_JSON_SYSTEM_PROMPT,
-                    readTimeoutMs = 120_000
+                    taskKind = taskKind,
+                    allowLiveDiscovery = true,
+                    maxCandidates = 4,
+                    cloudflareAccountId = if (provider.id == "cloudflare") customEndpoint else ""
                 )
-                if (res.isSuccess) return@withContext res
-                val msg = res.exceptionOrNull()?.message ?: "Unknown error"
-                lastErr = res.exceptionOrNull() ?: Exception(msg)
-                if (AiAutoModelRouter.isAuthOrKeyError(msg)) break
+                val candidates = routed.candidates.ifEmpty { listOf(provider.defaultModel).filter { it.isNotBlank() } }
+                for (candidate in candidates) {
+                    val res = requestAiProvider(
+                        providerId = provider.id,
+                        apiKey = apiKey,
+                        model = candidate,
+                        messages = listOf(GuruChatMessage(prompt, true)),
+                        customApiUrl = customEndpoint,
+                        includeImages = false,
+                        systemPromptOverride = TEST_JSON_SYSTEM_PROMPT,
+                        readTimeoutMs = 120_000
+                    )
+                    if (res.isSuccess) return@withContext res
+                    val msg = res.exceptionOrNull()?.message ?: "Unknown error"
+                    lastErr = res.exceptionOrNull() ?: Exception(msg)
+                    // A dead/invalid key on THIS candidate model won't suddenly work on another model
+                    // of the same provider — stop wasting calls on it and move straight to the next
+                    // connected provider (the actual "switch to next API key" behavior).
+                    if (AiAutoModelRouter.isAuthOrKeyError(msg)) break
+                }
             }
             Result.failure(lastErr)
         }
@@ -3105,6 +3132,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun ensureSyllabusKnowledge(subject: String) {
         val clean = subject.trim()
         if (clean.isBlank()) return
+        // Item 30a: automatic online fetching is now a fallback only — once the student has
+        // uploaded their own syllabus for this subject, that upload is authoritative and the
+        // online web-search fetch is skipped entirely.
+        if (GuruUploadedSyllabus.forKey(appCtx, clean) != null) return
         if (GuruSyllabusMemory.hasFreshKnowledge(appCtx, clean)) return
         if (clean in syllabusFetchInFlight) return
         syllabusFetchInFlight.add(clean)
@@ -3196,10 +3227,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val isGrammar = category == "grammar"
             val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
+            val uploadedSyllabus = GuruUploadedSyllabus.forKey(appCtx, subject)?.extractedText.orEmpty()
             val prompt = if (isGrammar) {
                 GuruTestPrompts.buildGrammarTopicListPrompt(subject, studentBoard(), studentClassLevel())
             } else {
-                GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus)
+                GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus, uploadedSyllabus)
             }
             var result = requestTestJson(prompt, AiTaskKind.CHAT)
             var chapters = if (result.isSuccess) GuruTestJsonParser.parseStringArray(result.getOrDefault("")) else null
@@ -3211,7 +3243,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             // and keep whichever attempt came back longer — this is the actual fix for chapters
             // loading fully sometimes and only partially other times.
             if (!isGrammar && knownSyllabus.isNotBlank() && (chapters?.size ?: 0) in 1..3) {
-                val retryPrompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), "")
+                val retryPrompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), "", uploadedSyllabus)
                 val retryResult = requestTestJson(retryPrompt, AiTaskKind.CHAT)
                 val retryChapters = if (retryResult.isSuccess) GuruTestJsonParser.parseStringArray(retryResult.getOrDefault("")) else null
                 if ((retryChapters?.size ?: 0) > (chapters?.size ?: 0)) {
@@ -3258,49 +3290,86 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         val subject = testSelectedSubject
         val chapter = testSelectedChapter
         val type = testSelectedType ?: return
+        val targetCount = testSelectedCount
         testGenerating = true
         testGenerationError = ""
+        testGenerationDone = 0
+        testGenerationTarget = targetCount
         testStep = "taking"
         viewModelScope.launch {
             // Make sure the real current-year syllabus/marking scheme/paper structure is known
             // before generating — guarantees exam-accurate questions even on a student's very
             // first test for this subject (later tests reuse the cached memory instantly).
             ensureSyllabusKnowledge(subject)
-            val avoid = withContext(Dispatchers.IO) {
+            val alreadyAsked = withContext(Dispatchers.IO) {
                 GuruTestStorage.questionTextsFor(appCtx, subject, chapter, type.id)
+            }.toMutableList()
+            val board = studentBoard()
+            val classLevel = studentClassLevel()
+            val medium = studentMedium()
+            val syllabusContext = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
+            val paperStructureContext = GuruSyllabusMemory.storedPaperStructure(appCtx, subject)
+            val uploadedSyllabusContext = GuruUploadedSyllabus.forKey(appCtx, subject)?.extractedText.orEmpty()
+
+            // Large papers are generated in small chunks instead of one giant request — if the
+            // active API key hits its rate limit/quota partway through a 50-100 question paper,
+            // requestTestJson already falls through to the next connected provider for THIS chunk,
+            // and every question already generated in earlier chunks is kept exactly as is: the
+            // run continues from however many questions exist so far, it never restarts from zero.
+            val collected = mutableListOf<GuruTestQuestion>()
+            val chunkSize = 12
+            var consecutiveEmptyChunks = 0
+            while (collected.size < targetCount && consecutiveEmptyChunks < 3) {
+                val remaining = targetCount - collected.size
+                val thisChunk = remaining.coerceAtMost(chunkSize)
+                val prompt = GuruTestPrompts.buildGenerationPrompt(
+                    subject = subject,
+                    chapter = chapter,
+                    type = type,
+                    count = thisChunk,
+                    board = board,
+                    classLevel = classLevel,
+                    medium = medium,
+                    avoidRepeatingQuestions = (alreadyAsked + collected.map { it.text }).takeLast(120),
+                    syllabusContext = syllabusContext,
+                    paperStructureContext = paperStructureContext,
+                    uploadedSyllabusContext = uploadedSyllabusContext
+                )
+                val result = requestTestJson(prompt, AiTaskKind.DEEP_REASONING)
+                val chunkQuestions = result.getOrNull()?.let { GuruTestJsonParser.parseGeneratedQuestions(it, type) }
+                if (chunkQuestions.isNullOrEmpty()) {
+                    consecutiveEmptyChunks++
+                    // Surface the real failure reason only if we have made no progress at all yet —
+                    // otherwise keep trying for the remaining questions instead of throwing away a
+                    // paper that is already partly built.
+                    if (collected.isEmpty()) {
+                        testGenerationError = result.exceptionOrNull()?.message
+                            ?: "Could not generate valid questions. Try again."
+                    }
+                } else {
+                    consecutiveEmptyChunks = 0
+                    collected.addAll(chunkQuestions)
+                    testGenerationDone = collected.size
+                }
             }
-            val prompt = GuruTestPrompts.buildGenerationPrompt(
-                subject = subject,
-                chapter = chapter,
-                type = type,
-                count = testSelectedCount,
-                board = studentBoard(),
-                classLevel = studentClassLevel(),
-                medium = studentMedium(),
-                avoidRepeatingQuestions = avoid,
-                syllabusContext = GuruSyllabusMemory.storedSyllabus(appCtx, subject),
-                paperStructureContext = GuruSyllabusMemory.storedPaperStructure(appCtx, subject)
-            )
-            val result = requestTestJson(prompt, AiTaskKind.DEEP_REASONING)
+
             testGenerating = false
-            if (result.isFailure) {
-                testGenerationError = result.exceptionOrNull()?.message ?: "Could not generate the test. Try again."
+            if (collected.isEmpty()) {
+                testGenerationError = testGenerationError.ifBlank { "Could not generate the test. Try again." }
                 testStep = "count"
                 return@launch
             }
-            val questions = GuruTestJsonParser.parseGeneratedQuestions(result.getOrDefault(""), type)
-            if (questions.isNullOrEmpty()) {
-                testGenerationError = "Could not generate valid questions. Try again."
-                testStep = "count"
-                return@launch
-            }
+            // A paper with at least some questions is still a usable test even if a few chunks
+            // never came through — better than discarding everything already generated.
+            val questions = collected.take(targetCount)
+            testGenerationError = ""
             val paper = GuruTestPaper(
                 id = UUID.randomUUID().toString(),
                 subject = subject,
                 chapter = chapter,
                 typeId = type.id,
-                board = studentBoard(),
-                classLevel = studentClassLevel(),
+                board = board,
+                classLevel = classLevel,
                 questions = questions
             )
             currentTestPaper = paper
@@ -3349,7 +3418,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         pairs,
                         studentBoard(),
                         studentClassLevel(),
-                        markingSchemeContext = GuruSyllabusMemory.storedMarkingScheme(appCtx, paper.subject)
+                        markingSchemeContext = GuruSyllabusMemory.storedMarkingScheme(appCtx, paper.subject),
+                        uploadedSyllabusContext = GuruUploadedSyllabus.forKey(appCtx, paper.subject)?.extractedText.orEmpty()
                     )
                     val res = requestTestJson(prompt, AiTaskKind.CHAT)
                     val parsed = res.getOrNull()?.let { GuruTestJsonParser.parseGradingResponse(it, pairs) }

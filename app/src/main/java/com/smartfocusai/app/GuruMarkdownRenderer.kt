@@ -109,37 +109,91 @@ internal object GuruMathAndMarkdown {
         'v' to 'ᵥ', 'x' to 'ₓ'
     )
 
-    /** Matches a LaTeX matrix/array environment so it can be flattened into one readable,
-     * single-line bracket notation instead of letting the generic \begin/\end stripper below
-     * dump its rows and columns into a confusing wall of numbers (e.g. a 2×2 "x+1 & 2 \\ 3 &
-     * y-1" turning into unreadable "x+1 2 3 y-1" with no separators). */
+    /** Matches a LaTeX matrix/array environment so it can be rendered as a real, visually-stacked
+     * 2D grid instead of letting the generic \begin/\end stripper below dump its rows and columns
+     * into a confusing wall of numbers (e.g. a 2x2 "x+1 & 2 \\ 3 & y-1" turning into unreadable
+     * "x+1 2 3 y-1" with no separators). */
     private val matrixEnvRegex = Regex(
         """\\begin\{(pmatrix|bmatrix|vmatrix|Vmatrix|Bmatrix|matrix|array)\}(?:\{[^}]*\})?(.*?)\\end\{\1\}""",
         RegexOption.DOT_MATCHES_ALL
     )
 
-    private fun matrixBrackets(env: String): Pair<String, String> = when (env) {
-        "pmatrix" -> "(" to ")"
-        "vmatrix" -> "|" to "|"
-        "Vmatrix" -> "‖" to "‖"
-        "Bmatrix" -> "{" to "}"
-        else -> "[" to "]" // bmatrix, matrix, array
+    /** Big stacked bracket pieces for each row of a multi-row matrix, keyed by environment type --
+     * row 0 gets the "hook"/top piece, the last row gets the "foot"/bottom piece, and any rows in
+     * between get a straight extension piece, exactly like real multi-line matrix typesetting
+     * (e.g. a top-left/top-right pair over a bottom-left/bottom-right pair for a 2-row bracket
+     * matrix, with a middle extension piece used for any extra rows in between). */
+    private fun matrixRowBrackets(env: String, rowIndex: Int, rowCount: Int): Pair<String, String> {
+        if (rowCount <= 1) {
+            return when (env) {
+                "pmatrix" -> "(" to ")"
+                "vmatrix" -> "|" to "|"
+                "Vmatrix" -> "\u2016" to "\u2016"
+                "Bmatrix" -> "{" to "}"
+                else -> "[" to "]"
+            }
+        }
+        val isFirst = rowIndex == 0
+        val isLast = rowIndex == rowCount - 1
+        return when (env) {
+            "pmatrix" -> when {
+                isFirst -> "\u239B" to "\u239E"
+                isLast -> "\u239D" to "\u23A0"
+                else -> "\u239C" to "\u239F"
+            }
+            "vmatrix" -> "|" to "|"
+            "Vmatrix" -> "\u2016" to "\u2016"
+            "Bmatrix" -> when {
+                isFirst -> "\u23A7" to "\u23AB"
+                isLast -> "\u23A9" to "\u23AD"
+                else -> "\u23AA" to "\u23AA"
+            }
+            else -> when { // bmatrix, matrix, array
+                isFirst -> "\u23A1" to "\u23A4"
+                isLast -> "\u23A3" to "\u23A6"
+                else -> "\u23A2" to "\u23A5"
+            }
+        }
     }
 
-    /** Flattens every matrix/array environment in [text] into "[a, b; c, d]"-style single-line
-     * notation (rows separated by "; ", cells by ", ", bracket shape matching the environment) —
-     * readable in a single Text() instead of a jumbled mess, and multiple matrices side by side
-     * (e.g. in "A = B" or "A × B") each stay visually self-contained. */
+    /** Renders every matrix/array environment in [text] as a real multi-line, column-aligned grid
+     * with rows visually stacked on top of each other (like a printed textbook matrix/determinant)
+     * instead of a single flattened line -- each column is padded to the widest cell in it so rows
+     * line up, and the bracket shape grows across rows using the proper stacked bracket pieces. */
     private fun replaceMatrixEnvironments(text: String): String {
         var s = text
         var guard = 0
         while (guard++ < 8) {
             val m = matrixEnvRegex.find(s) ?: break
-            val (open, close) = matrixBrackets(m.groupValues[1])
-            val rows = m.groupValues[2].split("\\\\")
-                .map { row -> row.split("&").map { cell -> formatMathExpression(cell) }.filter { it.isNotBlank() } }
-                .filter { it.isNotEmpty() }
-            val rendered = open + rows.joinToString("; ") { it.joinToString(", ") } + close
+            val env = m.groupValues[1]
+            val rows = m.groupValues[2].split("\\\\\\\\")
+                .map { row -> row.split("&").map { cell -> formatMathExpression(cell).trim() } }
+                .filter { row -> row.any { it.isNotBlank() } }
+            val rendered = if (rows.isEmpty()) {
+                val (open, close) = matrixRowBrackets(env, 0, 1)
+                "$open$close"
+            } else {
+                val colCount = rows.maxOf { it.size }
+                val colWidths = IntArray(colCount)
+                for (row in rows) {
+                    row.forEachIndexed { ci, cell -> if (cell.length > colWidths[ci]) colWidths[ci] = cell.length }
+                }
+                // formatMathExpression's final pass collapses runs of 2+ plain ASCII spaces down
+                // to one (so normal prose never gets mangled) and trims each line — a figure space
+                // (U+2007, a fixed digit-width space Java/Kotlin explicitly exempt from
+                // isWhitespace/trim) survives both of those untouched, so column alignment here
+                // actually reaches the screen intact instead of collapsing back into a jumble.
+                val pad = '\u2007'
+                val gap = "$pad$pad"
+                val lines = rows.mapIndexed { ri, row ->
+                    val (open, close) = matrixRowBrackets(env, ri, rows.size)
+                    val padded = (0 until colCount).joinToString(gap) { ci ->
+                        (row.getOrNull(ci) ?: "").padStart(colWidths[ci], pad)
+                    }
+                    "$open$pad$padded$pad$close"
+                }
+                "\n" + lines.joinToString("\n") + "\n"
+            }
             s = s.substring(0, m.range.first) + rendered + s.substring(m.range.last + 1)
         }
         return s
@@ -757,11 +811,14 @@ internal object GuruMathAndMarkdown {
                 val close = findClosingInlineDollar(s, i + 1)
                 if (close > i + 1) {
                     val expr = s.substring(i + 1, close)
-                    if (looksLikeMath(expr)) {
-                        sb.append(formatMathExpression(expr))
-                        i = close + 1
-                        continue
-                    }
+                    // Always drop the $...$ delimiters once a well-formed inline-math span is
+                    // found (currency-like spans were already excluded above by
+                    // findClosingInlineDollar) — even plain variable names with no LaTeX commands
+                    // inside (e.g. "$AB$", "$BA$") must never show raw dollar signs on screen.
+                    // formatMathExpression is a safe no-op on already-plain text like "AB".
+                    sb.append(formatMathExpression(expr))
+                    i = close + 1
+                    continue
                 }
             }
             sb.append(s[i])
