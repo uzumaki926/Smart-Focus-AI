@@ -151,6 +151,46 @@ private fun copyToClipboard(context: Context, label: String, text: String) {
 }
 
 /**
+ * S16: copies AI-generated reply text with `ClipDescription.EXTRA_IS_SENSITIVE` set, so Android
+ * 13+ suppresses the system clipboard preview toast/overlay for it (a reply could echo back
+ * something the user typed that they'd rather a screen-recorder or shoulder-surfer not see).
+ * Also clears the clipboard after [autoClearMs] — but only if the clipboard still holds exactly
+ * the text we put there, so we never clobber something unrelated the user copied in the meantime.
+ */
+internal fun copySensitiveTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    showToast: Boolean = true,
+    autoClearMs: Long = 60_000L
+) {
+    val appCtx = context.applicationContext
+    val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val clip = ClipData.newPlainText(label, text)
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    cm.setPrimaryClip(clip)
+    if (showToast) {
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    }
+    if (autoClearMs > 0) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching {
+                val current = cm.primaryClip
+                val currentText = current?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(appCtx)?.toString()
+                if (currentText == text) {
+                    cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                }
+            }
+        }, autoClearMs)
+    }
+}
+
+/**
  * Horizontal carousel of REAL educational web images/diagrams fetched from Tavily / Wikipedia /
  * Wikimedia Commons (NOT AI-generated). Supports tap-to-zoom, 1-tap Gallery Download, source link,
  * and Google Drive save.

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    S11/S12: closes the API 26-27 cleartext hole. Those OS versions default cleartextTrafficPermitted
+    to TRUE when no Network Security Config is present at all; declaring this file and referencing it
+    from the manifest is what actually enforces HTTPS-only traffic on those older devices (API 28+
+    already defaults to false, but we pin it explicitly here for every API level and document it).
+    There is no cleartext exception for any domain: every AI provider, the Tavily search API, and any
+    user-entered "Custom AI" endpoint must all be validated https:// by app code (see
+    AiProviderClient.validateCustomApiEndpoint) in addition to this platform-level enforcement.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

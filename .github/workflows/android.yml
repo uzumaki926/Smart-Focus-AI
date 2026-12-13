@@ -222,10 +222,14 @@ jobs:
             app/build/reports/lint-results-debug.xml
           if-no-files-found: ignore
 
+      - name: Warn that the debug APK is debuggable and unsigned for release
+        run: |
+          echo "::warning::The 'Smart-Focus-AI-DEBUG-DO-NOT-SHARE' artifact has android:debuggable=true (adb run-as/backup work regardless of allowBackup) and is NOT suitable to distribute to end users -- it exists for CI verification only. Use the signed Release APK for anything shared outside the team."
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v6
         with:
-          name: Smart-Focus-AI-Debug
+          name: Smart-Focus-AI-DEBUG-DO-NOT-SHARE
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Signed Release APK
@@ -245,3 +249,21 @@ jobs:
       - name: Remove temporary signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/smart-focus-upload.jks"
+
+  # S19: dependency vulnerability gate. Runs only on PRs (the action diffs the PR's manifest
+  # changes against GitHub's Advisory Database) -- deliberately NOT OWASP dependency-check, which
+  # needs to download the full NVD feed on every run and is prone to flaky/slow CI in sandboxed or
+  # rate-limited environments; GitHub's own advisory database needs no such download and is kept
+  # current automatically. Paired with .github/dependabot.yml for ongoing version-bump PRs.
+  dependency-review:
+    name: Dependency vulnerability review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

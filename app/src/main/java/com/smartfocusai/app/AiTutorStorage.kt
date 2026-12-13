@@ -43,6 +43,42 @@ internal object AiTutorStorage {
         return dir
     }
 
+    /**
+     * S15 janitor: on app start, deletes any file sitting in our own image/diagram directories
+     * that is not referenced by ANY message in [chats] — e.g. a photo whose save succeeded but
+     * whose chat message never got persisted (crash, force-stop mid-send), or a leftover from an
+     * older version of the app. Skips any file younger than [minAgeMs] so an attachment that is
+     * mid-upload (saved to disk a moment before its message object is persisted) is never raced.
+     */
+    fun pruneOrphanedFiles(context: Context, chats: List<GuruChat>, minAgeMs: Long = 15 * 60 * 1000L) {
+        val referenced = HashSet<String>()
+        chats.forEach { chat ->
+            chat.messages.forEach { msg ->
+                msg.allImagePaths.forEach { referenced.add(File(it).absolutePath) }
+                msg.pdfFilePath?.let { referenced.add(File(it).absolutePath) }
+                msg.slidesFilePath?.let { referenced.add(File(it).absolutePath) }
+            }
+        }
+        val now = System.currentTimeMillis()
+        val dirs = listOf(
+            imagesDir(context),
+            File(context.applicationContext.filesDir, "guru_ai_images"),
+            File(context.applicationContext.filesDir, "guru_documents")
+        )
+        dirs.forEach { dir ->
+            runCatching {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile &&
+                        now - file.lastModified() > minAgeMs &&
+                        file.absolutePath !in referenced
+                    ) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+    }
+
     fun loadChats(context: Context): List<GuruChat> = synchronized(ioLock) {
         val file = chatsFile(context)
         if (file.exists()) {

@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # S19: keeps Gradle/Android dependencies (pdfbox-android, androidx libs, ML Kit, etc.) current
+  # so known CVEs are caught automatically instead of only at manual review time. Re-verify the
+  # PDFBox version against known CVEs at every bump per SECURITY.md.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "security"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "security"

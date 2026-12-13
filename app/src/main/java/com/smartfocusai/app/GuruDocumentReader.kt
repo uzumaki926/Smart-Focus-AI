@@ -220,18 +220,52 @@ internal fun extractBoundedPlainText(
     return sb.toString() to truncated
 }
 
+private const val GURU_MAX_PDF_PAGES = 200
+private const val GURU_PDF_PARSE_TIMEOUT_MS = 20_000L
+
 private fun extractGuruPdfText(
+    context: Context,
+    file: File
+): Pair<String, Boolean> {
+    // S17: run the actual parse on a dedicated worker with a hard wall-clock timeout so a
+    // maliciously crafted PDF (deeply nested objects, pathological content streams) cannot hang
+    // the caller forever -- extractGuruDocumentText() is already invoked off the main thread, but
+    // without a timeout a hostile file could still starve that background thread indefinitely.
+    val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    val future = executor.submit<Pair<String, Boolean>> { extractGuruPdfTextBlocking(context, file) }
+    return try {
+        future.get(GURU_PDF_PARSE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    } catch (e: java.util.concurrent.TimeoutException) {
+        future.cancel(true)
+        throw Exception("This PDF took too long to read and was stopped to protect the app.")
+    } catch (e: java.util.concurrent.ExecutionException) {
+        throw Exception(e.cause?.message ?: "Failed to read PDF document.")
+    } finally {
+        executor.shutdownNow()
+    }
+}
+
+private fun extractGuruPdfTextBlocking(
     context: Context,
     file: File
 ): Pair<String, Boolean> {
     return try {
         PDFBoxResourceLoader.init(context.applicationContext)
-        PDDocument.load(file).use { document ->
+        // S17: cap how much of the file PDFBox is allowed to buffer in RAM; anything beyond the
+        // threshold spills to a private temp file instead of growing heap allocations without
+        // bound, so a malicious/huge PDF cannot OOM the app.
+        val memUsage = com.tom_roush.pdfbox.io.MemoryUsageSetting
+            .setupMixed(32L * 1024L * 1024L)
+            .setTempDir(context.cacheDir)
+        PDDocument.load(file, memUsage).use { document ->
             if (document.isEncrypted) {
                 throw Exception("Password-protected PDFs are not supported.")
             }
             val totalPages = document.numberOfPages
             if (totalPages == 0) return "" to false
+            if (totalPages > GURU_MAX_PDF_PAGES) {
+                throw Exception("This PDF has $totalPages pages, which is over the $GURU_MAX_PDF_PAGES-page limit.")
+            }
 
             val stripper = PDFTextStripper()
             val output = StringBuilder()
@@ -287,6 +321,13 @@ internal fun extractDocxTextFromStream(
 
                     while (event != XmlPullParser.END_DOCUMENT) {
                         when (event) {
+                            // S7/S8: explicitly refuse to expand any DTD/entity constructs rather
+                            // than relying solely on the parser's default (non-expanding) behavior.
+                            // Android's XmlPullParser never resolves external entities, but this
+                            // makes the refusal explicit and auditable instead of implicit.
+                            XmlPullParser.DOCDECL, XmlPullParser.ENTITY_REF -> {
+                                throw Exception("This DOCX contains an unsupported XML construct and cannot be read.")
+                            }
                             XmlPullParser.START_TAG -> {
                                 val tag = parser.name
                                 if (tag == "w:t" || tag == "t") {

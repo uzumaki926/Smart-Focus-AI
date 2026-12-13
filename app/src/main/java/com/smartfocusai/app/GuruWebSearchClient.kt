@@ -1026,7 +1026,7 @@ private fun fetchYouTubeSearchVideos(query: String, maxResults: Int, timeoutMs: 
         val url = URL("https://www.youtube.com/results?search_query=$enc&hl=en&gl=IN")
         conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            instanceFollowRedirects = true
+            instanceFollowRedirects = false
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("User-Agent", BROWSER_USER_AGENT)
@@ -1138,7 +1138,7 @@ private fun fetchDuckDuckGoVideoLinks(query: String, maxResults: Int, timeoutMs:
         val url = URL("https://html.duckduckgo.com/html/?q=$enc")
         conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            instanceFollowRedirects = true
+            instanceFollowRedirects = false
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("User-Agent", BROWSER_USER_AGENT)
@@ -1219,6 +1219,8 @@ fun searchGuruWeb(
         connection.connectTimeout = 12_000
         connection.readTimeout = 25_000
         connection.doOutput = true
+        // S11/S12: never silently follow a redirect while an Authorization header is attached.
+        connection.instanceFollowRedirects = false
         connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         connection.setRequestProperty("Authorization", "Bearer $cleanKey")
         connection.setRequestProperty("User-Agent", WEB_USER_AGENT)
@@ -1237,6 +1239,9 @@ fun searchGuruWeb(
         }
 
         val responseCode = connection.responseCode
+        if (responseCode in 300..399) {
+            throw Exception("Tavily endpoint redirected — refusing to resend your key.")
+        }
         val responseBody = if (responseCode in 200..299) {
             connection.inputStream.bufferedReader().use { it.readText() }
         } else {
@@ -1246,12 +1251,12 @@ fun searchGuruWeb(
 
         if (responseCode !in 200..299) {
             val rawError = parseTavilyError(responseBody, responseCode)
-            throw Exception("Tavily Search Error ($responseCode): ${redactSecret(rawError, cleanKey)}")
+            throw Exception("Tavily Search Error ($responseCode): ${redactForDisplay(rawError, cleanKey)}")
         }
 
         Result.success(parseTavilyResults(responseBody))
     } catch (e: Exception) {
-        val msg = redactSecret(e.message ?: "Web search failed.", cleanKey)
+        val msg = redactForDisplay(e.message ?: "Web search failed.", cleanKey)
         Result.failure(Exception(msg))
     } finally {
         connection?.disconnect()

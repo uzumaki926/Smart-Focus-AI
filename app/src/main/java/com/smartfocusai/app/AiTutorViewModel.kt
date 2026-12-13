@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 import java.util.UUID
 
 private const val GURU_PREFS = "smart_focus_ai_tutor"
@@ -64,6 +65,19 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var selectedProviderId by mutableStateOf(
         metaPrefs.getString(GURU_SELECTED_KEY, "gemini") ?: "gemini"
     )
+
+    /** S3: holds a validated-but-not-yet-persisted custom/Cloudflare endpoint awaiting the user's
+     *  explicit "I trust this host" confirmation (shown with the resolved host) before its key is
+     *  ever written to disk. */
+    data class PendingCustomEndpointConfirm(
+        val providerId: String,
+        val url: String,
+        val displayHost: String,
+        val model: String,
+        val key: String
+    )
+    var pendingCustomEndpointConfirm by mutableStateOf<PendingCustomEndpointConfirm?>(null)
+        private set
 
     var chats by mutableStateOf<List<GuruChat>>(emptyList())
         private set
@@ -368,6 +382,8 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 chats = loaded
                 recentWebSearches = savedRecent.take(8)
             }
+            // S15: sweep orphaned attachment files once per cold start, off the main thread.
+            runCatching { AiTutorStorage.pruneOrphanedFiles(appCtx, loaded) }
         }
     }
 
@@ -633,10 +649,21 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 providerTestResults["custom"] = "Custom Model ID is required."
                 return false
             }
-            savedCustomName = draftCustomName.trim().ifBlank { "Custom AI" }
-            savedCustomUrl = urlValidation.getOrThrow()
-            draftCustomName = savedCustomName
-            draftCustomUrl = savedCustomUrl
+            // S3: never persist a user-supplied endpoint key until the user has explicitly
+            // confirmed the exact host it will be sent to. validatedUrl is format-safe but has
+            // NOT been DNS-resolved yet (that needs a background thread) — confirmCustomEndpoint()
+            // does the real resolved-address safety check right before saving.
+            val validatedUrl = urlValidation.getOrThrow()
+            val displayHost = runCatching { URI(validatedUrl).host }.getOrNull().orEmpty()
+            pendingCustomEndpointConfirm = PendingCustomEndpointConfirm(
+                providerId = provider.id,
+                url = validatedUrl,
+                displayHost = displayHost,
+                model = model,
+                key = key
+            )
+            providerTestResults["custom"] = "Confirm the endpoint below to finish saving your key."
+            return false
         }
         if (provider.id == "cloudflare") {
             val cfCheck = resolveCloudflareWorkersAiUrl(draftCloudflareAccountId)
@@ -649,19 +676,59 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             draftCloudflareAccountId = savedCloudflareAccountId
         }
 
-        savedKeys[provider.id] = key
-        savedModels[provider.id] = model
-        draftKeys[provider.id] = key
-        draftModels[provider.id] = model
+        persistProviderKeyAndModel(provider.id, key, model)
+        providerTestResults[provider.id] = "Saved securely on device."
+        return true
+    }
+
+    private fun persistProviderKeyAndModel(providerId: String, key: String, model: String) {
+        savedKeys[providerId] = key
+        savedModels[providerId] = model
+        draftKeys[providerId] = key
+        draftModels[providerId] = model
 
         if (!isProviderSavedConnected(selectedProviderId)) {
-            selectedProviderId = provider.id
+            selectedProviderId = providerId
         }
         chatRouteMode = AiChatRouteMode.API_ONLY
         InAppAiPrefs.setChatRouteMode(appCtx, AiChatRouteMode.API_ONLY)
         persistEncryptedConfigs()
-        providerTestResults[provider.id] = "Saved securely on device."
-        return true
+    }
+
+    /** User tapped "Cancel" on the custom-endpoint confirmation dialog: discard, save nothing. */
+    fun cancelPendingCustomEndpointConfirm() {
+        pendingCustomEndpointConfirm = null
+        providerTestResults["custom"] = "Not saved — endpoint was not confirmed."
+    }
+
+    /**
+     * User tapped "Continue" on the custom-endpoint confirmation dialog (S3). Performs the real
+     * DNS-resolution safety check on a background thread and only persists the key if the
+     * resolved address is safe; otherwise nothing is ever written to disk.
+     */
+    fun confirmPendingCustomEndpointAndSave() {
+        val pending = pendingCustomEndpointConfirm ?: return
+        providerTestResults["custom"] = "Checking host safety…"
+        viewModelScope.launch {
+            val hostCheck = withContext(Dispatchers.IO) {
+                resolveAndValidateCustomHost(pending.displayHost)
+            }
+            if (hostCheck.isFailure) {
+                providerTestResults["custom"] = redactForDisplay(
+                    hostCheck.exceptionOrNull()?.message ?: "Could not verify this host.",
+                    pending.key
+                )
+                pendingCustomEndpointConfirm = null
+                return@launch
+            }
+            savedCustomName = draftCustomName.trim().ifBlank { "Custom AI" }
+            savedCustomUrl = pending.url
+            draftCustomName = savedCustomName
+            draftCustomUrl = savedCustomUrl
+            persistProviderKeyAndModel(pending.providerId, pending.key, pending.model)
+            providerTestResults["custom"] = "Saved securely on device."
+            pendingCustomEndpointConfirm = null
+        }
     }
 
     fun saveTavilyKey(showFeedback: Boolean = false) {
@@ -819,6 +886,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         includeImages = false
                     )
                     if (res.isSuccess) {
+                        runCatching {
+                            SecurePrefs.recordKeyUsage(appCtx, provider.id, displayHostForProvider(provider.id, customUrl))
+                        }
                         return@withContext Triple(true, candidate, "")
                     }
                     lastErr = res.exceptionOrNull()?.message ?: "Unknown error"
@@ -2054,7 +2124,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             isBackup: Boolean = false
         ): Result<String> {
             updateGenerationPartial(chatId, cancelFlag, "")
-            return withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 requestAiProvider(
                     providerId = pId,
                     apiKey = pKey,
@@ -2080,6 +2150,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     onlyImagePaths = activeImagePaths.toSet()
                 )
             }
+            if (result.isSuccess) {
+                // S20: user-visible "Where your key was sent" audit trail — host + timestamp only.
+                runCatching { SecurePrefs.recordKeyUsage(appCtx, pId, displayHostForProvider(pId, pEndpoint)) }
+            }
+            return result
         }
 
         // Tier 1: Try resolved candidate models on the primary selected provider
@@ -3109,7 +3184,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         systemPromptOverride = TEST_JSON_SYSTEM_PROMPT,
                         readTimeoutMs = 120_000
                     )
-                    if (res.isSuccess) return@withContext res
+                    if (res.isSuccess) {
+                        runCatching {
+                            SecurePrefs.recordKeyUsage(appCtx, provider.id, displayHostForProvider(provider.id, customEndpoint))
+                        }
+                        return@withContext res
+                    }
                     val msg = res.exceptionOrNull()?.message ?: "Unknown error"
                     lastErr = res.exceptionOrNull() ?: Exception(msg)
                     // A dead/invalid key on THIS candidate model won't suddenly work on another model

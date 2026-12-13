@@ -1,5 +1,6 @@
 package com.smartfocusai.app
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -203,9 +204,37 @@ class FocusBlockActivity : ComponentActivity() {
     }
 
     private fun readIntentExtras(intent: Intent?) {
-        blockedPackageState = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
+        // S14 (defence-in-depth; this Activity is exported=false so only our own process can
+        // start it, but validate anyway): only accept a syntactically valid Android package name,
+        // and only keep it if that package is actually installed, before it is ever used with
+        // PackageManager lookups. Anything else silently falls back to a generic label.
+        val rawPkg = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
+        blockedPackageState = sanitizeBlockedPackageExtra(applicationContext, rawPkg)
         attemptCountState = intent?.getIntExtra(EXTRA_ATTEMPT_COUNT, 1)?.coerceAtLeast(1) ?: 1
         previewModeState = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
+    }
+}
+
+/**
+ * Validates an untrusted `EXTRA_BLOCKED_PACKAGE` string before it is ever passed to
+ * [android.content.pm.PackageManager.getApplicationInfo]: must look like a real Android package
+ * name, and must actually be installed, otherwise return "" so callers fall back to a generic
+ * "Focus session" label instead of surfacing/using an attacker-controlled string.
+ */
+private val ANDROID_PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+
+internal fun sanitizeBlockedPackageExtra(context: Context, rawPackage: String): String {
+    val candidate = rawPackage.trim()
+    if (candidate.isEmpty() || candidate.length > 255 || !ANDROID_PACKAGE_NAME_REGEX.matches(candidate)) {
+        return ""
+    }
+    return try {
+        context.packageManager.getApplicationInfo(candidate, 0)
+        candidate
+    } catch (_: PackageManager.NameNotFoundException) {
+        ""
+    } catch (_: Exception) {
+        ""
     }
 }
 

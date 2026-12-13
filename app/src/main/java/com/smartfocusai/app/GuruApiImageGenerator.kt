@@ -818,7 +818,7 @@ internal object GuruApiImageGenerator {
                     val errText = runCatching {
                         conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     }.getOrDefault("")
-                    lastError = redactSecret(redactSecret("HTTP $code: ${errText.take(180)}", apiToken), cleanAcc)
+                    lastError = redactKnownSecretPatterns(redactSecret(redactSecret("HTTP $code: ${errText.take(180)}", apiToken), cleanAcc))
                     if (code == 401 || code == 403) break
                     continue
                 }
@@ -854,7 +854,7 @@ internal object GuruApiImageGenerator {
                 }
                 lastError = "Could not decode Cloudflare image."
             } catch (e: Exception) {
-                lastError = redactSecret(redactSecret(e.message ?: "Cloudflare image error.", apiToken), cleanAcc)
+                lastError = redactKnownSecretPatterns(redactSecret(redactSecret(e.message ?: "Cloudflare image error.", apiToken), cleanAcc))
             } finally {
                 conn?.disconnect()
             }
@@ -916,7 +916,7 @@ internal object GuruApiImageGenerator {
                     conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
                 }
                 if (code !in 200..299) {
-                    lastError = redactSecret("HTTP $code: ${body.take(180)}", apiKey)
+                    lastError = redactForDisplay("HTTP $code: ${body.take(180)}", apiKey)
                     if (code == 401 || code == 403) break
                     continue
                 }
@@ -937,7 +937,7 @@ internal object GuruApiImageGenerator {
                 }
                 lastError = "Gemini returned no image data."
             } catch (e: Exception) {
-                lastError = redactSecret(e.message ?: "Gemini image request failed.", apiKey)
+                lastError = redactForDisplay(e.message ?: "Gemini image request failed.", apiKey)
             } finally {
                 conn?.disconnect()
             }
@@ -988,7 +988,7 @@ internal object GuruApiImageGenerator {
                     conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
                 }
                 if (code !in 200..299) {
-                    lastError = redactSecret("HTTP $code: ${body.take(180)}", apiKey)
+                    lastError = redactForDisplay("HTTP $code: ${body.take(180)}", apiKey)
                     if (code == 401 || code == 403) break
                     continue
                 }
@@ -1016,7 +1016,7 @@ internal object GuruApiImageGenerator {
                 }
                 lastError = "Could not decode OpenAI image."
             } catch (e: Exception) {
-                lastError = redactSecret(e.message ?: "OpenAI image failed.", apiKey)
+                lastError = redactForDisplay(e.message ?: "OpenAI image failed.", apiKey)
             } finally {
                 conn?.disconnect()
             }
@@ -1069,7 +1069,7 @@ internal object GuruApiImageGenerator {
                     conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
                 }
                 if (code !in 200..299) {
-                    lastError = redactSecret("HTTP $code: ${body.take(180)}", apiKey)
+                    lastError = redactForDisplay("HTTP $code: ${body.take(180)}", apiKey)
                     if (code == 401 || code == 403) break
                     continue
                 }
@@ -1093,7 +1093,7 @@ internal object GuruApiImageGenerator {
                     }
                 }
             } catch (e: Exception) {
-                lastError = redactSecret(e.message ?: "OpenRouter image error.", apiKey)
+                lastError = redactForDisplay(e.message ?: "OpenRouter image error.", apiKey)
             } finally {
                 conn?.disconnect()
             }
@@ -1178,7 +1178,7 @@ internal object GuruApiImageGenerator {
                     val errText = runCatching {
                         conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     }.getOrDefault("")
-                    lastError = redactSecret("HTTP $code: ${errText.take(180)}", apiKey)
+                    lastError = redactForDisplay("HTTP $code: ${errText.take(180)}", apiKey)
                     if (code == 401 || code == 403 || code == 402) break
                     continue
                 }
@@ -1198,7 +1198,7 @@ internal object GuruApiImageGenerator {
                 }
                 lastError = "Could not decode Hugging Face image."
             } catch (e: Exception) {
-                lastError = redactSecret(e.message ?: "Hugging Face image error.", apiKey)
+                lastError = redactForDisplay(e.message ?: "Hugging Face image error.", apiKey)
             } finally {
                 conn?.disconnect()
             }
@@ -1227,7 +1227,7 @@ internal object GuruApiImageGenerator {
                 val url = "https://gen.pollinations.ai/image/$encoded?model=$modelId&width=720&height=540&seed=${baseSeed + idx}&nologo=true"
                 conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     connectTimeout = 15_000
                     readTimeout = 50_000
                     setRequestProperty("Authorization", "Bearer $apiKey")
@@ -1261,12 +1261,12 @@ internal object GuruApiImageGenerator {
                 }
                 lastError = "Invalid image data from Pollinations ($label)."
             } catch (e: Exception) {
-                lastError = redactSecret(e.message ?: "Pollinations API error.", apiKey)
+                lastError = redactForDisplay(e.message ?: "Pollinations API error.", apiKey)
             } finally {
                 conn?.disconnect()
             }
         }
-        return Result.failure(Exception(redactSecret(lastError, apiKey)))
+        return Result.failure(Exception(redactForDisplay(lastError, apiKey)))
     }
 
     /** Extracts `(base64Image, optionalCaption)` from a Gemini `:generateContent` response JSON. */

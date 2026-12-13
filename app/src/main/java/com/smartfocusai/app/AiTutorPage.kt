@@ -656,6 +656,46 @@ fun AiTutorPage(
         )
     }
 
+    val pendingEndpointConfirm = vm.pendingCustomEndpointConfirm
+    if (pendingEndpointConfirm != null) {
+        AlertDialog(
+            onDismissRequest = { vm.cancelPendingCustomEndpointConfirm() },
+            containerColor = FocusPalette.Surface,
+            title = { Text("Trust this endpoint?", color = FocusPalette.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Your API key will be sent to:",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        pendingEndpointConfirm.displayHost.ifBlank { "(unknown host)" },
+                        color = FocusPalette.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        "Only continue if you trust this host. Smart Focus AI will double-check it " +
+                            "does not resolve to a private/local network address before saving.",
+                        color = FocusPalette.TextMuted,
+                        fontSize = 12.5.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.confirmPendingCustomEndpointAndSave() }) {
+                    Text("Continue", color = FocusPalette.Coral, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.cancelPendingCustomEndpointConfirm() }) {
+                    Text("Cancel", color = FocusPalette.TextMuted)
+                }
+            }
+        )
+    }
+
     val deleteAttemptTarget = testAttemptToDelete
     if (deleteAttemptTarget != null) {
         AlertDialog(
@@ -2428,6 +2468,22 @@ fun AiTutorPage(
                                     }
                                 }
 
+                                // S20: user-visible "last key use" log — host + relative time only,
+                                // never the key itself. Local audit trail, not analytics.
+                                val usageEntry = remember(provider.id, vm.screen) {
+                                    SecurePrefs.readKeyUsageLog(context)[provider.id]
+                                }
+                                if (usageEntry != null && usageEntry.first.isNotBlank()) {
+                                    val (lastHost, lastTs) = usageEntry
+                                    val ago = formatRelativeTimestamp(lastTs)
+                                    Text(
+                                        "Last used $ago → $lastHost",
+                                        color = FocusPalette.TextMuted,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+
                                 if (isConnected) {
                                     Row(
                                         modifier = Modifier
@@ -2794,6 +2850,18 @@ fun AiTutorPage(
                                                 shape = RoundedCornerShape(14.dp),
                                                 colors = tutorTextFieldColors()
                                             )
+                                            if (vm.savedCustomUrl.isNotBlank()) {
+                                                val sentHost = remember(vm.savedCustomUrl) {
+                                                    runCatching { java.net.URI(vm.savedCustomUrl).host }.getOrNull().orEmpty()
+                                                }
+                                                if (sentHost.isNotBlank()) {
+                                                    Text(
+                                                        "Your key and messages currently go to: $sentHost",
+                                                        color = FocusPalette.TextMuted,
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
 
@@ -3700,8 +3768,7 @@ fun AiTutorPage(
                                             onClick = {
                                                 showChatOverflow = false
                                                 val text = vm.formatWholeChatForCopy(currentChat)
-                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                cm.setPrimaryClip(ClipData.newPlainText("Smart Focus AI Chat", text))
+                                                copySensitiveTextToClipboard(context, "Smart Focus AI Chat", text, showToast = false)
                                                 Toast.makeText(context, "Entire chat copied!", Toast.LENGTH_SHORT).show()
                                             }
                                         )
@@ -3842,8 +3909,7 @@ fun AiTutorPage(
                                         isDriveConnected = vm.isGoogleDriveConnected,
                                         onCopy = {
                                             val cleanCopy = GuruMathAndMarkdown.toCleanPlainText(message.text)
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            clipboard.setPrimaryClip(ClipData.newPlainText("AI Response", cleanCopy))
+                                            copySensitiveTextToClipboard(context, "AI Response", cleanCopy, showToast = false)
                                             Toast.makeText(context, "Copied clean answer", Toast.LENGTH_SHORT).show()
                                         },
                                         onExportPdf = {

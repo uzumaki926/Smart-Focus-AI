@@ -194,4 +194,33 @@ internal object SecurePrefs {
             }
         }
     }
+
+    private const val KEY_USAGE_LOG_KEY = "guru_key_usage_log"
+
+    /**
+     * S20: records "last key use" per provider (resolved host + timestamp only — never the key
+     * itself) so Settings can show the user an honest, user-visible "Where your key was sent"
+     * log. This is NOT telemetry: nothing leaves the device, it's purely a local audit trail
+     * stored in the same encrypted store as the keys themselves.
+     */
+    fun recordKeyUsage(context: Context, providerId: String, host: String) {
+        if (providerId.isBlank() || host.isBlank()) return
+        runCatching {
+            val existing = org.json.JSONObject(getString(context, KEY_USAGE_LOG_KEY).ifBlank { "{}" })
+            existing.put(
+                providerId,
+                org.json.JSONObject().put("host", host).put("ts", System.currentTimeMillis())
+            )
+            putString(context, KEY_USAGE_LOG_KEY, existing.toString())
+        }
+    }
+
+    /** Returns providerId -> (host, timestampMs) for every provider whose key has been used at least once. */
+    fun readKeyUsageLog(context: Context): Map<String, Pair<String, Long>> = runCatching {
+        val obj = org.json.JSONObject(getString(context, KEY_USAGE_LOG_KEY).ifBlank { "{}" })
+        obj.keys().asSequence().associateWith { id ->
+            val entry = obj.getJSONObject(id)
+            entry.optString("host") to entry.optLong("ts")
+        }
+    }.getOrDefault(emptyMap())
 }

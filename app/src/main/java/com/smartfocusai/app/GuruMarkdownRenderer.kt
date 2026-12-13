@@ -1940,7 +1940,8 @@ private fun MarkdownTableCard(
 }
 
 private fun copyTextQuick(context: Context, text: String, toastLabel: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText(toastLabel, text))
+    // S16: this copies AI-generated reply/code text, so route it through the shared helper that
+    // marks the clip EXTRA_IS_SENSITIVE (hides the API 33+ clipboard preview) and auto-clears it.
+    copySensitiveTextToClipboard(context, toastLabel, text, showToast = false)
     Toast.makeText(context, toastLabel, Toast.LENGTH_SHORT).show()
 }
