@@ -177,8 +177,13 @@ internal object GuruStudyDeckParser {
     /**
      * Generates tap-to-flip Flashcards from any AI study reply:
      * 1) Converts parsed MCQs directly to Question -> Answer cards if present.
-     * 2) Extracts `- **Term**: Definition` bold bullet pairs.
+     * 2) Extracts `- **Term**: Definition` bold bullet pairs (and plain `- Term: Definition`).
+     * 2c) Extracts a single bold key term inside an ordinary explanatory sentence/paragraph —
+     *     the most common shape of a normal AI Tutor answer (bold terms in flowing prose).
      * 3) Extracts `## Heading` + first body paragraph pairs.
+     * 4) Last resort: chunks a plain conversational paragraph answer (no quiz/bullet/heading
+     *    structure at all) into a handful of revision cards, so "Cards" is never left empty for
+     *    an ordinary doubt-clearing answer.
      */
     fun parseFlashcards(markdown: String): List<GuruFlashcard> {
         if (markdown.isBlank()) return emptyList()
@@ -209,12 +214,38 @@ internal object GuruStudyDeckParser {
             }
         }
 
+        val lines = markdown.replace("\r\n", "\n").lines()
+
         // 2. Bold term-definition bullets (`- **Inertia**: Tendency to resist change...`)
         val boldBulletRegex = Regex("""^(?:[-*•]|\d+[).])\s+\*\*([^*]{2,90})\*\*\s*(?:[:\-–—]|->|=>)\s*(.{8,420})$""")
-        val lines = markdown.replace("\r\n", "\n").lines()
         for (raw in lines) {
             val m = boldBulletRegex.find(raw.trim()) ?: continue
             addCard(m.groupValues[1], m.groupValues[2])
+        }
+
+        // 2b. Plain (non-bold) "Term - definition" / "Term: definition" bullet lines — some AI
+        // replies list key terms without bold markup.
+        val plainTermLineRegex = Regex("""^(?:[-*•]|\d+[).])\s+([A-Za-z][A-Za-z0-9 '/\-]{1,60})\s*[:\-–—]\s+(.{8,420})$""")
+        for (raw in lines) {
+            val trimmed = raw.trim()
+            if (boldBulletRegex.containsMatchIn(trimmed)) continue
+            val m = plainTermLineRegex.find(trimmed) ?: continue
+            addCard(m.groupValues[1], m.groupValues[2])
+        }
+
+        // 2c. A single bold key term inside an ordinary explanatory sentence/paragraph line, e.g.
+        // "**Photosynthesis** is the process by which green plants make their own food." This is
+        // the single most common shape of a normal AI Tutor answer (bold key terms in flowing
+        // prose, not bullet lists) — without this rule most everyday answers produced zero
+        // flashcards and the "Cards" button looked broken even though nothing was wrong with it.
+        val singleBoldRegex = Regex("""\*\*([^*]{2,70})\*\*""")
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("|") || line.startsWith("```")) continue
+            val matches = singleBoldRegex.findAll(line).toList()
+            if (matches.size == 1 && line.length in 20..420) {
+                addCard(matches[0].groupValues[1], line)
+            }
         }
 
         // 3. Markdown headings (`## Heading` -> following explanation lines)
@@ -247,6 +278,47 @@ internal object GuruStudyDeckParser {
                 }
             }
             flushHeading()
+        }
+
+        // 4. Last-resort paragraph/sentence chunking: a plain conversational answer with no
+        // quiz/bullet/bold/heading structure at all (the most common reply shape for a direct
+        // doubt) would otherwise leave "Cards" permanently empty. Chunk it into readable pieces
+        // instead so there is always something useful to revise from.
+        if (cards.size < 3) {
+            var paragraphs = markdown.replace("\r\n", "\n")
+                .split(Regex("\n\\s*\n"))
+                .map { it.trim() }
+                .filter { p -> p.isNotBlank() && !p.startsWith("#") && !p.startsWith("```") && !p.startsWith("|") }
+
+            paragraphs = if (paragraphs.size <= 1) {
+                // No blank-line paragraph breaks at all (one continuous block) — fall back to
+                // grouping sentences into readable ~250-char chunks.
+                val flatPlain = stripMarkdownInline(markdown.replace("\n", " ")).replace(Regex("\\s+"), " ").trim()
+                val sentences = flatPlain.split(Regex("(?<=[.?!])\\s+")).filter { it.isNotBlank() }
+                val chunks = mutableListOf<String>()
+                val buf = StringBuilder()
+                for (s in sentences) {
+                    if (buf.isNotEmpty() && buf.length + s.length > 260) {
+                        chunks.add(buf.toString().trim())
+                        buf.clear()
+                    }
+                    if (buf.isNotEmpty()) buf.append(" ")
+                    buf.append(s)
+                }
+                if (buf.isNotEmpty()) chunks.add(buf.toString().trim())
+                chunks.filter { it.length in 40..480 }
+            } else {
+                paragraphs.filter { it.length in 40..480 }
+            }
+
+            for (raw in paragraphs) {
+                if (cards.size >= 20) break
+                val singleLine = raw.replace(Regex("\\s+"), " ").trim()
+                val plainPreview = stripMarkdownInline(singleLine)
+                val firstClause = plainPreview.substringBefore(". ").substringBefore(":").trim()
+                val front = if (firstClause.length in 3..70) firstClause else plainPreview.take(60)
+                addCard(front, singleLine)
+            }
         }
 
         return cards.take(20)
