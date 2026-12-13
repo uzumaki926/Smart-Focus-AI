@@ -221,11 +221,15 @@ class FocusBlockActivity : ComponentActivity() {
  * name, and must actually be installed, otherwise return "" so callers fall back to a generic
  * "Focus session" label instead of surfacing/using an attacker-controlled string.
  */
-private val ANDROID_PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+private val PACKAGE_NAME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+
+/** Shape-only check: does [candidate] look like a real Android package name? */
+private fun isValidPackageName(candidate: String): Boolean =
+    candidate.isNotEmpty() && candidate.length <= 255 && PACKAGE_NAME_PATTERN.matches(candidate)
 
 internal fun sanitizeBlockedPackageExtra(context: Context, rawPackage: String): String {
     val candidate = rawPackage.trim()
-    if (candidate.isEmpty() || candidate.length > 255 || !ANDROID_PACKAGE_NAME_REGEX.matches(candidate)) {
+    if (!isValidPackageName(candidate)) {
         return ""
     }
     return try {

@@ -12,6 +12,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Encrypts sensitive user-provided API keys at rest using an Android Keystore AES-256-GCM key.
+ * This object IS this app's SecretStore (the single source of truth for every secret):
+ * getString/putString are the only sanctioned read/write path for key material anywhere in the
+ * codebase — no other class may persist a raw key string. See SECURITY.md.
  */
 internal object SecurePrefs {
 

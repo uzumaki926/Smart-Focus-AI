@@ -229,6 +229,70 @@ DOCX DOCTYPE rejection. Run the full suite with:
 ./gradlew testDebugUnitTest
 ```
 
+## What is stored, where
+
+| Data | Location | Encrypted at rest? |
+|------|----------|---------------------|
+| Provider API keys (Gemini/OpenAI/Groq/OpenRouter/Tavily/image/custom) | `SecurePrefs` (`SharedPreferences` file `smart_focus_ai_tutor_secure`) | Yes — Android Keystore AES-256-GCM, key is non-exportable hardware/StrongBox-backed |
+| Selected provider, model ids, custom endpoint URL (non-secret config) | Plain `SharedPreferences` (`smart_focus_ai_tutor`) | No (not a secret) |
+| Key-usage audit log (host + timestamp only, never the key) | Same encrypted `SecurePrefs` store, key `guru_key_usage_log` | Yes |
+| Chats, extracted document text, flashcards | App-private JSON in `SharedPreferences`/internal storage | No (app-private storage, not shared, not backed up — see S2) |
+| Attached images, OCR'd photos, re-encoded JPEGs | `filesDir/guru_images/`, `guru_ai_images/` | No (app-private storage) |
+| Extracted PDF/DOCX/TXT bytes used during parsing | `filesDir/guru_documents/`, PDFBox temp spill in `cacheDir` | No (app-private storage; cache is periodically cleared by the OS) |
+| Usage stats / session logs | App-private `SharedPreferences` | No (app-private storage) |
+
+None of the above leaves the device as a backup: `android:allowBackup="false"` plus explicit
+`dataExtractionRules`/`fullBackupContent` exclusions mean Android never uploads any of this to
+cloud backup or includes it in `adb backup`.
+
+## What leaves the device, and to which host
+
+The **only** network traffic this app ever makes is a direct HTTPS request to **the one AI/search
+provider host the user has configured and is actively using at that moment**:
+`generativelanguage.googleapis.com` (Gemini), `api.openai.com`, `api.groq.com`, `openrouter.ai`,
+`api.cloudflare.com` (Cloudflare Workers AI), `api.tavily.com` (web search, optional), or
+whatever **user-supplied https:// Custom AI URL** the user explicitly confirmed in the S3 dialog.
+Each such request carries only: the chat/document text needed to answer the current question, and
+the Authorization/`x-goog-api-key` header for that one provider. There is no app-owned backend,
+no analytics/telemetry endpoint, and no third host ever receives a copy of anything. The
+on-device "Where your key was sent" log (S20) in Settings shows exactly which host each key was
+last sent to and when, so the user does not have to take this on faith.
+
+## Key rotation — "I pasted my key in here, how do I revoke it?"
+
+Smart Focus AI cannot revoke a key for you — it has no account system or backend to push a
+revocation through. To rotate/revoke a key you believe may be compromised:
+1. Go to that provider's own dashboard (e.g. Google AI Studio for Gemini, platform.openai.com for
+   OpenAI, console.groq.com for Groq, openrouter.ai/keys, dash.cloudflare.com, app.tavily.com) and
+   delete/regenerate the key there — this is the only authoritative place a key can be revoked.
+2. In Smart Focus AI, open Settings → that provider → Remove, then paste the new key. The old key
+   is immediately removed from the encrypted store (overwritten, not just unlinked).
+3. If the key was used with a **custom endpoint**, also reconsider whether you still trust that
+   host at all before pasting a new key into the same URL.
+
+## How to delete all data
+
+Settings → the provider "Remove" action deletes that provider's key immediately. Deleting a chat
+deletes its attached images/document text with it. For a full wipe, uninstalling the app removes
+all app-private storage (keys, chats, images, documents, logs) because none of it is backed up or
+stored outside the app's own sandbox — there is no app-owned server copy to separately delete.
+
+## Honest limitations
+
+- **Root defeats at-rest encryption's guarantee for a hostile actor who already has root on the
+  live, unlocked device**: Android Keystore keys are non-exportable, but a rooted/compromised OS
+  can still ask the Keystore to decrypt on its behalf while the device is unlocked and the app is
+  running. The encryption's real value is against passive disk/backup extraction and against a
+  second app without root — not against a fully compromised, actively-unlocked device.
+- **The user can always disable the AccessibilityService** from Android Settings at any time; nothing
+  in this app prevents that, and doing so simply turns off the app-blocking feature.
+- **A user who pastes their key into a hostile Custom AI URL is trusting that host.** The S3
+  confirmation dialog, DNS-resolved-address check, and redirect-hard-fail close the *accidental*
+  and *network-level* attacks (SSRF to localhost/LAN/cloud-metadata, silent redirects, decimal/hex
+  IP-literal bypasses) — but if the user deliberately confirms a URL belonging to an attacker they
+  do trust at confirmation time, that attacker legitimately receives the key, by design (BYO-key
+  apps cannot protect a user from their own trust decision).
+
 ## "My phone was stolen while unlocked — what can the thief do?"
 
 If your unlocked phone is stolen, the thief gets the same access you had in the app at that moment:

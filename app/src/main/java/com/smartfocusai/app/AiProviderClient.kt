@@ -597,6 +597,37 @@ internal fun buildDocumentInclusionPlan(messages: List<GuruChatMessage>): Map<In
     return budgets
 }
 
+/**
+ * S3: named policy object wrapping the two-stage custom-endpoint validation (format-level +
+ * DNS-resolved-address-level) under the single name the rest of the codebase/tests/audits should
+ * reference, so "is a custom endpoint safe?" always has one obvious place to look. Delegates to
+ * [validateCustomApiEndpoint] and [resolveAndValidateCustomHost] — no logic is duplicated.
+ */
+internal object CustomEndpointPolicy {
+    /** Format-level only: scheme/userinfo/fragment/literal-private-host checks. Network-free. */
+    fun validateFormat(rawUrl: String): Result<String> = validateCustomApiEndpoint(rawUrl)
+
+    /** Real DNS resolution + resolved-address safety check. Performs network I/O off-main-thread. */
+    fun validateResolvedHost(host: String): Result<List<java.net.InetAddress>> =
+        resolveAndValidateCustomHost(host)
+
+    /** Convenience combined check used by anything that doesn't need the two stages split apart. */
+    fun validateUrl(rawUrl: String): Result<String> {
+        val formatResult = validateFormat(rawUrl)
+        if (formatResult.isFailure) return formatResult
+        val url = formatResult.getOrThrow()
+        val host = runCatching { URI(url).host }.getOrNull().orEmpty()
+        val hostResult = validateResolvedHost(host)
+        if (hostResult.isFailure) {
+            return Result.failure(hostResult.exceptionOrNull() ?: Exception("Unsafe host."))
+        }
+        return Result.success(url)
+    }
+}
+
+/** Alias kept for readability at call sites that think in terms of "is this URL safe to use". */
+internal fun validateCustomUrl(rawUrl: String): Result<String> = CustomEndpointPolicy.validateUrl(rawUrl)
+
 /** S20: human-readable host for the "Where your key was sent" log — never includes the key. */
 internal fun displayHostForProvider(providerId: String, customApiUrl: String): String = when (providerId) {
     "gemini" -> "generativelanguage.googleapis.com"

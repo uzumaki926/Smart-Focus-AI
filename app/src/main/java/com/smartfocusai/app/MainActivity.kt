@@ -130,11 +130,21 @@ object FocusSchedulePrefs {
     }
 }
 
-private fun normalizeTabName(raw: String?): String = when (raw) {
-    "Focus Timer", "Focus" -> "Focus"
-    "Daily Routine", "Routine" -> "Routine"
-    "AI Tutor" -> "AI Tutor"
-    else -> "Focus"
+// S13: explicit allowlist of tab names the "open_tab" intent extra may request. Anything not in
+// this set (from a malicious app crafting an intent, or a stale/garbled value) falls back to the
+// safe default "Focus" tab instead of being trusted.
+private val OPEN_TAB_ALLOWLIST = setOf("Focus Timer", "Focus", "Daily Routine", "Routine", "AI Tutor")
+
+private fun isValidTab(raw: String?): Boolean = raw != null && raw in OPEN_TAB_ALLOWLIST
+
+private fun normalizeTabName(raw: String?): String {
+    if (!isValidTab(raw)) return "Focus"
+    return when (raw) {
+        "Focus Timer", "Focus" -> "Focus"
+        "Daily Routine", "Routine" -> "Routine"
+        "AI Tutor" -> "AI Tutor"
+        else -> "Focus"
+    }
 }
 
 private fun pageIndex(page: String): Int = when (page) {

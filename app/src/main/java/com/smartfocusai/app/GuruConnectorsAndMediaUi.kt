@@ -118,7 +118,11 @@ internal object WebImageBitmapCache {
 internal fun openExternalWebUrlSafe(context: Context, rawUrl: String) {
     if (!isSafeExternalWebUrl(rawUrl)) return
     runCatching {
+        // S9: CATEGORY_BROWSABLE further narrows which installed components may answer this
+        // intent to ones that have explicitly declared themselves willing to handle arbitrary web
+        // links, on top of the http/https-only + private-host checks in isSafeExternalWebUrl.
         val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (FocusSessionStore.isFocusScreenLocked(context)) {
             MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)

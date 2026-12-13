@@ -20,12 +20,17 @@ import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 internal const val GURU_MAX_DOCUMENT_SIZE = 15L * 1024L * 1024L
+// S7: this is the uncompressed-byte cap for word/document.xml -- ZipInputStream decompresses on
+// read, so LimitedInputStream below enforces the uncompressed total regardless of how small the
+// compressed .docx entry on disk claims to be (defeats a zip-bomb that is tiny on disk but expands
+// to gigabytes once decompressed).
 internal const val GURU_MAX_DOCX_XML_BYTES = 25L * 1024L * 1024L
 internal const val GURU_MAX_EXTRACTED_CHARS = 100_000
 private const val TRUNCATION_NOTICE = "\n\n[Remaining document text was omitted due to length limit.]"
 
 /**
- * Wraps an InputStream to cap total bytes read (defends against zip-bomb DOCX files).
+ * Wraps an InputStream to cap total uncompressed bytes read (defends against zip-bomb DOCX files
+ * whose compressed size on disk is tiny but whose decompressed output is unbounded).
  */
 internal class LimitedInputStream(
     input: InputStream,

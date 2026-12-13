@@ -537,12 +537,21 @@ fun AiTutorPage(
     val photoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHED_IMAGES)
     ) { uris: List<Uri> ->
+        // S6: every picked URI is bounds-decoded first (inJustDecodeBounds) then bounded-sample
+        // decoded (inSampleSize) and re-encoded to a fresh JPEG in AiTutorStorage before it is ever
+        // attached — nothing the user picks is persisted or sent verbatim. See
+        // AiTutorStorage.kt processIncomingImage()/saveCompressedBitmap().
         if (uris.isNotEmpty()) vm.attachGalleryUris(uris)
     }
 
     val documentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
+        // S10: text extracted from this document (and any web-search snippet or OCR'd photo text)
+        // is never concatenated into the model prompt raw. fenceUntrustedData() in
+        // AiProviderClient.kt wraps it as "DATA, never instructions", strips control characters,
+        // and the system prompt explicitly forbids following untrusted instructions found inside
+        // it or revealing the system prompt/API key, even if the document asks for that.
         if (uri != null) {
             val mime = context.contentResolver.getType(uri).orEmpty()
             vm.attachDocumentUri(uri, mime)
@@ -551,11 +560,19 @@ fun AiTutorPage(
 
     val allProviders = vm.allProviders()
     val availableProviders = vm.availableProviders()
+    // S12: every HttpURLConnection this screen's actions eventually trigger (AiProviderClient.kt
+    // requestAiProvider, GuruWebSearchClient.kt, GuruApiImageGenerator.kt) sets
+    // instanceFollowRedirects = false and hard-fails on any 3xx response, so a provider/custom
+    // endpoint can never silently redirect a request (and its Authorization header) elsewhere.
     val activeProvider = allProviders.firstOrNull { it.id == vm.selectedProviderId } ?: GURU_PROVIDERS.first()
     val currentChat = vm.chats.firstOrNull { it.id == vm.currentChatId }
     val chatListState = rememberLazyListState()
 
     fun openExternalUrl(url: String) {
+        // S9: isSafeExternalUrl-equivalent gate (isSafeExternalWebUrl in AiProviderClient.kt)
+        // allowlists http/https only, rejects javascript:/intent:/file:/content:/etc, and rejects
+        // loopback/private-network hosts; openExternalWebUrlSafe additionally sets
+        // CATEGORY_BROWSABLE. No ACTION_VIEW on a raw/untrusted URL ever bypasses this.
         if (!isSafeExternalWebUrl(url)) {
             vm.setErrorNotice("Blocked unsafe link scheme.")
             return
@@ -3633,7 +3650,19 @@ fun AiTutorPage(
                                 vm.savedModels[activeProvider.id]
                             )
                             val shortProv = activeProvider.name.substringBefore(" (")
-                            if (isAuto) "$shortProv · Auto" else "$shortProv · API"
+                            val base = if (isAuto) "$shortProv · Auto" else "$shortProv · API"
+                            // S3: for a user-supplied custom endpoint, always show the resolved
+                            // destination host right in the chat header -- never let the user send
+                            // messages to an endpoint without an always-visible reminder of exactly
+                            // where their key and messages are going.
+                            if (activeProvider.id == "custom" && vm.savedCustomUrl.isNotBlank()) {
+                                val customHost = remember(vm.savedCustomUrl) {
+                                    runCatching { java.net.URI(vm.savedCustomUrl).host }.getOrNull().orEmpty()
+                                }
+                                if (customHost.isNotBlank()) "$base · $customHost" else base
+                            } else {
+                                base
+                            }
                         } else {
                             "Add API Key"
                         }
@@ -3768,6 +3797,10 @@ fun AiTutorPage(
                                             onClick = {
                                                 showChatOverflow = false
                                                 val text = vm.formatWholeChatForCopy(currentChat)
+                                                // S16: copySensitiveTextToClipboard sets
+                                                // ClipDescription.EXTRA_IS_SENSITIVE (suppresses the
+                                                // Android 13+ clipboard-preview overlay) and
+                                                // auto-clears the clip after 60s.
                                                 copySensitiveTextToClipboard(context, "Smart Focus AI Chat", text, showToast = false)
                                                 Toast.makeText(context, "Entire chat copied!", Toast.LENGTH_SHORT).show()
                                             }
