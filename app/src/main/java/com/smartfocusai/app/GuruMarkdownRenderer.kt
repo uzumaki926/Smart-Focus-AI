@@ -112,9 +112,15 @@ internal object GuruMathAndMarkdown {
     /** Matches a LaTeX matrix/array environment so it can be rendered as a real, visually-stacked
      * 2D grid instead of letting the generic \begin/\end stripper below dump its rows and columns
      * into a confusing wall of numbers (e.g. a 2x2 "x+1 & 2 \\ 3 & y-1" turning into unreadable
-     * "x+1 2 3 y-1" with no separators). */
+     * "x+1 2 3 y-1" with no separators). Also optionally swallows a surrounding `\left X ... \right Y`
+     * sizing wrapper (X/Y being the delimiter the author chose, e.g. `\left[`...`\right]` or
+     * `\left(`...`\right)`) -- this is the normal way to put brackets around a bare `array`
+     * environment (which otherwise has no bracket of its own), and consuming it here means the
+     * renderer below can pick the matching bracket glyph itself instead of leaving the literal
+     * wrapper text behind (which would otherwise leak as "left[" / "right]" once backslashes are
+     * stripped) or drawing a redundant second pair of brackets around its own default one. */
     private val matrixEnvRegex = Regex(
-        """\\begin\{(pmatrix|bmatrix|vmatrix|Vmatrix|Bmatrix|matrix|array)\}(?:\{[^}]*\})?(.*?)\\end\{\1\}""",
+        """(?:\\left\s*([\[(|])\s*)?\\begin\{(pmatrix|bmatrix|vmatrix|Vmatrix|Bmatrix|matrix|array)\}(?:\{[^}]*\})?(.*?)\\end\{\2\}(?:\s*\\right\s*([\])|]))?""",
         RegexOption.DOT_MATCHES_ALL
     )
 
@@ -165,12 +171,27 @@ internal object GuruMathAndMarkdown {
         var guard = 0
         while (guard++ < 8) {
             val m = matrixEnvRegex.find(s) ?: break
-            val env = m.groupValues[1]
-            val rows = m.groupValues[2].split("\\\\")
+            val leftDelim = m.groupValues[1]
+            val env = m.groupValues[2]
+            val body = m.groupValues[3]
+            // A bare `array` environment has no bracket of its own in real LaTeX -- it always
+            // relies on an explicit \left[ / \left( / \left| wrapper to say which bracket style
+            // to draw, so use that delimiter to pick the matching bracket glyphs below. Every
+            // other environment (pmatrix, bmatrix, vmatrix, ...) already implies its own bracket
+            // from the env name, so a \left/\right wrapper around one of those is redundant LaTeX
+            // and is simply consumed/discarded here instead of drawing a second pair of brackets.
+            val effectiveEnv = if (env == "array" && leftDelim.isNotEmpty()) {
+                when (leftDelim) {
+                    "(" -> "pmatrix"
+                    "|" -> "vmatrix"
+                    else -> "array" // "[" (or anything else) keeps the default square brackets
+                }
+            } else env
+            val rows = body.split("\\\\")
                 .map { row -> row.split("&").map { cell -> formatMathExpression(cell).trim() } }
                 .filter { row -> row.any { it.isNotBlank() } }
             val rendered = if (rows.isEmpty()) {
-                val (open, close) = matrixRowBrackets(env, 0, 1)
+                val (open, close) = matrixRowBrackets(effectiveEnv, 0, 1)
                 "$open$close"
             } else {
                 val colCount = rows.maxOf { it.size }
@@ -186,7 +207,7 @@ internal object GuruMathAndMarkdown {
                 val pad = '\u2007'
                 val gap = "$pad$pad"
                 val lines = rows.mapIndexed { ri, row ->
-                    val (open, close) = matrixRowBrackets(env, ri, rows.size)
+                    val (open, close) = matrixRowBrackets(effectiveEnv, ri, rows.size)
                     val padded = (0 until colCount).joinToString(gap) { ci ->
                         (row.getOrNull(ci) ?: "").padStart(colWidths[ci], pad)
                     }
@@ -248,7 +269,6 @@ internal object GuruMathAndMarkdown {
         "\\notin" to "∉",
         "\\forall" to "∀",
         "\\exists" to "∃",
-        "\\in" to "∈",
         "\\cup" to "∪",
         "\\cap" to "∩",
         "\\neg" to "¬",
@@ -264,7 +284,6 @@ internal object GuruMathAndMarkdown {
         "\\cong" to "≅",
         "\\infty" to "∞",
         "\\times" to "×",
-        "\\cdot" to "·",
         "\\bullet" to "•",
         "\\star" to "⋆",
         "\\circ" to "°",
@@ -293,12 +312,20 @@ internal object GuruMathAndMarkdown {
         "\\prod" to "∏",
         "\\sum" to "∑",
         "\\int" to "∫",
+        // \in, \cdot placed AFTER \infty/\int/\cdots: those longer commands must get first
+        // chance to match (e.g. \infty, \int, \cdots) before their shorter prefix siblings
+        // (\in, \cdot) run — otherwise the shorter command's own no-corruption guard below
+        // would also have to block every time it's immediately followed by a letter (the
+        // normal case when it's glued to the next variable/vector, e.g. "\vec{a}\cdot\vec{b}"),
+        // which used to leave literal "cdot"/"in" text behind instead of "·"/"∈".
+        "\\in" to "∈",
         // Dots & punctuation
         "\\cdots" to "⋯",
         "\\ldots" to "…",
         "\\vdots" to "⋮",
         "\\ddots" to "⋱",
         "\\dots" to "…",
+        "\\cdot" to "·",
         "\\quad" to "  ",
         "\\qquad" to "    ",
         // Greek uppercase
@@ -501,10 +528,25 @@ internal object GuruMathAndMarkdown {
         var s = raw.trim()
         if (s.isEmpty()) return ""
 
-        // Matrices/arrays need their row/column structure preserved as readable brackets —
+        // Matrices/arrays need their row/column structure preserved as readable brackets --
         // handle them before the generic environment stripper below, which would otherwise
-        // delete \begin/\end and leave every number run together with no separators.
+        // delete \begin/\end and leave every number run together with no separators. This must
+        // run BEFORE the blanket \left/\right strip just below: matrixEnvRegex itself consumes a
+        // surrounding \left X ... \right Y wrapper (picking the matching bracket glyph), and
+        // running the blanket strip first would remove \left/\right before that regex ever sees
+        // them, leaving a stray bare delimiter character that ends up doubled with the grid's own
+        // default bracket.
         s = replaceMatrixEnvironments(s)
+
+        // `\left` / `\right` are pure LaTeX sizing modifiers with no symbol of their own (e.g.
+        // `\left[ ... \right]`, `\left( ... \right)` around a non-matrix expression). Strip any
+        // remaining bare command here, keeping whatever delimiter character follows it, so it
+        // never falls through to the generic "drop any unknown \command" cleanup below and leaks
+        // as literal glued text like "left[" / "right)" in the rendered output -- the same bug
+        // class the \cdot/\in ordering fix addresses above. The negative lookahead keeps
+        // `\leftarrow`/`\leftrightarrow`/`\rightarrow` untouched so the symbol-replacement pass
+        // further down still handles those normally.
+        s = s.replace(Regex("""\\left(?![A-Za-z])"""), "").replace(Regex("""\\right(?![A-Za-z])"""), "")
 
         // Strip enclosing environments like \begin{aligned}...\end{aligned}
         s = s.replace(Regex("""\\begin\{[^}]*\}"""), "")
@@ -645,10 +687,18 @@ internal object GuruMathAndMarkdown {
             .replace("^{\\degree}", "°")
             .replace("^\\degree", "°")
 
-        // Replace LaTeX symbol commands on word boundaries (avoid corrupting longer words)
+        // Replace LaTeX symbol commands. `latexSymbols` is carefully ORDERED so that every
+        // command which is a letter-prefix of a longer one (e.g. \cdot vs \cdots, \in vs
+        // \infty/\int, \le vs \leq/\leftarrow) is placed strictly AFTER that longer sibling —
+        // the longer command always gets first chance to match and consume its full text.
+        // Because of that, we must NOT also require "not followed by a letter" here: real
+        // LaTeX is frequently glued directly to the next symbol with no space at all (e.g.
+        // "\vec{a}\cdot\vec{c}", which after accent conversion looks like "a⃗\cdotc⃗") — a
+        // letter-boundary guard would wrongly skip \cdot there and leave the literal word
+        // "cdot" behind instead of "·". The ordering above is what keeps this safe.
         for ((cmd, uni) in latexSymbols) {
             val escaped = Regex.escape(cmd)
-            s = s.replace(Regex("$escaped(?![A-Za-z])"), uni)
+            s = s.replace(Regex(escaped), uni)
         }
 
         // Convert superscripts ^{...} and ^x
@@ -1306,6 +1356,9 @@ internal object GuruMathAndMarkdown {
 
     private fun formatLooseLatexOutsideCode(text: String): String {
         var s = convertInlineMathInText(text)
+        // Same \left/\right sizing-modifier strip as in formatMathExpression above -- otherwise
+        // an inline expression like \left(x+1\right)^2 would leak the literal words "left(" / "right)".
+        s = s.replace(Regex("""\\left(?![A-Za-z])"""), "").replace(Regex("""\\right(?![A-Za-z])"""), "")
         // \underbrace{X}_{Y} / \overbrace{X}^{Y} → X (Y): keep the label, never the command name.
         val braceWrapCmd = Regex("""\\(?:underbrace|overbrace)\s*\{""")
         var braceGuard = 0
@@ -1348,9 +1401,12 @@ internal object GuruMathAndMarkdown {
             val rep = if (inner.length == 1) "√$inner" else "√($inner)"
             s = s.substring(0, m.range.first) + rep + s.substring(grp.second)
         }
+        // See the ordering note on the other latexSymbols pass above: the map is ordered
+        // longest-prefix-first, so no letter-boundary guard is needed (and one would wrongly
+        // skip e.g. backslash-cdot when it is glued directly to the next symbol with no space).
         for ((cmd, uni) in latexSymbols) {
             if (s.contains(cmd)) {
-                s = s.replace(Regex(Regex.escape(cmd) + "(?![A-Za-z])"), uni)
+                s = s.replace(Regex(Regex.escape(cmd)), uni)
             }
         }
         // Never leak \underbrace / \overbrace construct names as literal text.

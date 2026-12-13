@@ -72,6 +72,75 @@ class GuruMarkdownRendererTest {
     }
 
     @Test
+    fun dotProductOfVectorsNeverLeaksLiteralCdotOrInText() {
+        // Exact bug report: \vec{a} \cdot \vec{b} with the command glued directly to the next
+        // vector command (no space) must render the real middle-dot symbol, never the bare word
+        // "cdot" fused onto the adjacent letter (e.g. "acdotb").
+        val glued = GuruMathAndMarkdown.formatMathExpression("\\vec{a}\\cdot\\vec{b}")
+        assertFalse("Must not leak the literal word cdot:\n$glued", glued.contains("cdot", ignoreCase = true))
+        assertTrue("Expected a middle-dot between the two vectors:\n$glued", glued.contains("\u00B7"))
+
+        val spaced = GuruMathAndMarkdown.formatMathExpression("\\vec{a} \\cdot \\vec{b} = 0")
+        assertFalse(spaced.contains("cdot", ignoreCase = true))
+        assertTrue(spaced.contains("\u00B7"))
+
+        // \in glued to a following letter (e.g. \in\mathbb{R}) must render ∈, never leak "in".
+        val setMembership = GuruMathAndMarkdown.formatMathExpression("x\\in\\mathbb{R}")
+        assertTrue(setMembership.contains("\u2208"))
+
+        // \infty / \int / \cdots must still work normally (the longer siblings sit right before
+        // \in/\cdot in the symbol map) and never get corrupted into a bare prefix.
+        assertTrue(GuruMathAndMarkdown.formatMathExpression("x \\to \\infty").contains("\u221E"))
+        assertTrue(GuruMathAndMarkdown.formatMathExpression("\\int_0^1 x dx").contains("\u222B"))
+        assertTrue(GuruMathAndMarkdown.formatMathExpression("1, 2, \\cdots, n").contains("\u22EF"))
+    }
+
+    @Test
+    fun matrixWrappedInLeftRightDelimitersRendersAsARealGridWithNoLeakedText() {
+        // A bare `array` environment relies on \left[ ... \right] (or \left( / \left|) for its
+        // bracket -- this must become one real stacked grid, never leak the literal words
+        // "left[" / "right]" once backslashes are generically stripped elsewhere.
+        val bracket = GuruMathAndMarkdown.formatMathExpression(
+            "\\left[\\begin{array}{cc}a & b \\\\ c & d\\end{array}\\right]"
+        )
+        assertFalse(bracket.contains("left", ignoreCase = true))
+        assertFalse(bracket.contains("right", ignoreCase = true))
+        assertTrue(bracket.lines().filter { it.isNotBlank() }.size >= 2)
+        listOf("a", "b", "c", "d").forEach { assertTrue(bracket.contains(it)) }
+
+        // \left( / \right) around the same array must pick round (pmatrix-style) brackets.
+        val round = GuruMathAndMarkdown.formatMathExpression(
+            "\\left(\\begin{array}{cc}a & b \\\\ c & d\\end{array}\\right)"
+        )
+        assertFalse(round.contains("left", ignoreCase = true))
+        assertFalse(round.contains("right", ignoreCase = true))
+        assertTrue(round.contains("\u239B") || round.contains("("))
+
+        // A \left(...\right) wrapper placed redundantly around an already-bracketed pmatrix must
+        // not draw a second, doubled pair of brackets or leak "left(" / "right)".
+        val redundant = GuruMathAndMarkdown.formatMathExpression(
+            "\\left(\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}\\right)"
+        )
+        assertFalse(redundant.contains("left", ignoreCase = true))
+        assertFalse(redundant.contains("right", ignoreCase = true))
+
+        // A determinant (vmatrix) using \left| ... \right| around a bare array.
+        val det = GuruMathAndMarkdown.formatMathExpression(
+            "\\left|\\begin{array}{cc}a & b \\\\ c & d\\end{array}\\right|"
+        )
+        assertFalse(det.contains("left", ignoreCase = true))
+        assertFalse(det.contains("right", ignoreCase = true))
+        assertTrue(det.contains("|"))
+
+        // A standalone \left(x+1\right)^2 with no matrix at all must still just become (x+1)²,
+        // never leak "left(" / "right)".
+        val inline = GuruMathAndMarkdown.formatMathExpression("\\left(x+1\\right)^2")
+        assertFalse(inline.contains("left", ignoreCase = true))
+        assertFalse(inline.contains("right", ignoreCase = true))
+        assertTrue(inline.contains("(x+1)"))
+    }
+
+    @Test
     fun extractsStackedFractionForQuadraticFormula() {
         val stacked = GuruMathAndMarkdown.tryExtractStackedFraction(
             "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"

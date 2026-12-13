@@ -3287,17 +3287,33 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         loadChaptersForCurrentSelection()
     }
 
+    /** Case/whitespace-insensitive key used only to decide whether two chapter names from
+     * different AI attempts refer to the same chapter, so the merge step below never shows the
+     * same chapter twice just because one attempt phrased/punctuated it slightly differently. */
+    private fun chapterDedupeKey(name: String): String =
+        name.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+
     private fun loadChaptersForCurrentSelection() {
         val subject = testSelectedSubject
         val category = testSelectedCategory
         testChapterError = ""
 
         val cacheKey = chapterCacheKey(subject, category)
-        val cached = chapterCache[cacheKey]
-        if (cached != null) {
+        val sessionCached = chapterCache[cacheKey]
+        if (sessionCached != null) {
             // Already fetched this subject/section's list earlier this session — open instantly,
             // no re-fetch, no loading spinner flash.
-            testChapterOptions = cached
+            testChapterOptions = sessionCached
+            testChapterLoading = false
+            return
+        }
+        val diskCached = GuruChapterListMemory.cached(appCtx, cacheKey)
+        if (diskCached != null) {
+            // A COMPLETE list was already learned and saved on a previous visit (any earlier app
+            // session) for this exact board/class/subject/section this academic year — reuse it
+            // forever instead of ever re-asking the AI and risking a partial re-fetch.
+            chapterCache[cacheKey] = diskCached
+            testChapterOptions = diskCached
             testChapterLoading = false
             return
         }
@@ -3308,38 +3324,60 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val isGrammar = category == "grammar"
             val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
             val uploadedSyllabus = GuruUploadedSyllabus.forKey(appCtx, subject)?.extractedText.orEmpty()
-            val prompt = if (isGrammar) {
-                GuruTestPrompts.buildGrammarTopicListPrompt(subject, studentBoard(), studentClassLevel())
-            } else {
-                GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), knownSyllabus, uploadedSyllabus)
-            }
-            var result = requestTestJson(prompt, AiTaskKind.CHAT)
-            var chapters = if (result.isSuccess) GuruTestJsonParser.parseStringArray(result.getOrDefault("")) else null
 
-            // A real full-year textbook chapter list is almost never just 2-3 entries — if the
-            // model returned a suspiciously short list, it most likely under-recalled the full
-            // syllabus (sometimes because a too-short/partial web-search excerpt nudged it to only
-            // list what that excerpt happened to mention). Retry once, pure-knowledge, no excerpt,
-            // and keep whichever attempt came back longer — this is the actual fix for chapters
-            // loading fully sometimes and only partially other times.
-            if (!isGrammar && knownSyllabus.isNotBlank() && (chapters?.size ?: 0) in 1..3) {
-                val retryPrompt = GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), "", uploadedSyllabus)
-                val retryResult = requestTestJson(retryPrompt, AiTaskKind.CHAT)
-                val retryChapters = if (retryResult.isSuccess) GuruTestJsonParser.parseStringArray(retryResult.getOrDefault("")) else null
-                if ((retryChapters?.size ?: 0) > (chapters?.size ?: 0)) {
-                    chapters = retryChapters
-                    result = retryResult
+            // A single AI call recalling a full 8-20 chapter textbook table of contents is
+            // genuinely non-deterministic — one attempt might fully remember it, the next might
+            // only surface 50-80% of it. Instead of trusting any ONE attempt, fetch up to 3 times
+            // and keep the UNION of every chapter name any attempt recalled (de-duplicated), only
+            // stopping early once an attempt adds nothing new — i.e. the list has converged and is
+            // very likely complete. This is the actual fix for "sometimes 50%/75%/80%, never
+            // consistently complete on one attempt".
+            var lastResult: Result<String>? = null
+            var anySuccess = false
+            val merged = LinkedHashMap<String, String>() // dedupe key -> original display text
+            val maxAttempts = if (isGrammar) 1 else 3
+            for (attempt in 0 until maxAttempts) {
+                // Keep the web-search excerpt only on the very first attempt — later attempts go
+                // in "pure knowledge" mode so a short/partial excerpt can't anchor every retry to
+                // the same incomplete subset.
+                val prompt = if (isGrammar) {
+                    GuruTestPrompts.buildGrammarTopicListPrompt(subject, studentBoard(), studentClassLevel())
+                } else {
+                    val excerpt = if (attempt == 0) knownSyllabus else ""
+                    GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), excerpt, uploadedSyllabus)
                 }
+                val result = requestTestJson(prompt, AiTaskKind.CHAT)
+                lastResult = result
+                val attemptChapters = if (result.isSuccess) GuruTestJsonParser.parseStringArray(result.getOrDefault("")) else null
+                if (attemptChapters.isNullOrEmpty()) {
+                    if (anySuccess) break // a later failed/empty call shouldn't discard earlier progress
+                    continue
+                }
+                anySuccess = true
+                var newCount = 0
+                for (name in attemptChapters) {
+                    val key = chapterDedupeKey(name)
+                    if (key.isNotEmpty() && merged.putIfAbsent(key, name) == null) newCount++
+                }
+                // Converged: this attempt confirmed the list but found nothing new — further
+                // attempts are very unlikely to help, so stop spending extra AI calls.
+                if (newCount == 0 && merged.isNotEmpty()) break
             }
+            val chapters = merged.values.toList().ifEmpty { null }
 
             testChapterLoading = false
             if (chapters != null) {
                 testChapterOptions = chapters
                 chapterCache[cacheKey] = chapters
-            } else if (result.isSuccess) {
+                // Save as this subject/section's trusted complete list for the rest of the
+                // academic year — "make AI learn and save these chapters when all chapters load".
+                if (!isGrammar) {
+                    withContext(Dispatchers.IO) { GuruChapterListMemory.save(appCtx, cacheKey, chapters) }
+                }
+            } else if (lastResult?.isSuccess == true) {
                 testChapterError = "Couldn't read the list — type the chapter/topic name below instead."
             } else {
-                testChapterError = result.exceptionOrNull()?.message
+                testChapterError = lastResult?.exceptionOrNull()?.message
                     ?: "Couldn't load the list — type the chapter/topic name below instead."
             }
         }
