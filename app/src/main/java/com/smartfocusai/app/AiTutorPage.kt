@@ -3941,6 +3941,7 @@ fun AiTutorPage(
                                         isLoading = vm.loading,
                                         isDriveConnected = vm.isGoogleDriveConnected,
                                         onCopy = {
+                                            Toast.makeText(context, "DEBUG: Copy tapped", Toast.LENGTH_SHORT).show()
                                             val cleanCopy = GuruMathAndMarkdown.toCleanPlainText(message.text)
                                             copySensitiveTextToClipboard(context, "AI Response", cleanCopy, showToast = false)
                                             Toast.makeText(context, "Copied clean answer", Toast.LENGTH_SHORT).show()
@@ -4007,16 +4008,24 @@ fun AiTutorPage(
                                         },
                                         onUploadFileToDrive = uploadFileToDriveAction,
                                         onUploadRemoteImageToDrive = uploadRemoteImageToDriveAction,
-                                        onRegenerate = { vm.regenerateLastResponse(currentChat) },
+                                        onRegenerate = {
+                                            Toast.makeText(context, "DEBUG: Regenerate tapped", Toast.LENGTH_SHORT).show()
+                                            vm.regenerateLastResponse(currentChat)
+                                        },
                                         onQuickFollowUp = { followUp -> vm.quickSendFollowUp(followUp) },
                                         isSpeaking = speakingMessageKey == "${currentChat.id}_$index",
-                                        onToggleSpeak = { toggleSpeakMessage("${currentChat.id}_$index", message.text) },
+                                        onToggleSpeak = {
+                                            Toast.makeText(context, "DEBUG: Speak tapped", Toast.LENGTH_SHORT).show()
+                                            toggleSpeakMessage("${currentChat.id}_$index", message.text)
+                                        },
                                         onOpenStudyDeck = {
+                                            Toast.makeText(context, "DEBUG: Cards tapped", Toast.LENGTH_SHORT).show()
                                             val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
                                                 ?.takeIf { it.isUser }?.text?.take(60)
                                                 ?: currentChat.title
                                             studyDeckStartTab = null
                                             studyDeckSource = hint to message.text
+                                            Toast.makeText(context, "DEBUG: studyDeckSource SET", Toast.LENGTH_SHORT).show()
                                         },
                                         onReportContent = {
                                             messageToFlag = Triple(currentChat.id, index, message)
