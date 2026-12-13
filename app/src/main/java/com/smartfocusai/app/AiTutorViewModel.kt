@@ -3377,6 +3377,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testGenerationTarget = targetCount
         testStep = "taking"
         viewModelScope.launch {
+            // Bug fix: wrap the whole chunked-generation flow so an unexpected exception (disk
+            // I/O, a parser edge case) can't crash the app and leave testGenerating stuck true
+            // forever with the student staring at an endless "Generating…" spinner.
+            try {
             // Make sure the real current-year syllabus/marking scheme/paper structure is known
             // before generating — guarantees exam-accurate questions even on a student's very
             // first test for this subject (later tests reuse the cached memory instantly).
@@ -3454,6 +3458,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             )
             currentTestPaper = paper
             withContext(Dispatchers.IO) { GuruTestStorage.savePaper(appCtx, paper) }
+            } catch (e: Exception) {
+                testGenerating = false
+                testGenerationError = redactForDisplay(e.message ?: "Could not generate the test. Try again.")
+                if (currentTestPaper == null) testStep = "count"
+            }
         }
     }
 
@@ -3468,6 +3477,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         testGrading = true
         testGradingError = ""
         viewModelScope.launch {
+            // Bug fix: grading/saving used to run with no top-level error handling, so any
+            // unexpected exception (e.g. a disk I/O failure while saving the attempt) crashed the
+            // whole app with the student's answers unsaved and the "Grading…" button stuck forever
+            // on screen for anyone who didn't crash. Now any failure here degrades gracefully: the
+            // student sees an error banner and can retry Submit instead of losing their session.
+            try {
             val results = if (type == GuruTestType.MCQ) {
                 paper.questions.map { q ->
                     val chosenRaw = testUserAnswers[q.id]
@@ -3551,6 +3566,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             currentTestAttempt = attempt
             testGrading = false
             testStep = "outcome"
+            } catch (e: Exception) {
+                testGrading = false
+                testGradingError = redactForDisplay(e.message ?: "Could not grade this test.")
+                setErrorNotice("Couldn't submit your test: $testGradingError. Please try Submit again.")
+            }
         }
     }
 
