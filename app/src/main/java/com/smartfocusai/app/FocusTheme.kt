@@ -93,46 +93,47 @@ internal object FocusPalette {
     var isDarkMode by mutableStateOf(false)
 
     // Reactive daylight / night botanical surface hierarchy
-    val Bg: Color get() = if (isDarkMode) Color(0xFF0B1614) else Color(0xFFF2F5F1)
-    val BgElevated: Color get() = if (isDarkMode) Color(0xFF132420) else Color(0xFFFFFFFF)
-    val Surface: Color get() = if (isDarkMode) Color(0xFF172C27) else Color(0xFFE7EFE8)
-    val Card: Color get() = if (isDarkMode) Color(0xFF12231F) else Color(0xFFFFFFFF)
-    val CardSoft: Color get() = if (isDarkMode) Color(0xFF1D352F) else Color(0xFFDFEAE0)
-    val Border: Color get() = if (isDarkMode) Color(0xFF28453E) else Color(0xFFD1DFD3)
-    val BorderStrong: Color get() = if (isDarkMode) Color(0xFF3A5F55) else Color(0xFFB1C4B4)
+    // Night values retuned to the Forest/EmeraldMint/Gold/Lavender palette spec (Dec 2026 UI pass).
+    val Bg: Color get() = if (isDarkMode) Color(0xFF0B1410) else Color(0xFFF2F5F1)
+    val BgElevated: Color get() = if (isDarkMode) Color(0xFF0F1B15) else Color(0xFFFFFFFF)
+    val Surface: Color get() = if (isDarkMode) Color(0xFF182A21) else Color(0xFFE7EFE8)
+    val Card: Color get() = if (isDarkMode) Color(0xFF13221B) else Color(0xFFFFFFFF)
+    val CardSoft: Color get() = if (isDarkMode) Color(0xFF1E352A) else Color(0xFFDFEAE0)
+    val Border: Color get() = if (isDarkMode) Color(0xFF274638) else Color(0xFFD1DFD3)
+    val BorderStrong: Color get() = if (isDarkMode) Color(0xFF2E5245) else Color(0xFFB1C4B4)
 
-    // Forest-obsidian ink & warm marigold highlight helpers
-    val Ink: Color get() = Color(0xFF0F211E)
-    val InkPill: Color get() = Color(0xFF1C3732)
+    // Forest-obsidian ink & warm gold highlight helpers
+    val Ink: Color get() = Color(0xFF070D0A)
+    val InkPill: Color get() = Color(0xFF0F1B15)
     val TooltipBg: Color get() = if (isDarkMode) Color(0xFF2B2A1E) else Color(0xFFFEF6DF)
 
-    // Signature Warm Marigold secondary pop (active dock capsule, Today bar, glow accents)
-    val Marigold: Color get() = if (isDarkMode) Color(0xFFF5C351) else Color(0xFFF2B73F)
-    val MarigoldDeep: Color get() = if (isDarkMode) Color(0xFFE5A92A) else Color(0xFFC98712)
-    val MarigoldWash: Color get() = if (isDarkMode) Color(0xFF2E2716) else Color(0xFFFEF3D6)
+    // Signature Warm Gold secondary pop (active dock capsule, Today bar, glow accents)
+    val Marigold: Color get() = if (isDarkMode) Color(0xFFF7C143) else Color(0xFFF2B73F)
+    val MarigoldDeep: Color get() = if (isDarkMode) Color(0xFFE5AA22) else Color(0xFFC98712)
+    val MarigoldWash: Color get() = if (isDarkMode) Color(0xFF2B2516) else Color(0xFFFEF3D6)
 
-    // Signature Deep Botanical Teal primary brand family
-    val Coral: Color get() = if (isDarkMode) Color(0xFF2FA089) else Color(0xFF1B6B5C)
-    val CoralDeep: Color get() = if (isDarkMode) Color(0xFF1D7463) else Color(0xFF124E43)
-    val CoralMid: Color get() = if (isDarkMode) Color(0xFF47B89B) else Color(0xFF39A28A)
-    val CoralSoft: Color get() = Color(0xFF9AD9C7)
-    val CoralWash: Color get() = if (isDarkMode) Color(0xFF183A33) else Color(0xFFE1F2EC)
+    // Signature Deep Forest EmeraldMint primary brand family
+    val Coral: Color get() = if (isDarkMode) Color(0xFF299D78) else Color(0xFF1B6B5C)
+    val CoralDeep: Color get() = if (isDarkMode) Color(0xFF1E7A5D) else Color(0xFF124E43)
+    val CoralMid: Color get() = if (isDarkMode) Color(0xFF35B88E) else Color(0xFF39A28A)
+    val CoralSoft: Color get() = Color(0xFF5FD3A8)
+    val CoralWash: Color get() = if (isDarkMode) Color(0xFF17382B) else Color(0xFFE1F2EC)
     val CoralMutedText: Color get() = Color(0xFFD4EEE7)
 
     // Distinct, accessible secondary accents tuned for WCAG AA/AAA readability in both light & night modes
     val CyanGlow: Color get() = Coral
     val Cyan: Color get() = if (isDarkMode) Color(0xFF47C7B7) else Color(0xFF0F766E)
-    val CyanDeep: Color get() = if (isDarkMode) Color(0xFF2FA089) else Color(0xFF115E59)
+    val CyanDeep: Color get() = if (isDarkMode) Color(0xFF299D78) else Color(0xFF115E59)
     val Periwinkle: Color get() = if (isDarkMode) Color(0xFF818CF8) else Color(0xFF4F5FD8)
-    val Emerald: Color get() = if (isDarkMode) Color(0xFF3CC29E) else Color(0xFF1B6B5C)
-    val MintGlow: Color get() = Color(0xFF47B89B)
+    val Emerald: Color get() = if (isDarkMode) Color(0xFF5FD3A8) else Color(0xFF1B6B5C)
+    val MintGlow: Color get() = Color(0xFF35B88E)
     val Terracotta: Color get() = if (isDarkMode) Color(0xFFEA8B64) else Color(0xFFD96F43)
     val Olive: Color get() = if (isDarkMode) Color(0xFF7EC864) else Color(0xFF4E8538)
     val Lime: Color get() = Coral
     val LimeDeep: Color get() = CoralDeep
-    val Lavender: Color get() = if (isDarkMode) Color(0xFFA78BFA) else Color(0xFF5E3DC9)
-    val Violet: Color get() = if (isDarkMode) Color(0xFF9C84F7) else Color(0xFF6B4CE6)
-    val VioletLight: Color get() = Color(0xFFA792F7)
+    val Lavender: Color get() = if (isDarkMode) Color(0xFFB8A9E8) else Color(0xFF5E3DC9)
+    val Violet: Color get() = if (isDarkMode) Color(0xFF9B89D9) else Color(0xFF6B4CE6)
+    val VioletLight: Color get() = Color(0xFFB8A9E8)
     val PurpleGlow: Color get() = Violet
     val Indigo: Color get() = if (isDarkMode) Color(0xFF7C8CEB) else Color(0xFF3F51C9)
     val Blue: Color get() = if (isDarkMode) Color(0xFF60A5FA) else Color(0xFF2563C8)
@@ -163,66 +164,66 @@ internal object FocusPalette {
     val DockSurfaceBrush: Brush
         get() = Brush.verticalGradient(
             colors = if (isDarkMode) {
-                listOf(Color(0xFF17312B), Color(0xFF0D1D1A))
+                listOf(Color(0xFF182A21), Color(0xFF0B1410))
             } else {
                 listOf(Color(0xFF142A26), Color(0xFF0E1E1B))
             }
         )
 
-    /** Signature Deep Botanical Teal diagonal hero gradient. */
+    /** Signature Deep Forest EmeraldMint diagonal hero gradient. */
     val BotanicalHeroBrush: Brush
         get() = Brush.linearGradient(
             colors = if (isDarkMode) {
-                listOf(Color(0xFF0F3B33), Color(0xFF17594C), Color(0xFF217565))
+                listOf(Color(0xFF217D60), Color(0xFF164938), Color(0xFF112E24))
             } else {
                 listOf(Color(0xFF114239), Color(0xFF1B6B5C), Color(0xFF288471))
             }
         )
 
-    /** Signature Warm Marigold floating dock / highlight pill gradient. */
+    /** Signature Warm Gold floating dock / highlight pill gradient. */
     val MarigoldPillBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFFF5C351),
-            Color(0xFFECAC2A)
+            Color(0xFFF7C143),
+            Color(0xFFE5AA22)
         )
     )
 
-    /** Primary Deep Botanical Teal pill CTA gradient. */
+    /** Primary Deep Forest EmeraldMint pill CTA gradient. */
     val StartButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF15584B),
-            Color(0xFF25806E)
+            Color(0xFF1A5944),
+            Color(0xFF227257)
         )
     )
 
     /** Solid Forest-Obsidian secondary/pause CTA gradient. */
     val PauseButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF0F211E),
-            Color(0xFF203B36)
+            Color(0xFF0B1410),
+            Color(0xFF182A21)
         )
     )
 
-    /** Studio Plum-Indigo accent pill CTA gradient. */
+    /** Studio Lavender accent pill CTA gradient. */
     val ExtendButtonBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF5D3FD3),
-            Color(0xFF7B5EF0)
+            Color(0xFF7D6BC2),
+            Color(0xFF9B89D9)
         )
     )
 
-    /** Routine primary Botanical Teal CTA pill gradient. */
+    /** Routine primary Forest EmeraldMint CTA pill gradient. */
     val LimeCtaBrush = Brush.horizontalGradient(
         colors = listOf(
-            Color(0xFF15584B),
-            Color(0xFF25806E)
+            Color(0xFF1A5944),
+            Color(0xFF227257)
         )
     )
 
     val HeroGradientIdle: Brush
         get() = Brush.verticalGradient(
             colors = if (isDarkMode) {
-                listOf(Color(0xFF152924), Color(0xFF11211D), Surface)
+                listOf(Color(0xFF173A2D), Color(0xFF11241C), Surface)
             } else {
                 listOf(Color(0xFFFFFFFF), Color(0xFFF0F5F1), Surface)
             }
@@ -231,7 +232,7 @@ internal object FocusPalette {
     val HeroGradientRunning: Brush
         get() = Brush.verticalGradient(
             colors = if (isDarkMode) {
-                listOf(Color(0xFF12362E), Color(0xFF102C26), Surface)
+                listOf(Color(0xFF164938), Color(0xFF112E24), Surface)
             } else {
                 listOf(Color(0xFFE6F4EE), Color(0xFFDCF0E8), Surface)
             }
