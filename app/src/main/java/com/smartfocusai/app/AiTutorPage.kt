@@ -314,81 +314,6 @@ fun AiTutorPage(
         )
     }
 
-    // Local Backup Export / Import (SAF — JSON excludes all API keys & secrets!)
-    val backupExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            val chatsSnapshot = vm.chats.toList()
-            uiScope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val json = SmartFocusLocalBackup.buildBackupJson(
-                            chats = chatsSnapshot,
-                            routineTasks = loadSavedRoutineTasks(context)
-                        )
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(json.toByteArray(Charsets.UTF_8))
-                        } ?: throw Exception("Could not write backup file.")
-                    }
-                }
-                Toast.makeText(
-                    context,
-                    if (res.isSuccess) "Backup exported (${chatsSnapshot.size} chats + routine, no API keys)."
-                    else "Export failed: ${res.exceptionOrNull()?.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-    val backupImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            uiScope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val maxBackupBytes = 16 * 1024 * 1024 // 16 MB guard against accidental video/PDF OOM
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                            val out = java.io.ByteArrayOutputStream()
-                            val buf = ByteArray(8192)
-                            var total = 0
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n == -1) break
-                                total += n
-                                if (total > maxBackupBytes) {
-                                    throw Exception("Backup file too large (max 16 MB). Please select a Smart Focus AI .json backup.")
-                                }
-                                out.write(buf, 0, n)
-                            }
-                            out.toByteArray()
-                        } ?: throw Exception("Could not read backup file.")
-                        val raw = String(bytes, Charsets.UTF_8)
-                        val payload = SmartFocusLocalBackup.parseBackupJson(raw).getOrThrow()
-                        val tasksAdded = mergeRestoredRoutineTasks(context, payload.routineTasks)
-                        payload.chats to tasksAdded
-                    }
-                }
-                if (res.isSuccess) {
-                    val (restoredChats, tasksAdded) = res.getOrThrow()
-                    val chatsAdded = vm.mergeRestoredChats(restoredChats)
-                    Toast.makeText(
-                        context,
-                        "Backup merged: +$chatsAdded chat(s), +$tasksAdded routine task(s).",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        context,
-                        "Import failed: ${res.exceptionOrNull()?.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-    }
-
     val oauthNonce = MainActivity.oauthCallbackNonce
     LaunchedEffect(oauthNonce) {
         if (GoogleCloudConnector.pendingOAuthCallbackUri != null) {
@@ -454,9 +379,6 @@ fun AiTutorPage(
         }
     }
 
-    var showApiKeys by remember { mutableStateOf(false) }
-    var showTavilyKey by remember { mutableStateOf(false) }
-    var expandAllProviders by remember { mutableStateOf(false) }
     var chatToDelete by remember { mutableStateOf<GuruChat?>(null) }
     // In-app AI content Report / Flag dialog target: (chatId, messageIndex, message)
     var messageToFlag by remember { mutableStateOf<Triple<String, Int, GuruChatMessage>?>(null) }
@@ -632,39 +554,10 @@ fun AiTutorPage(
         }
     }
 
-    // Security: the "AI Providers & Keys" settings screen is where a user's raw API key is
-    // typed/shown on screen. Set FLAG_SECURE for the duration this screen is visible so the key
-    // can never be captured by a screenshot, a screen recording, or the OS Recents/App-Switcher
-    // thumbnail, and clear it again the moment the user leaves the screen.
-    DisposableEffect(vm.screen) {
-        val activityWindow = run {
-            var ctx: Context? = context
-            var found: Activity? = null
-            while (ctx != null) {
-                if (ctx is Activity) {
-                    found = ctx
-                    break
-                }
-                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
-            }
-            found?.window
-        }
-        val enteringSettingsScreen = vm.screen == "settings"
-        if (enteringSettingsScreen) {
-            activityWindow?.setFlags(
-                WindowManager.LayoutParams.FLAG_SECURE,
-                WindowManager.LayoutParams.FLAG_SECURE
-            )
-        }
-        onDispose {
-            // Always clear on leaving this composition of the effect: either we set it above and
-            // are now navigating away from "settings", or another screen's own instance of this
-            // same effect will re-apply FLAG_SECURE next if it needs to — never leave it dangling.
-            if (enteringSettingsScreen) {
-                activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-    }
+    // Security: the raw-API-key screen itself (FLAG_SECURE while visible, so a screenshot/screen
+    // recording/Recents thumbnail can never capture a key) now lives in [AiProviderKeysPanel],
+    // which is permanently embedded in the Tools tab instead of a screen reachable from here —
+    // that composable applies its own FLAG_SECURE for as long as it's part of the composition.
 
     LaunchedEffect(
         vm.currentChatId,
@@ -1077,7 +970,7 @@ fun AiTutorPage(
                 AppConsentPrefs.markAiTutorApiGuideSeen(tutorConsentPrefs)
                 aiTutorNoticeSeen = true
                 aiTutorApiGuideSeen = true
-                expandAllProviders = true
+                vm.expandAllProviders = true
                 vm.clearStatusNotice()
                 vm.tavilyStatusMessage = ""
                 vm.screen = "settings"
@@ -1093,7 +986,7 @@ fun AiTutorPage(
             onAddKeyInSettings = {
                 AppConsentPrefs.markAiTutorApiGuideSeen(tutorConsentPrefs)
                 aiTutorApiGuideSeen = true
-                expandAllProviders = true
+                vm.expandAllProviders = true
                 vm.clearStatusNotice()
                 vm.tavilyStatusMessage = ""
                 vm.screen = "settings"
@@ -1347,7 +1240,7 @@ fun AiTutorPage(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(99.dp))
                                                 .clickable {
-                                                    expandAllProviders = false
+                                                    vm.expandAllProviders = false
                                                     vm.clearStatusNotice()
                                                     vm.tavilyStatusMessage = ""
                                                     vm.screen = "settings"
@@ -2144,6 +2037,1054 @@ fun AiTutorPage(
             }
 
             "settings" -> {
+                // The full API-key screen now lives permanently in the Tools tab (see
+                // AiProviderKeysPanel / ToolsHubPage) instead of as its own navigable screen
+                // here -- anything that still requests "settings" (first-launch onboarding,
+                // a few "no key yet" prompts) is redirected straight to the Tools tab.
+                LaunchedEffect(Unit) {
+                    vm.screen = "dashboard"
+                    onExitToToolsHub()
+                }
+            }
+
+            "connectors" -> {
+                GuruConnectorsScreen(
+                    vm = vm,
+                    onOpenSettings = {
+                        vm.tavilyStatusMessage = ""
+                        vm.clearStatusNotice()
+                        vm.screen = "settings"
+                    }
+                )
+            }
+
+            "memory" -> {
+                AiMemoryScreen(accent = accent)
+            }
+
+            "syllabus_manager" -> {
+                // Kept as optional reference material only -- Test generation/marking always
+                // learns the current-year syllabus via its own web search and never reads this.
+                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    GuruSyllabusUploadScreen(
+                        accent = accent,
+                        vm = vm,
+                        title = "Manage your syllabus",
+                        subtitle = "Upload, replace, or remove a subject's syllabus any time -- purely as optional reference material for you; Test generation and marking always use the current-year syllabus fetched automatically via web search.",
+                        showSkip = false,
+                        primaryActionLabel = "Done",
+                        onPrimaryAction = { navigateToDashboard() }
+                    )
+                }
+            }
+
+            else -> {
+                // Active Chat screen
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { navigateToDashboard() }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = FocusPalette.TextPrimary, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+
+                        val hasConnectedApi = availableProviders.isNotEmpty()
+                        val engineLabel = if (hasConnectedApi) {
+                            val isAuto = AiAutoModelRouter.isAutoModelSelection(
+                                activeProvider.id,
+                                vm.savedModels[activeProvider.id]
+                            )
+                            val shortProv = activeProvider.name.substringBefore(" (")
+                            val base = if (isAuto) "$shortProv · Auto" else "$shortProv · API"
+                            // S3: for a user-supplied custom endpoint, always show the resolved
+                            // destination host right in the chat header -- never let the user send
+                            // messages to an endpoint without an always-visible reminder of exactly
+                            // where their key and messages are going.
+                            if (activeProvider.id == "custom" && vm.savedCustomUrl.isNotBlank()) {
+                                val customHost = remember(vm.savedCustomUrl) {
+                                    runCatching { java.net.URI(vm.savedCustomUrl).host }.getOrNull().orEmpty()
+                                }
+                                if (customHost.isNotBlank()) "$base · $customHost" else base
+                            } else {
+                                base
+                            }
+                        } else {
+                            "Add API Key"
+                        }
+                        Box {
+                            Surface(
+                                color = FocusPalette.Card,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hasConnectedApi) FocusPalette.Border else FocusPalette.Amber.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier.clickable {
+                                    if (hasConnectedApi) {
+                                        showProviderMenu = true
+                                    } else {
+                                        vm.expandAllProviders = true
+                                        vm.clearStatusNotice()
+                                        vm.screen = "settings"
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(
+                                                if (hasConnectedApi) accent else FocusPalette.Amber,
+                                                CircleShape
+                                            )
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = engineLabel,
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text("  ▼", color = FocusPalette.TextMuted, fontSize = 9.sp)
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showProviderMenu,
+                                onDismissRequest = { showProviderMenu = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                availableProviders.forEach { provider ->
+                                    val isActiveApi = activeProvider.id == provider.id
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isActiveApi) "${provider.name} ✓" else provider.name,
+                                                color = FocusPalette.TextPrimary,
+                                                fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            vm.selectApiProviderFromChatBar(provider.id)
+                                            showProviderMenu = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+                                DropdownMenuItem(
+                                    text = { Text("+ Connect / Manage API Keys", color = FocusPalette.Coral, fontWeight = FontWeight.SemiBold) },
+                                    onClick = {
+                                        showProviderMenu = false
+                                        vm.expandAllProviders = true
+                                        vm.clearStatusNotice()
+                                        vm.screen = "settings"
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        IconButton(
+                            onClick = {
+                                vm.refreshConnectorState()
+                                vm.clearStatusNotice()
+                                vm.screen = "connectors"
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Extension,
+                                contentDescription = "Connectors",
+                                tint = if (vm.isGoogleDriveConnected) FocusPalette.Emerald else FocusPalette.Cyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(onClick = { vm.createNewChat() }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = "New Chat", tint = FocusPalette.TextPrimary, modifier = Modifier.size(20.dp))
+                        }
+                        var showChatOverflow by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { showChatOverflow = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = FocusPalette.TextSecondary, modifier = Modifier.size(19.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showChatOverflow,
+                                onDismissRequest = { showChatOverflow = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                if (currentChat != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (currentChat.isPinned) "Unpin Chat" else "Pin Chat to Top", color = FocusPalette.TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = FocusPalette.MarigoldDeep, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            vm.togglePinChat(currentChat.id)
+                                            Toast.makeText(context, if (currentChat.isPinned) "Unpinned" else "Pinned to top", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rename & Subject Tag", color = FocusPalette.TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            renameTagTarget = currentChat
+                                        }
+                                    )
+                                    if (currentChat.messages.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Copy Whole Chat", color = FocusPalette.TextPrimary) },
+                                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
+                                            onClick = {
+                                                showChatOverflow = false
+                                                val text = vm.formatWholeChatForCopy(currentChat)
+                                                // S16: copySensitiveTextToClipboard sets
+                                                // ClipDescription.EXTRA_IS_SENSITIVE (suppresses the
+                                                // Android 13+ clipboard-preview overlay) and
+                                                // auto-clears the clip after 60s.
+                                                copySensitiveTextToClipboard(context, "Smart Focus AI Chat", text, showToast = false)
+                                                Toast.makeText(context, "Entire chat copied!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Chat", color = FocusPalette.Rose, fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            chatToDelete = currentChat
+                                        }
+                                    )
+                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("AI & API Settings", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
+                                    onClick = {
+                                        showChatOverflow = false
+                                        vm.expandAllProviders = false
+                                        vm.tavilyStatusMessage = ""
+                                        vm.clearStatusNotice()
+                                        vm.screen = "settings"
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+
+                    val showJumpToBottom by remember {
+                        derivedStateOf {
+                            val info = chatListState.layoutInfo
+                            val total = info.totalItemsCount
+                            val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            total > 3 && lastVis < total - 2
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        LazyColumn(
+                            state = chatListState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)
+                    ) {
+                        if (currentChat == null || currentChat.messages.isEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 36.dp, start = 12.dp, end = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .background(FocusPalette.BotanicalHeroBrush, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Marigold, modifier = Modifier.size(26.dp))
+                                    }
+                                    Text(
+                                        text = "What are we studying today?",
+                                        color = FocusPalette.TextPrimary,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Powered strictly by your API key — Chat answers, AI image generation, photo reading, PDF/DOCX reading & notes export.",
+                                        color = FocusPalette.TextMuted,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    val chatStarters = listOf(
+                                        "Stomata Diagram" to "Generate a labeled diagram of stomata",
+                                        "Math Graph" to "Graph y = x^2 - 4x + 3",
+                                        "Deep Dive Notes" to "Write complete exam-ready study notes on Newton's Laws of Motion with derivations and numericals.",
+                                        "Quick Quiz" to "Give me 5 practice MCQs with step-by-step answers on Quadratic Equations."
+                                    )
+                                    chatStarters.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            pair.forEach { (title, prompt) ->
+                                                Surface(
+                                                    color = FocusPalette.Surface,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    border = BorderStroke(1.dp, FocusPalette.Border),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clickable {
+                                                            vm.messageInput = prompt
+                                                        }
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Text(title, color = FocusPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                                        Text(prompt, color = FocusPalette.TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                currentChat.messages,
+                                key = { index, _ -> "${currentChat.id}_$index" }
+                            ) { index, message ->
+                                if (message.isUser) {
+                                    UserMessageBubble(
+                                        message = message,
+                                        accent = accent,
+                                        enabled = !vm.loading && !vm.readingDocument && !vm.processingImage,
+                                        onEdit = { vm.startEditingMessage(index, message) },
+                                        onImageClick = { clickedPath -> zoomedLocalImagePath = clickedPath }
+                                    )
+                                } else {
+                                    AssistantMessageBubble(
+                                        message = message,
+                                        accent = accent,
+                                        isLastMessage = index == currentChat.messages.lastIndex,
+                                        isLoading = vm.loading,
+                                        isDriveConnected = vm.isGoogleDriveConnected,
+                                        onCopy = {
+                                            Toast.makeText(context, "DEBUG: Copy tapped", Toast.LENGTH_SHORT).show()
+                                            val cleanCopy = GuruMathAndMarkdown.toCleanPlainText(message.text)
+                                            copySensitiveTextToClipboard(context, "AI Response", cleanCopy, showToast = false)
+                                            Toast.makeText(context, "Copied clean answer", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onExportPdf = {
+                                            Toast.makeText(context, "Creating PDF...", Toast.LENGTH_SHORT).show()
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(48).orEmpty()
+                                            vm.attachPdfToMessage(currentChat.id, index, hint) { info ->
+                                                Toast.makeText(context, info, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        onExportSlides = {
+                                            Toast.makeText(context, "Creating Google Slides deck...", Toast.LENGTH_SHORT).show()
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(48).orEmpty()
+                                            vm.attachSlidesToMessage(currentChat.id, index, hint) { info, file, cloudLink ->
+                                                Toast.makeText(context, info, Toast.LENGTH_LONG).show()
+                                                if (!cloudLink.isNullOrBlank()) {
+                                                    openExternalWebUrlSafe(context, cloudLink)
+                                                } else if (file != null) {
+                                                    GuruPdfGenerator.openFileExternally(
+                                                        context,
+                                                        file,
+                                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                                        targetPackage = if (GoogleCloudConnector.isPackageInstalled(context, GoogleCloudConnector.PKG_GOOGLE_SLIDES)) {
+                                                            GoogleCloudConnector.PKG_GOOGLE_SLIDES
+                                                        } else null
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onSendToKeep = {
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(60)
+                                                ?: currentChat.title
+                                            val ok = GoogleCloudConnector.sendNoteToGoogleKeep(context, hint, message.text)
+                                            if (!ok) {
+                                                Toast.makeText(context, "Could not open Google Keep / Notes", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onSaveToDrive = {
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(52)
+                                                ?: currentChat.title
+                                            if (vm.isGoogleDriveConnected) {
+                                                uiScope.launch {
+                                                    Toast.makeText(context, "Saving Google Doc to your 15 GB Drive...", Toast.LENGTH_SHORT).show()
+                                                    val r = withContext(Dispatchers.IO) {
+                                                        GoogleCloudConnector.saveNoteAsGoogleDoc(context, hint, message.text)
+                                                    }
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (r.isSuccess) "Saved to Drive → Smart Focus AI"
+                                                        else "Drive save failed: ${r.exceptionOrNull()?.message}",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            } else {
+                                                vm.refreshConnectorState()
+                                                vm.screen = "connectors"
+                                                Toast.makeText(context, "Connect Google Drive (15 GB) here", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onUploadFileToDrive = uploadFileToDriveAction,
+                                        onUploadRemoteImageToDrive = uploadRemoteImageToDriveAction,
+                                        onRegenerate = {
+                                            Toast.makeText(context, "DEBUG: Regenerate tapped", Toast.LENGTH_SHORT).show()
+                                            vm.regenerateLastResponse(currentChat)
+                                        },
+                                        onQuickFollowUp = { followUp -> vm.quickSendFollowUp(followUp) },
+                                        isSpeaking = speakingMessageKey == "${currentChat.id}_$index",
+                                        onToggleSpeak = {
+                                            Toast.makeText(context, "DEBUG: Speak tapped", Toast.LENGTH_SHORT).show()
+                                            toggleSpeakMessage("${currentChat.id}_$index", message.text)
+                                        },
+                                        onOpenStudyDeck = {
+                                            Toast.makeText(context, "DEBUG: Cards tapped", Toast.LENGTH_SHORT).show()
+                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
+                                                ?.takeIf { it.isUser }?.text?.take(60)
+                                                ?: currentChat.title
+                                            studyDeckStartTab = null
+                                            studyDeckSource = hint to message.text
+                                            Toast.makeText(context, "DEBUG: studyDeckSource SET", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onReportContent = {
+                                            messageToFlag = Triple(currentChat.id, index, message)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (vm.processingImage) {
+                            item { LoadingPill("Optimizing photo...", accent) }
+                        }
+                        if (vm.readingDocument) {
+                            item { LoadingPill("Reading document (auto Vision scan for image PDFs)...", FocusPalette.Pink) }
+                        }
+                        if (isLoadingThisChat && vm.streamingReplyText.isNotBlank()) {
+                            item(key = "live_streaming_preview") {
+                                Surface(
+                                    color = FocusPalette.Card,
+                                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 2.dp,
+                                                color = accent
+                                            )
+                                            Text(
+                                                text = "Streaming live…",
+                                                color = accent,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        GuruMarkdownText(text = vm.streamingReplyText, accent = accent)
+                                    }
+                                }
+                            }
+                        } else if (isLoadingThisChat) {
+                            item { LoadingPill(vm.loadingStage, accent) }
+                        }
+                    }
+
+                        if (showJumpToBottom) {
+                            Surface(
+                                onClick = {
+                                    uiScope.launch {
+                                        val last = (chatListState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                        chatListState.animateScrollToItem(last)
+                                    }
+                                },
+                                color = FocusPalette.Coral,
+                                shape = CircleShape,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 6.dp, bottom = 10.dp)
+                                    .size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Jump to latest message",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (vm.statusMessage.isNotBlank()) {
+                        if (vm.statusIsInfo) {
+                            InfoBanner(
+                                message = vm.statusMessage,
+                                onDismiss = { vm.clearStatusNotice() },
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        } else {
+                            ErrorBanner(
+                                message = vm.statusMessage,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                onDismiss = { vm.clearStatusNotice() }
+                            )
+                        }
+                    }
+
+                    if (vm.editingMessageIndex != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .background(FocusPalette.Card, RoundedCornerShape(12.dp))
+                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Editing message", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { vm.cancelEditing() }) {
+                                Text("Cancel", color = FocusPalette.TextMuted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    val pendingImgs = vm.selectedImagePaths
+                    if (pendingImgs.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .background(FocusPalette.Card, RoundedCornerShape(14.dp))
+                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (pendingImgs.size == 1) {
+                                        "1 HD photo · Tap to Crop/Rotate"
+                                    } else {
+                                        "${pendingImgs.size} HD photos · Tap any to Crop"
+                                    },
+                                    color = FocusPalette.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (pendingImgs.size < MAX_CHAT_ATTACHED_IMAGES) {
+                                    TextButton(
+                                        onClick = {
+                                            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                            FocusSessionStore.markAllowedExternalLaunch()
+                                            photoLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text("+ Add", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { vm.clearPendingImage(deleteIfUnused = true) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(26.dp)
+                                ) {
+                                    Text(
+                                        text = if (pendingImgs.size == 1) "Remove" else "Clear all",
+                                        color = FocusPalette.Rose,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                pendingImgs.forEachIndexed { idx, imgPath ->
+                                    Box(modifier = Modifier.size(64.dp)) {
+                                        AsyncChatThumbnail(
+                                            path = imgPath,
+                                            maxDimPx = 220,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !vm.processingImage && !vm.loading) {
+                                                    cropPendingTarget = idx to imgPath
+                                                }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(2.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.Black.copy(alpha = 0.78f))
+                                                .clickable(enabled = !vm.processingImage && !vm.loading) {
+                                                    cropPendingTarget = idx to imgPath
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Crop,
+                                                contentDescription = "Crop or rotate photo",
+                                                tint = FocusPalette.Emerald,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.78f))
+                                                .clickable { vm.removePendingImageAt(idx, deleteIfUnused = true) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Remove image",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!vm.selectedDocumentName.isNullOrBlank() && !vm.selectedDocumentText.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .background(FocusPalette.Card, RoundedCornerShape(14.dp))
+                                .border(1.dp, FocusPalette.Pink.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = vm.selectedDocumentName.orEmpty(),
+                                color = FocusPalette.TextPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    vm.selectedDocumentName = null
+                                    vm.selectedDocumentText = null
+                                }
+                            ) {
+                                Text("Remove", color = FocusPalette.Rose, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    val hasPrevAiReply = currentChat?.messages?.any { !it.isUser && it.text.isNotBlank() } == true
+                    val canSend = !vm.loading && !vm.readingDocument && !vm.processingImage && (
+                        vm.messageInput.isNotBlank() ||
+                            vm.selectedImagePaths.isNotEmpty() ||
+                            !vm.selectedDocumentText.isNullOrBlank() ||
+                            (vm.createPdfMode && hasPrevAiReply)
+                        )
+
+                    // Study-style chips removed — AUTO_TEACH_INSTRUCTION lets the AI pick the
+                    // teaching style (hint / exam / formulas / steps…) from the question itself.
+
+                    // Quick controls merged into the AI: web search, web photos, diagrams and
+                    // PDF export are always available — the AI decides from the question itself.
+                    // The standalone "Connectors" pill that used to sit right above the chat input
+                    // was removed here per user request (duplicate entry point - Connectors is still
+                    // reachable from the dashboard icon and the chat header icon, both unchanged).
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 2.dp)
+                            .background(FocusPalette.Card, RoundedCornerShape(26.dp))
+                            .border(
+                                1.dp,
+                                if (canSend) accent.copy(alpha = 0.65f) else FocusPalette.Border,
+                                RoundedCornerShape(26.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Box {
+                            IconButton(
+                                onClick = { showAttachmentMenu = true },
+                                enabled = !vm.loading && !vm.readingDocument && !vm.processingImage,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Add attachment", tint = FocusPalette.TextMuted)
+                            }
+
+                            DropdownMenu(
+                                expanded = showAttachmentMenu,
+                                onDismissRequest = { showAttachmentMenu = false },
+                                modifier = Modifier.background(FocusPalette.Surface)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Camera (HD Full-Res)", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = accent) },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        launchFullResCamera()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Photos (Multiple)", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = FocusPalette.Blue) },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                        FocusSessionStore.markAllowedExternalLaunch()
+                                        photoLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Documents (PDF/DOCX/TXT)", color = FocusPalette.TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink) },
+                                    onClick = {
+                                        showAttachmentMenu = false
+                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
+                                        FocusSessionStore.markAllowedExternalLaunch()
+                                        documentLauncher.launch(
+                                            arrayOf(
+                                                "application/pdf",
+                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                "text/plain"
+                                            )
+                                        )
+                                    }
+                                )
+                                // Visual Sketch Notes / Mind Map / One-Shot Video removed from the + menu:
+                                // AI now recognizes those intents from the question text itself.
+                            }
+                        }
+
+                        val inputWordCount = GuruWordLimit.countWords(vm.messageInput)
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (inputWordCount >= 50) {
+                                val countColor = when {
+                                    inputWordCount >= GuruWordLimit.MAX_USER_PROMPT_WORDS -> FocusPalette.Rose
+                                    inputWordCount >= 1_800 -> FocusPalette.Amber
+                                    else -> FocusPalette.TextMuted
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 8.dp, top = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (inputWordCount >= GuruWordLimit.MAX_USER_PROMPT_WORDS) {
+                                            "Max 2,000 words reached"
+                                        } else {
+                                            "Prompt length"
+                                        },
+                                        color = countColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "$inputWordCount / ${GuruWordLimit.MAX_USER_PROMPT_WORDS} words",
+                                        color = countColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = vm.messageInput,
+                                onValueChange = { raw ->
+                                    val trimmed = vm.updateMessageInputClamped(raw)
+                                    if (trimmed) {
+                                        Toast.makeText(
+                                            context,
+                                            "Max 2,000 words allowed in chat input — extra words trimmed.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 21.5.sp),
+                                placeholder = {
+                                    val hint = when {
+                                        vm.createImageMode -> "Study topic, ray diagram, or math equation (≤720p)..."
+                                        vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
+                                        vm.createPdfMode -> "Enter topic for PDF notes..."
+                                        else -> "Ask anything, generate image, attach photo/PDF..."
+                                    }
+                                    Text(hint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
+                                maxLines = 7,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = FocusPalette.TextPrimary,
+                                    unfocusedTextColor = FocusPalette.TextPrimary,
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    cursorColor = FocusPalette.Coral,
+                                    focusedPlaceholderColor = FocusPalette.TextMuted,
+                                    unfocusedPlaceholderColor = FocusPalette.TextMuted
+                                )
+                            )
+                        }
+
+                        Spacer(Modifier.width(2.dp))
+
+                        if (!vm.loading) {
+                            IconButton(
+                                onClick = launchVoiceInput,
+                                enabled = !vm.readingDocument && !vm.processingImage,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = "Voice input",
+                                    tint = FocusPalette.TextMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        if (vm.loading) {
+                            IconButton(
+                                onClick = { vm.stopGenerating() },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Terracotta)),
+                                        CircleShape
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "Stop generating",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { vm.sendMessage() },
+                                enabled = canSend,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(
+                                        when {
+                                            !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
+                                            vm.createImageMode -> Brush.linearGradient(listOf(FocusPalette.Violet, FocusPalette.Cyan))
+                                            vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
+                                            else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
+                                        },
+                                        CircleShape
+                                    )
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The entire "AI Providers & Keys" screen, now embedded directly and permanently inside the Tools
+ * tab (below its feature-card grid) instead of living behind its own separate navigable screen --
+ * there is deliberately no other place in the app that opens a standalone API-key screen anymore.
+ * A handful of legacy call sites still do `vm.screen = "settings"` as a request to go manage keys
+ * (first-launch onboarding, a few "no key yet" prompts); those now simply bounce the user to this
+ * Tools tab instead of opening a page that no longer exists (see the "settings" case in
+ * [AiTutorPage]'s screen switch).
+ */
+@Composable
+private fun AiProviderKeysPanel(
+    vm: AiTutorViewModel,
+    accent: Color,
+    onOpenConnectors: () -> Unit,
+    panelModifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val uiScope = rememberCoroutineScope()
+    val allProviders = vm.allProviders()
+    val availableProviders = vm.availableProviders()
+    var showApiKeys by remember { mutableStateOf(false) }
+    var showTavilyKey by remember { mutableStateOf(false) }
+
+    fun openExternalUrl(url: String) {
+        // S9: isSafeExternalUrl-equivalent gate (isSafeExternalWebUrl in AiProviderClient.kt)
+        // allowlists http/https only, rejects javascript:/intent:/file:/content:/etc, and rejects
+        // loopback/private-network hosts; openExternalWebUrlSafe additionally sets
+        // CATEGORY_BROWSABLE. No ACTION_VIEW on a raw/untrusted URL ever bypasses this.
+        if (!isSafeExternalWebUrl(url)) {
+            vm.setErrorNotice("Blocked unsafe link scheme.")
+            return
+        }
+        openExternalWebUrlSafe(context, url.trim())
+    }
+
+    // Security: the raw API key is typed/shown on screen here. Keep FLAG_SECURE set on the window
+    // for as long as this panel is part of the composition (i.e. the whole time the Tools tab is
+    // open, since this panel is now a permanent fixture of it) so the key can never be captured by
+    // a screenshot, a screen recording, or the OS Recents/App-Switcher thumbnail.
+    DisposableEffect(Unit) {
+        val activityWindow = run {
+            var ctx: Context? = context
+            var found: Activity? = null
+            while (ctx != null) {
+                if (ctx is Activity) {
+                    found = ctx
+                    break
+                }
+                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
+            }
+            found?.window
+        }
+        activityWindow?.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+        onDispose {
+            activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    // Local Backup Export / Import (SAF — JSON excludes all API keys & secrets!)
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val chatsSnapshot = vm.chats.toList()
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = SmartFocusLocalBackup.buildBackupJson(
+                            chats = chatsSnapshot,
+                            routineTasks = loadSavedRoutineTasks(context)
+                        )
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: throw Exception("Could not write backup file.")
+                    }
+                }
+                Toast.makeText(
+                    context,
+                    if (res.isSuccess) "Backup exported (${chatsSnapshot.size} chats + routine, no API keys)."
+                    else "Export failed: ${res.exceptionOrNull()?.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val maxBackupBytes = 16 * 1024 * 1024 // 16 MB guard against accidental video/PDF OOM
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n == -1) break
+                                total += n
+                                if (total > maxBackupBytes) {
+                                    throw Exception("Backup file too large (max 16 MB). Please select a Smart Focus AI .json backup.")
+                                }
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        } ?: throw Exception("Could not read backup file.")
+                        val raw = String(bytes, Charsets.UTF_8)
+                        val payload = SmartFocusLocalBackup.parseBackupJson(raw).getOrThrow()
+                        val tasksAdded = mergeRestoredRoutineTasks(context, payload.routineTasks)
+                        payload.chats to tasksAdded
+                    }
+                }
+                if (res.isSuccess) {
+                    val (restoredChats, tasksAdded) = res.getOrThrow()
+                    val chatsAdded = vm.mergeRestoredChats(restoredChats)
+                    Toast.makeText(
+                        context,
+                        "Backup merged: +$chatsAdded chat(s), +$tasksAdded routine task(s).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Import failed: ${res.exceptionOrNull()?.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
                 var providerToRemove by remember { mutableStateOf<GuruProvider?>(null) }
                 var confirmRemoveTavily by remember { mutableStateOf(false) }
 
@@ -2233,7 +3174,7 @@ fun AiTutorPage(
                 }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = panelModifier,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp)
                 ) {
@@ -2322,8 +3263,8 @@ fun AiTutorPage(
                             .let { if (AiAutoModelRouter.isAutoModelSelection(provider.id, it)) AUTO_MODEL_ID else it }
                         val hasUnsavedDraft = normalizeSecretKey(draftKeyNow) != vm.savedKeys[provider.id].orEmpty() ||
                             (isConnected && normalizedDraftModel != normalizedSavedModel)
-                        var expanded by remember(provider.id, expandAllProviders) {
-                            mutableStateOf(expandAllProviders || (provider.id == "gemini" && availableProviders.isEmpty()))
+                        var expanded by remember(provider.id, vm.expandAllProviders) {
+                            mutableStateOf(vm.expandAllProviders || (provider.id == "gemini" && availableProviders.isEmpty()))
                         }
 
                         Surface(
@@ -3384,7 +4325,7 @@ fun AiTutorPage(
                             Spacer(Modifier.height(8.dp))
                         }
                         Button(
-                            onClick = { finishSettingsAndMaybeExit() },
+                            onClick = { vm.finishSettings() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp),
@@ -3397,7 +4338,7 @@ fun AiTutorPage(
                         OutlinedButton(
                             onClick = {
                                 vm.refreshConnectorState()
-                                vm.screen = "connectors"
+                                onOpenConnectors()
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(13.dp),
@@ -3581,908 +4522,6 @@ fun AiTutorPage(
                         }
                     }
                 }
-            }
-
-            "connectors" -> {
-                GuruConnectorsScreen(
-                    vm = vm,
-                    onOpenSettings = {
-                        vm.tavilyStatusMessage = ""
-                        vm.clearStatusNotice()
-                        vm.screen = "settings"
-                    }
-                )
-            }
-
-            "memory" -> {
-                AiMemoryScreen(accent = accent)
-            }
-
-            "syllabus_manager" -> {
-                // Item 30a: must be changeable/re-uploadable any time, not locked after
-                // onboarding -- this is that permanent entry point.
-                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    GuruSyllabusUploadScreen(
-                        accent = accent,
-                        vm = vm,
-                        title = "Manage your syllabus",
-                        subtitle = "Upload, replace, or remove a subject's syllabus any time -- question generation and marking always follow whatever is uploaded here.",
-                        showSkip = false,
-                        primaryActionLabel = "Done",
-                        onPrimaryAction = { navigateToDashboard() }
-                    )
-                }
-            }
-
-            else -> {
-                // Active Chat screen
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { navigateToDashboard() }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = FocusPalette.TextPrimary, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(Modifier.width(4.dp))
-
-                        val hasConnectedApi = availableProviders.isNotEmpty()
-                        val engineLabel = if (hasConnectedApi) {
-                            val isAuto = AiAutoModelRouter.isAutoModelSelection(
-                                activeProvider.id,
-                                vm.savedModels[activeProvider.id]
-                            )
-                            val shortProv = activeProvider.name.substringBefore(" (")
-                            val base = if (isAuto) "$shortProv · Auto" else "$shortProv · API"
-                            // S3: for a user-supplied custom endpoint, always show the resolved
-                            // destination host right in the chat header -- never let the user send
-                            // messages to an endpoint without an always-visible reminder of exactly
-                            // where their key and messages are going.
-                            if (activeProvider.id == "custom" && vm.savedCustomUrl.isNotBlank()) {
-                                val customHost = remember(vm.savedCustomUrl) {
-                                    runCatching { java.net.URI(vm.savedCustomUrl).host }.getOrNull().orEmpty()
-                                }
-                                if (customHost.isNotBlank()) "$base · $customHost" else base
-                            } else {
-                                base
-                            }
-                        } else {
-                            "Add API Key"
-                        }
-                        Box {
-                            Surface(
-                                color = FocusPalette.Card,
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (hasConnectedApi) FocusPalette.Border else FocusPalette.Amber.copy(alpha = 0.65f)
-                                ),
-                                modifier = Modifier.clickable {
-                                    if (hasConnectedApi) {
-                                        showProviderMenu = true
-                                    } else {
-                                        expandAllProviders = true
-                                        vm.clearStatusNotice()
-                                        vm.screen = "settings"
-                                    }
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .background(
-                                                if (hasConnectedApi) accent else FocusPalette.Amber,
-                                                CircleShape
-                                            )
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = engineLabel,
-                                        color = FocusPalette.TextPrimary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text("  ▼", color = FocusPalette.TextMuted, fontSize = 9.sp)
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showProviderMenu,
-                                onDismissRequest = { showProviderMenu = false },
-                                modifier = Modifier.background(FocusPalette.Surface)
-                            ) {
-                                availableProviders.forEach { provider ->
-                                    val isActiveApi = activeProvider.id == provider.id
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = if (isActiveApi) "${provider.name} ✓" else provider.name,
-                                                color = FocusPalette.TextPrimary,
-                                                fontWeight = if (isActiveApi) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        onClick = {
-                                            vm.selectApiProviderFromChatBar(provider.id)
-                                            showProviderMenu = false
-                                        }
-                                    )
-                                }
-                                HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
-                                DropdownMenuItem(
-                                    text = { Text("+ Connect / Manage API Keys", color = FocusPalette.Coral, fontWeight = FontWeight.SemiBold) },
-                                    onClick = {
-                                        showProviderMenu = false
-                                        expandAllProviders = true
-                                        vm.clearStatusNotice()
-                                        vm.screen = "settings"
-                                    }
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        IconButton(
-                            onClick = {
-                                vm.refreshConnectorState()
-                                vm.clearStatusNotice()
-                                vm.screen = "connectors"
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Extension,
-                                contentDescription = "Connectors",
-                                tint = if (vm.isGoogleDriveConnected) FocusPalette.Emerald else FocusPalette.Cyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(onClick = { vm.createNewChat() }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.Add, contentDescription = "New Chat", tint = FocusPalette.TextPrimary, modifier = Modifier.size(20.dp))
-                        }
-                        var showChatOverflow by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { showChatOverflow = true }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = FocusPalette.TextSecondary, modifier = Modifier.size(19.dp))
-                            }
-                            DropdownMenu(
-                                expanded = showChatOverflow,
-                                onDismissRequest = { showChatOverflow = false },
-                                modifier = Modifier.background(FocusPalette.Surface)
-                            ) {
-                                if (currentChat != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (currentChat.isPinned) "Unpin Chat" else "Pin Chat to Top", color = FocusPalette.TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null, tint = FocusPalette.MarigoldDeep, modifier = Modifier.size(17.dp)) },
-                                        onClick = {
-                                            showChatOverflow = false
-                                            vm.togglePinChat(currentChat.id)
-                                            Toast.makeText(context, if (currentChat.isPinned) "Unpinned" else "Pinned to top", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Rename & Subject Tag", color = FocusPalette.TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
-                                        onClick = {
-                                            showChatOverflow = false
-                                            renameTagTarget = currentChat
-                                        }
-                                    )
-                                    if (currentChat.messages.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = { Text("Copy Whole Chat", color = FocusPalette.TextPrimary) },
-                                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
-                                            onClick = {
-                                                showChatOverflow = false
-                                                val text = vm.formatWholeChatForCopy(currentChat)
-                                                // S16: copySensitiveTextToClipboard sets
-                                                // ClipDescription.EXTRA_IS_SENSITIVE (suppresses the
-                                                // Android 13+ clipboard-preview overlay) and
-                                                // auto-clears the clip after 60s.
-                                                copySensitiveTextToClipboard(context, "Smart Focus AI Chat", text, showToast = false)
-                                                Toast.makeText(context, "Entire chat copied!", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                    }
-                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
-                                    DropdownMenuItem(
-                                        text = { Text("Delete Chat", color = FocusPalette.Rose, fontWeight = FontWeight.SemiBold) },
-                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(17.dp)) },
-                                        onClick = {
-                                            showChatOverflow = false
-                                            chatToDelete = currentChat
-                                        }
-                                    )
-                                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
-                                }
-                                DropdownMenuItem(
-                                    text = { Text("AI & API Settings", color = FocusPalette.TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, tint = FocusPalette.TextSecondary, modifier = Modifier.size(17.dp)) },
-                                    onClick = {
-                                        showChatOverflow = false
-                                        expandAllProviders = false
-                                        vm.tavilyStatusMessage = ""
-                                        vm.clearStatusNotice()
-                                        vm.screen = "settings"
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
-
-                    val showJumpToBottom by remember {
-                        derivedStateOf {
-                            val info = chatListState.layoutInfo
-                            val total = info.totalItemsCount
-                            val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                            total > 3 && lastVis < total - 2
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        LazyColumn(
-                            state = chatListState,
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)
-                    ) {
-                        if (currentChat == null || currentChat.messages.isEmpty()) {
-                            item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 36.dp, start = 12.dp, end = 12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .background(FocusPalette.BotanicalHeroBrush, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Marigold, modifier = Modifier.size(26.dp))
-                                    }
-                                    Text(
-                                        text = "What are we studying today?",
-                                        color = FocusPalette.TextPrimary,
-                                        fontSize = 21.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        text = "Powered strictly by your API key — Chat answers, AI image generation, photo reading, PDF/DOCX reading & notes export.",
-                                        color = FocusPalette.TextMuted,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 20.sp,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    val chatStarters = listOf(
-                                        "Stomata Diagram" to "Generate a labeled diagram of stomata",
-                                        "Math Graph" to "Graph y = x^2 - 4x + 3",
-                                        "Deep Dive Notes" to "Write complete exam-ready study notes on Newton's Laws of Motion with derivations and numericals.",
-                                        "Quick Quiz" to "Give me 5 practice MCQs with step-by-step answers on Quadratic Equations."
-                                    )
-                                    chatStarters.chunked(2).forEach { pair ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            pair.forEach { (title, prompt) ->
-                                                Surface(
-                                                    color = FocusPalette.Surface,
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    border = BorderStroke(1.dp, FocusPalette.Border),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .clickable {
-                                                            vm.messageInput = prompt
-                                                        }
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(12.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                                    ) {
-                                                        Text(title, color = FocusPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                                        Text(prompt, color = FocusPalette.TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            itemsIndexed(
-                                currentChat.messages,
-                                key = { index, _ -> "${currentChat.id}_$index" }
-                            ) { index, message ->
-                                if (message.isUser) {
-                                    UserMessageBubble(
-                                        message = message,
-                                        accent = accent,
-                                        enabled = !vm.loading && !vm.readingDocument && !vm.processingImage,
-                                        onEdit = { vm.startEditingMessage(index, message) },
-                                        onImageClick = { clickedPath -> zoomedLocalImagePath = clickedPath }
-                                    )
-                                } else {
-                                    AssistantMessageBubble(
-                                        message = message,
-                                        accent = accent,
-                                        isLastMessage = index == currentChat.messages.lastIndex,
-                                        isLoading = vm.loading,
-                                        isDriveConnected = vm.isGoogleDriveConnected,
-                                        onCopy = {
-                                            Toast.makeText(context, "DEBUG: Copy tapped", Toast.LENGTH_SHORT).show()
-                                            val cleanCopy = GuruMathAndMarkdown.toCleanPlainText(message.text)
-                                            copySensitiveTextToClipboard(context, "AI Response", cleanCopy, showToast = false)
-                                            Toast.makeText(context, "Copied clean answer", Toast.LENGTH_SHORT).show()
-                                        },
-                                        onExportPdf = {
-                                            Toast.makeText(context, "Creating PDF...", Toast.LENGTH_SHORT).show()
-                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
-                                                ?.takeIf { it.isUser }?.text?.take(48).orEmpty()
-                                            vm.attachPdfToMessage(currentChat.id, index, hint) { info ->
-                                                Toast.makeText(context, info, Toast.LENGTH_LONG).show()
-                                            }
-                                        },
-                                        onExportSlides = {
-                                            Toast.makeText(context, "Creating Google Slides deck...", Toast.LENGTH_SHORT).show()
-                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
-                                                ?.takeIf { it.isUser }?.text?.take(48).orEmpty()
-                                            vm.attachSlidesToMessage(currentChat.id, index, hint) { info, file, cloudLink ->
-                                                Toast.makeText(context, info, Toast.LENGTH_LONG).show()
-                                                if (!cloudLink.isNullOrBlank()) {
-                                                    openExternalWebUrlSafe(context, cloudLink)
-                                                } else if (file != null) {
-                                                    GuruPdfGenerator.openFileExternally(
-                                                        context,
-                                                        file,
-                                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                                        targetPackage = if (GoogleCloudConnector.isPackageInstalled(context, GoogleCloudConnector.PKG_GOOGLE_SLIDES)) {
-                                                            GoogleCloudConnector.PKG_GOOGLE_SLIDES
-                                                        } else null
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onSendToKeep = {
-                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
-                                                ?.takeIf { it.isUser }?.text?.take(60)
-                                                ?: currentChat.title
-                                            val ok = GoogleCloudConnector.sendNoteToGoogleKeep(context, hint, message.text)
-                                            if (!ok) {
-                                                Toast.makeText(context, "Could not open Google Keep / Notes", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        onSaveToDrive = {
-                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
-                                                ?.takeIf { it.isUser }?.text?.take(52)
-                                                ?: currentChat.title
-                                            if (vm.isGoogleDriveConnected) {
-                                                uiScope.launch {
-                                                    Toast.makeText(context, "Saving Google Doc to your 15 GB Drive...", Toast.LENGTH_SHORT).show()
-                                                    val r = withContext(Dispatchers.IO) {
-                                                        GoogleCloudConnector.saveNoteAsGoogleDoc(context, hint, message.text)
-                                                    }
-                                                    Toast.makeText(
-                                                        context,
-                                                        if (r.isSuccess) "Saved to Drive → Smart Focus AI"
-                                                        else "Drive save failed: ${r.exceptionOrNull()?.message}",
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                            } else {
-                                                vm.refreshConnectorState()
-                                                vm.screen = "connectors"
-                                                Toast.makeText(context, "Connect Google Drive (15 GB) here", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        onUploadFileToDrive = uploadFileToDriveAction,
-                                        onUploadRemoteImageToDrive = uploadRemoteImageToDriveAction,
-                                        onRegenerate = {
-                                            Toast.makeText(context, "DEBUG: Regenerate tapped", Toast.LENGTH_SHORT).show()
-                                            vm.regenerateLastResponse(currentChat)
-                                        },
-                                        onQuickFollowUp = { followUp -> vm.quickSendFollowUp(followUp) },
-                                        isSpeaking = speakingMessageKey == "${currentChat.id}_$index",
-                                        onToggleSpeak = {
-                                            Toast.makeText(context, "DEBUG: Speak tapped", Toast.LENGTH_SHORT).show()
-                                            toggleSpeakMessage("${currentChat.id}_$index", message.text)
-                                        },
-                                        onOpenStudyDeck = {
-                                            Toast.makeText(context, "DEBUG: Cards tapped", Toast.LENGTH_SHORT).show()
-                                            val hint = currentChat.messages.getOrNull((index - 1).coerceAtLeast(0))
-                                                ?.takeIf { it.isUser }?.text?.take(60)
-                                                ?: currentChat.title
-                                            studyDeckStartTab = null
-                                            studyDeckSource = hint to message.text
-                                            Toast.makeText(context, "DEBUG: studyDeckSource SET", Toast.LENGTH_SHORT).show()
-                                        },
-                                        onReportContent = {
-                                            messageToFlag = Triple(currentChat.id, index, message)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        if (vm.processingImage) {
-                            item { LoadingPill("Optimizing photo...", accent) }
-                        }
-                        if (vm.readingDocument) {
-                            item { LoadingPill("Reading document (auto Vision scan for image PDFs)...", FocusPalette.Pink) }
-                        }
-                        if (isLoadingThisChat && vm.streamingReplyText.isNotBlank()) {
-                            item(key = "live_streaming_preview") {
-                                Surface(
-                                    color = FocusPalette.Card,
-                                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
-                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(13.dp),
-                                                strokeWidth = 2.dp,
-                                                color = accent
-                                            )
-                                            Text(
-                                                text = "Streaming live…",
-                                                color = accent,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        GuruMarkdownText(text = vm.streamingReplyText, accent = accent)
-                                    }
-                                }
-                            }
-                        } else if (isLoadingThisChat) {
-                            item { LoadingPill(vm.loadingStage, accent) }
-                        }
-                    }
-
-                        if (showJumpToBottom) {
-                            Surface(
-                                onClick = {
-                                    uiScope.launch {
-                                        val last = (chatListState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                        chatListState.animateScrollToItem(last)
-                                    }
-                                },
-                                color = FocusPalette.Coral,
-                                shape = CircleShape,
-                                shadowElevation = 4.dp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(end = 6.dp, bottom = 10.dp)
-                                    .size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Jump to latest message",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (vm.statusMessage.isNotBlank()) {
-                        if (vm.statusIsInfo) {
-                            InfoBanner(
-                                message = vm.statusMessage,
-                                onDismiss = { vm.clearStatusNotice() },
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                        } else {
-                            ErrorBanner(
-                                message = vm.statusMessage,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                onDismiss = { vm.clearStatusNotice() }
-                            )
-                        }
-                    }
-
-                    if (vm.editingMessageIndex != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .background(FocusPalette.Card, RoundedCornerShape(12.dp))
-                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Editing message", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { vm.cancelEditing() }) {
-                                Text("Cancel", color = FocusPalette.TextMuted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-
-                    val pendingImgs = vm.selectedImagePaths
-                    if (pendingImgs.isNotEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .background(FocusPalette.Card, RoundedCornerShape(14.dp))
-                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (pendingImgs.size == 1) {
-                                        "1 HD photo · Tap to Crop/Rotate"
-                                    } else {
-                                        "${pendingImgs.size} HD photos · Tap any to Crop"
-                                    },
-                                    color = FocusPalette.TextPrimary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (pendingImgs.size < MAX_CHAT_ATTACHED_IMAGES) {
-                                    TextButton(
-                                        onClick = {
-                                            MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                            FocusSessionStore.markAllowedExternalLaunch()
-                                            photoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(26.dp)
-                                    ) {
-                                        Text("+ Add", color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = { vm.clearPendingImage(deleteIfUnused = true) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(26.dp)
-                                ) {
-                                    Text(
-                                        text = if (pendingImgs.size == 1) "Remove" else "Clear all",
-                                        color = FocusPalette.Rose,
-                                        fontSize = 11.5.sp
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                pendingImgs.forEachIndexed { idx, imgPath ->
-                                    Box(modifier = Modifier.size(64.dp)) {
-                                        AsyncChatThumbnail(
-                                            path = imgPath,
-                                            maxDimPx = 220,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                                .clickable(enabled = !vm.processingImage && !vm.loading) {
-                                                    cropPendingTarget = idx to imgPath
-                                                }
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(2.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color.Black.copy(alpha = 0.78f))
-                                                .clickable(enabled = !vm.processingImage && !vm.loading) {
-                                                    cropPendingTarget = idx to imgPath
-                                                }
-                                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Crop,
-                                                contentDescription = "Crop or rotate photo",
-                                                tint = FocusPalette.Emerald,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(2.dp)
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.78f))
-                                                .clickable { vm.removePendingImageAt(idx, deleteIfUnused = true) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Remove image",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!vm.selectedDocumentName.isNullOrBlank() && !vm.selectedDocumentText.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .background(FocusPalette.Card, RoundedCornerShape(14.dp))
-                                .border(1.dp, FocusPalette.Pink.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = vm.selectedDocumentName.orEmpty(),
-                                color = FocusPalette.TextPrimary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = {
-                                    vm.selectedDocumentName = null
-                                    vm.selectedDocumentText = null
-                                }
-                            ) {
-                                Text("Remove", color = FocusPalette.Rose, fontSize = 12.sp)
-                            }
-                        }
-                    }
-
-                    val hasPrevAiReply = currentChat?.messages?.any { !it.isUser && it.text.isNotBlank() } == true
-                    val canSend = !vm.loading && !vm.readingDocument && !vm.processingImage && (
-                        vm.messageInput.isNotBlank() ||
-                            vm.selectedImagePaths.isNotEmpty() ||
-                            !vm.selectedDocumentText.isNullOrBlank() ||
-                            (vm.createPdfMode && hasPrevAiReply)
-                        )
-
-                    // Study-style chips removed — AUTO_TEACH_INSTRUCTION lets the AI pick the
-                    // teaching style (hint / exam / formulas / steps…) from the question itself.
-
-                    // Quick controls merged into the AI: web search, web photos, diagrams and
-                    // PDF export are always available — the AI decides from the question itself.
-                    // The standalone "Connectors" pill that used to sit right above the chat input
-                    // was removed here per user request (duplicate entry point - Connectors is still
-                    // reachable from the dashboard icon and the chat header icon, both unchanged).
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 2.dp)
-                            .background(FocusPalette.Card, RoundedCornerShape(26.dp))
-                            .border(
-                                1.dp,
-                                if (canSend) accent.copy(alpha = 0.65f) else FocusPalette.Border,
-                                RoundedCornerShape(26.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Box {
-                            IconButton(
-                                onClick = { showAttachmentMenu = true },
-                                enabled = !vm.loading && !vm.readingDocument && !vm.processingImage,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Add attachment", tint = FocusPalette.TextMuted)
-                            }
-
-                            DropdownMenu(
-                                expanded = showAttachmentMenu,
-                                onDismissRequest = { showAttachmentMenu = false },
-                                modifier = Modifier.background(FocusPalette.Surface)
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Camera (HD Full-Res)", color = FocusPalette.TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = accent) },
-                                    onClick = {
-                                        showAttachmentMenu = false
-                                        launchFullResCamera()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Photos (Multiple)", color = FocusPalette.TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = FocusPalette.Blue) },
-                                    onClick = {
-                                        showAttachmentMenu = false
-                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                        FocusSessionStore.markAllowedExternalLaunch()
-                                        photoLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Documents (PDF/DOCX/TXT)", color = FocusPalette.TextPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = FocusPalette.Pink) },
-                                    onClick = {
-                                        showAttachmentMenu = false
-                                        MainActivity.releaseScreenPinIfActive(forAllowedLaunch = true)
-                                        FocusSessionStore.markAllowedExternalLaunch()
-                                        documentLauncher.launch(
-                                            arrayOf(
-                                                "application/pdf",
-                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                                "text/plain"
-                                            )
-                                        )
-                                    }
-                                )
-                                // Visual Sketch Notes / Mind Map / One-Shot Video removed from the + menu:
-                                // AI now recognizes those intents from the question text itself.
-                            }
-                        }
-
-                        val inputWordCount = GuruWordLimit.countWords(vm.messageInput)
-                        Column(modifier = Modifier.weight(1f)) {
-                            if (inputWordCount >= 50) {
-                                val countColor = when {
-                                    inputWordCount >= GuruWordLimit.MAX_USER_PROMPT_WORDS -> FocusPalette.Rose
-                                    inputWordCount >= 1_800 -> FocusPalette.Amber
-                                    else -> FocusPalette.TextMuted
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 8.dp, top = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (inputWordCount >= GuruWordLimit.MAX_USER_PROMPT_WORDS) {
-                                            "Max 2,000 words reached"
-                                        } else {
-                                            "Prompt length"
-                                        },
-                                        color = countColor,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "$inputWordCount / ${GuruWordLimit.MAX_USER_PROMPT_WORDS} words",
-                                        color = countColor,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = vm.messageInput,
-                                onValueChange = { raw ->
-                                    val trimmed = vm.updateMessageInputClamped(raw)
-                                    if (trimmed) {
-                                        Toast.makeText(
-                                            context,
-                                            "Max 2,000 words allowed in chat input — extra words trimmed.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 21.5.sp),
-                                placeholder = {
-                                    val hint = when {
-                                        vm.createImageMode -> "Study topic, ray diagram, or math equation (≤720p)..."
-                                        vm.createPdfMode && hasPrevAiReply -> "PDF topic (or send for last reply)..."
-                                        vm.createPdfMode -> "Enter topic for PDF notes..."
-                                        else -> "Ask anything, generate image, attach photo/PDF..."
-                                    }
-                                    Text(hint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                maxLines = 7,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = FocusPalette.TextPrimary,
-                                    unfocusedTextColor = FocusPalette.TextPrimary,
-                                    focusedBorderColor = Color.Transparent,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    cursorColor = FocusPalette.Coral,
-                                    focusedPlaceholderColor = FocusPalette.TextMuted,
-                                    unfocusedPlaceholderColor = FocusPalette.TextMuted
-                                )
-                            )
-                        }
-
-                        Spacer(Modifier.width(2.dp))
-
-                        if (!vm.loading) {
-                            IconButton(
-                                onClick = launchVoiceInput,
-                                enabled = !vm.readingDocument && !vm.processingImage,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Mic,
-                                    contentDescription = "Voice input",
-                                    tint = FocusPalette.TextMuted,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-
-                        if (vm.loading) {
-                            IconButton(
-                                onClick = { vm.stopGenerating() },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .background(
-                                        Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Terracotta)),
-                                        CircleShape
-                                    )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Stop generating",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = { vm.sendMessage() },
-                                enabled = canSend,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .background(
-                                        when {
-                                            !canSend -> Brush.linearGradient(listOf(FocusPalette.Border, FocusPalette.Border))
-                                            vm.createImageMode -> Brush.linearGradient(listOf(FocusPalette.Violet, FocusPalette.Cyan))
-                                            vm.createPdfMode -> Brush.linearGradient(listOf(FocusPalette.Rose, FocusPalette.Amber))
-                                            else -> Brush.linearGradient(listOf(accent, FocusPalette.Indigo))
-                                        },
-                                        CircleShape
-                                    )
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -4505,6 +4544,11 @@ fun ToolsHubPage(
         onOpenAiTutorScreen()
     }
 
+    // Note: the header + 3 feature cards are a plain (non-scrolling) Column, and
+    // [AiProviderKeysPanel] below them owns its own internal LazyColumn and scrolls on its own
+    // within the remaining vertical space -- two independently-scrolling lists must never be
+    // nested inside one another in Compose, so this fixed-header-plus-scrolling-body split is the
+    // safe way to put the full key panel "directly below" the cards on the very same screen.
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4526,20 +4570,26 @@ fun ToolsHubPage(
         )
         Spacer(Modifier.height(16.dp))
 
+        // The biggest card on top, full-width and taller than the pair below it -- the other two
+        // remaining cards sit together in a row directly underneath it.
+        TutorFeatureCard(
+            title = "Connectors & Cloud",
+            subtitle = "Google Drive, Tavily & more",
+            icon = Icons.Default.Extension,
+            gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+            borderColor = FocusPalette.Border,
+            iconBg = FocusPalette.Cyan,
+            modifier = Modifier.fillMaxWidth(),
+            cardHeight = 150.dp,
+            onClick = { openScreen("connectors") }
+        )
+
+        Spacer(Modifier.height(10.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TutorFeatureCard(
-                title = "Connectors & Cloud",
-                subtitle = "Google Drive, Tavily & more",
-                icon = Icons.Default.Extension,
-                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
-                borderColor = FocusPalette.Border,
-                iconBg = FocusPalette.Cyan,
-                modifier = Modifier.weight(1f),
-                onClick = { openScreen("connectors") }
-            )
             TutorFeatureCard(
                 title = "My Memory",
                 subtitle = "What the AI remembers about you",
@@ -4550,14 +4600,6 @@ fun ToolsHubPage(
                 modifier = Modifier.weight(1f),
                 onClick = { openScreen("memory") }
             )
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
             TutorFeatureCard(
                 title = "Manage Syllabus",
                 subtitle = "Upload, replace or remove chapters",
@@ -4568,16 +4610,35 @@ fun ToolsHubPage(
                 modifier = Modifier.weight(1f),
                 onClick = { openScreen("syllabus_manager") }
             )
-            TutorFeatureCard(
-                title = "AI Providers & Keys",
-                subtitle = "Add or manage API keys",
-                icon = Icons.Default.Settings,
-                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
-                borderColor = FocusPalette.Border,
-                iconBg = FocusPalette.Indigo,
-                modifier = Modifier.weight(1f),
-                onClick = { openScreen("settings") }
-            )
         }
+
+        Spacer(Modifier.height(22.dp))
+        HorizontalDivider(color = FocusPalette.Border.copy(alpha = 0.5f))
+        Spacer(Modifier.height(14.dp))
+
+        Text(
+            text = "AI Providers & Keys",
+            color = FocusPalette.TextPrimary,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "Add or manage your API keys below -- no separate screen needed anymore",
+            color = FocusPalette.TextMuted,
+            fontSize = 12.5.sp
+        )
+        Spacer(Modifier.height(10.dp))
+
+        // The full former "AI Providers & Keys" screen, now permanently inlined here instead of
+        // behind its own box/screen -- includes the "add a new API key" flow at the very end.
+        AiProviderKeysPanel(
+            vm = vm,
+            accent = FocusPalette.Violet,
+            onOpenConnectors = { openScreen("connectors") },
+            panelModifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        )
     }
 }

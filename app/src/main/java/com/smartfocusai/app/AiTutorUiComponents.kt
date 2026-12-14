@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -690,13 +691,14 @@ internal fun TutorFeatureCard(
     iconBg: Color,
     modifier: Modifier = Modifier,
     isDarkCard: Boolean = false,
+    cardHeight: Dp = 114.dp,
     onClick: () -> Unit
 ) {
     val titleCol = if (isDarkCard) Color.White else FocusPalette.TextPrimary
     val subCol = if (isDarkCard) Color(0xFFD6CEC6) else FocusPalette.TextMuted
     Box(
         modifier = modifier
-            .height(114.dp)
+            .height(cardHeight)
             .clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(colors = gradientColors))
             .border(

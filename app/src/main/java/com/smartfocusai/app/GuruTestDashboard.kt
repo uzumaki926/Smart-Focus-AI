@@ -55,7 +55,6 @@ import java.util.Locale
 internal fun GuruTestFlowScreen(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize()) {
         when (vm.testStep) {
-            "syllabus_gate" -> TestSyllabusGateStep(vm)
             "subject" -> TestSubjectStep(vm)
             "category" -> TestCategoryStep(vm)
             "chapter" -> TestChapterStep(vm)
@@ -96,26 +95,6 @@ private fun PickerRow(label: String, accentColor: Color, onClick: () -> Unit) {
             Spacer(Modifier.size(10.dp))
             Text(label, color = FocusPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
-    }
-}
-
-@Composable
-private fun TestSyllabusGateStep(vm: AiTutorViewModel) {
-    // Item 30a: shown once per Test entry when the student skipped syllabus upload during
-    // onboarding and still hasn't uploaded anything since -- a nag, never a hard block, so
-    // "Continue"/"Skip" both just move on to the normal subject picker either way.
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        GuruSyllabusUploadScreen(
-            accent = FocusPalette.Coral,
-            vm = vm,
-            title = "Upload your syllabus first",
-            subtitle = "Questions and marking will follow your exact uploaded syllabus once you add it here. " +
-                "You can still continue without uploading -- it's optional.",
-            showSkip = true,
-            primaryActionLabel = "Continue to Test",
-            onPrimaryAction = { vm.backToTestFlowStep("subject") },
-            onSkip = { vm.backToTestFlowStep("subject") }
-        )
     }
 }
 

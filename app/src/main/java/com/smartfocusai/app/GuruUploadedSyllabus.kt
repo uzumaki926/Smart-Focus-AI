@@ -6,11 +6,11 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Item 30a: lets a student upload their OWN syllabus (a board subject's PDF/DOCX/TXT, or a
- * competitive exam's syllabus) instead of relying only on an automatic online fetch. Once a
- * syllabus is uploaded for a subject/exam, question generation and marking must follow that
- * exact uploaded document — this store is the single source of truth both the Test/Result
- * generation prompts and the onboarding/Test-gate UI read from.
+ * Lets a student upload their OWN syllabus (a board subject's PDF/DOCX/TXT, or a competitive
+ * exam's syllabus) purely as optional reference material they can view/replace/remove any time
+ * from the "Manage Syllabus" screen. Test/Result generation and marking never read from this
+ * store — they always learn the current-year syllabus, marking scheme and paper pattern via their
+ * own automatic web search instead.
  *
  * Storage mirrors [GuruTestStorage]'s atomic-file pattern so large extracted PDF text never
  * bloats SharedPreferences XML.

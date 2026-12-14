@@ -3115,11 +3115,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     fun startTestFlow() {
         resetTestFlow("test")
         screen = "test_flow"
-        // Item 30a: nag (never hard-block) the student once per Test entry to upload their own
-        // syllabus if they skipped it during onboarding and still haven't uploaded anything since.
-        if (!GuruUploadedSyllabus.hasAnyUpload(appCtx)) {
-            testStep = "syllabus_gate"
-        }
     }
 
     fun startResultFlow() {
@@ -3227,10 +3222,9 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun ensureSyllabusKnowledge(subject: String) {
         val clean = subject.trim()
         if (clean.isBlank()) return
-        // Item 30a: automatic online fetching is now a fallback only — once the student has
-        // uploaded their own syllabus for this subject, that upload is authoritative and the
-        // online web-search fetch is skipped entirely.
-        if (GuruUploadedSyllabus.forKey(appCtx, clean) != null) return
+        // Test generation always learns the current-year syllabus/marking scheme/paper pattern via
+        // web search, refreshed once per academic year — a manually uploaded syllabus document (if
+        // any) is kept purely as separate, optional reference material and never overrides this.
         if (GuruSyllabusMemory.hasFreshKnowledge(appCtx, clean)) return
         if (clean in syllabusFetchInFlight) return
         syllabusFetchInFlight.add(clean)
@@ -3338,7 +3332,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val isGrammar = category == "grammar"
             val knownSyllabus = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
-            val uploadedSyllabus = GuruUploadedSyllabus.forKey(appCtx, subject)?.extractedText.orEmpty()
 
             // A single AI call recalling a full 8-20 chapter textbook table of contents is
             // genuinely non-deterministic — one attempt might fully remember it, the next might
@@ -3359,7 +3352,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     GuruTestPrompts.buildGrammarTopicListPrompt(subject, studentBoard(), studentClassLevel())
                 } else {
                     val excerpt = if (attempt == 0) knownSyllabus else ""
-                    GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), excerpt, uploadedSyllabus)
+                    GuruTestPrompts.buildChapterListPrompt(subject, studentBoard(), studentClassLevel(), excerpt)
                 }
                 val result = requestTestJson(prompt, AiTaskKind.CHAT)
                 lastResult = result
@@ -3446,7 +3439,6 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val medium = studentMedium()
             val syllabusContext = GuruSyllabusMemory.storedSyllabus(appCtx, subject)
             val paperStructureContext = GuruSyllabusMemory.storedPaperStructure(appCtx, subject)
-            val uploadedSyllabusContext = GuruUploadedSyllabus.forKey(appCtx, subject)?.extractedText.orEmpty()
 
             // Large papers are generated in small chunks instead of one giant request — if the
             // active API key hits its rate limit/quota partway through a 50-100 question paper,
@@ -3469,8 +3461,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     medium = medium,
                     avoidRepeatingQuestions = (alreadyAsked + collected.map { it.text }).takeLast(120),
                     syllabusContext = syllabusContext,
-                    paperStructureContext = paperStructureContext,
-                    uploadedSyllabusContext = uploadedSyllabusContext
+                    paperStructureContext = paperStructureContext
                 )
                 val result = requestTestJson(prompt, AiTaskKind.DEEP_REASONING)
                 val chunkQuestions = result.getOrNull()?.let { GuruTestJsonParser.parseGeneratedQuestions(it, type) }
@@ -3566,8 +3557,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                         pairs,
                         studentBoard(),
                         studentClassLevel(),
-                        markingSchemeContext = GuruSyllabusMemory.storedMarkingScheme(appCtx, paper.subject),
-                        uploadedSyllabusContext = GuruUploadedSyllabus.forKey(appCtx, paper.subject)?.extractedText.orEmpty()
+                        markingSchemeContext = GuruSyllabusMemory.storedMarkingScheme(appCtx, paper.subject)
                     )
                     val res = requestTestJson(prompt, AiTaskKind.CHAT)
                     val parsed = res.getOrNull()?.let { GuruTestJsonParser.parseGradingResponse(it, pairs) }
