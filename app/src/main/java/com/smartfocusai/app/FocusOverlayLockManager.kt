@@ -132,6 +132,10 @@ object FocusOverlayLockManager {
 
             try {
                 val root = buildFullScreenOverlayView(appCtx, snapshot, lastBlockedPkgShown)
+                // Security: reject any touch that arrives while another app's window is drawn on
+                // top of/overlapping this overlay (tapjacking) — a malicious SYSTEM_ALERT_WINDOW
+                // app could otherwise intercept or reinterpret a tap meant to dismiss the focus lock.
+                root.filterTouchesWhenObscured = true
                 val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
@@ -263,6 +267,9 @@ object FocusOverlayLockManager {
                     }
                 }
 
+                // Security: same tapjacking defense as the full-screen lock overlay above — drop
+                // any touch that arrives while another app's window overlaps this return pill.
+                pill.filterTouchesWhenObscured = true
                 wm.addView(pill, pillParams)
                 returnPillView = pill
                 returnPillText = pill
@@ -406,9 +413,9 @@ object FocusOverlayLockManager {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 if (isDarkOverlay) {
                     intArrayOf(
-                        Color.parseColor("#0B1614"),
-                        Color.parseColor("#0F1E1B"),
-                        Color.parseColor("#132420")
+                        Color.parseColor("#0B1410"),
+                        Color.parseColor("#0F1B15"),
+                        Color.parseColor("#182A21")
                     )
                 } else {
                     intArrayOf(

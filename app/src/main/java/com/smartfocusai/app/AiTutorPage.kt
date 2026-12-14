@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -609,6 +610,40 @@ fun AiTutorPage(
             handleTestFlowBack()
         } else {
             navigateToDashboard()
+        }
+    }
+
+    // Security: the "AI Providers & Keys" settings screen is where a user's raw API key is
+    // typed/shown on screen. Set FLAG_SECURE for the duration this screen is visible so the key
+    // can never be captured by a screenshot, a screen recording, or the OS Recents/App-Switcher
+    // thumbnail, and clear it again the moment the user leaves the screen.
+    DisposableEffect(vm.screen) {
+        val activityWindow = run {
+            var ctx: Context? = context
+            var found: Activity? = null
+            while (ctx != null) {
+                if (ctx is Activity) {
+                    found = ctx
+                    break
+                }
+                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
+            }
+            found?.window
+        }
+        val enteringSettingsScreen = vm.screen == "settings"
+        if (enteringSettingsScreen) {
+            activityWindow?.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            )
+        }
+        onDispose {
+            // Always clear on leaving this composition of the effect: either we set it above and
+            // are now navigating away from "settings", or another screen's own instance of this
+            // same effect will re-apply FLAG_SECURE next if it needs to — never leave it dangling.
+            if (enteringSettingsScreen) {
+                activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
     }
 

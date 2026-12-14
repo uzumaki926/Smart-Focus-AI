@@ -138,6 +138,54 @@ class AiProviderClientTest {
     }
 
     @Test
+    fun cloudflareAccountIdExtractionResistsHostSmugglingTricks() {
+        // Area 2 fix: crafted strings that try to make the regex "look like" a cloudflare.com
+        // URL while actually routing a real connection somewhere else (userinfo smuggling,
+        // backslash-as-slash tricks, or a lookalike subdomain) must never yield an account ID
+        // that downstream code then trusts as the first-party api.cloudflare.com host.
+        val id = "0123456789abcdef0123456789abcdef"
+
+        // Lookalike domain that merely *ends with* the characters "cloudflare.com" without an
+        // actual subdomain-dot boundary — a raw substring/suffix regex match (the bug this test
+        // guards against) would incorrectly accept this; proper host parsing must reject it.
+        assertEquals(
+            null,
+            extractCloudflareAccountId("https://evilcloudflare.com/client/v4/accounts/$id/ai/v1")
+        )
+
+        // userinfo smuggling: "https://api.cloudflare.com@evil.com/..." — a browser/URI parser
+        // would treat "api.cloudflare.com" as *userinfo* and "evil.com" as the real host, so this
+        // must NOT match as a trusted cloudflare.com URL.
+        assertEquals(
+            null,
+            extractCloudflareAccountId("https://api.cloudflare.com@evil.com/client/v4/accounts/$id/ai/v1")
+        )
+
+        // backslash-as-slash trick some naive parsers normalize differently than a real URI parser.
+        assertEquals(
+            null,
+            extractCloudflareAccountId("https://evil.com\\@api.cloudflare.com/client/v4/accounts/$id/ai/v1")
+        )
+
+        // lookalike subdomain that merely *contains* "cloudflare.com" as a suffix of a longer,
+        // attacker-controlled label (e.g. "notcloudflare.com.evil.com") must not be accepted.
+        assertEquals(
+            null,
+            extractCloudflareAccountId("https://api.cloudflare.com.evil.com/client/v4/accounts/$id/ai/v1")
+        )
+
+        // Defense-in-depth cross-check: even for any string that DID slip past the regex above,
+        // the real security boundary downstream is requestAiProvider() re-deriving the host via
+        // java.net.URI(requestUrl).host and only trusting it when that is exactly
+        // "api.cloudflare.com" — never a string match on the raw URL — so resolveCloudflareWorkersAiUrl
+        // for a non-cloudflare host must resolve to a URL whose real parsed host differs from
+        // "api.cloudflare.com" (which is what forces the downstream SSRF/private-host re-check).
+        val maliciousFullUrl = "https://evil.example.com/client/v4/accounts/$id/ai/v1/chat/completions"
+        val resolved = resolveCloudflareWorkersAiUrl(maliciousFullUrl).getOrThrow()
+        assertFalse(java.net.URI(resolved).host.equals("api.cloudflare.com", ignoreCase = true))
+    }
+
+    @Test
     fun openAiRequestUsesMaxCompletionTokensAndOmitsFixedReasoningTemperature() {
         val msgs = listOf(GuruChatMessage("Solve 2x + 3 = 7", true))
 

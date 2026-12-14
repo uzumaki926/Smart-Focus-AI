@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,7 +28,56 @@ internal object SecurePrefs {
     private const val GCM_TAG_BITS = 128
     private const val ENCRYPTED_PREFIX = "v1:"
     private const val FALLBACK_PREFIX = "p0:"
+    private const val FALLBACK_OBFUSCATED_PREFIX = "p1:"
     private val keyLock = Any()
+
+    /**
+     * Repeating SHA-256-derived keystream for [obfuscateFallback]/[deobfuscateFallback]. This is
+     * a FIXED, build-local value — anyone who can read this source file can trivially re-derive
+     * it — so it provides NO protection against a determined attacker with code access. It exists
+     * only to raise the bar above raw human-readable plaintext for the rare `p0:`/`p1:` fallback
+     * path (which only runs when the real Android Keystore AES-256-GCM path above has already
+     * failed twice), e.g. against a casual raw read of the shared_prefs XML file on a rooted
+     * device. This is explicitly OBFUSCATION, NOT ENCRYPTION — never treat it as a real security
+     * boundary.
+     */
+    private fun fallbackKeystream(lengthBytes: Int): ByteArray {
+        val seed = MessageDigest.getInstance("SHA-256")
+            .digest("smart_focus_ai_tutor_fallback_obfuscation_v1".toByteArray(Charsets.UTF_8))
+        val out = ByteArray(lengthBytes)
+        var block = seed
+        var produced = 0
+        var counter = 0
+        while (produced < lengthBytes) {
+            if (counter > 0) {
+                val digest = MessageDigest.getInstance("SHA-256")
+                digest.update(seed)
+                digest.update(counter.toString().toByteArray(Charsets.UTF_8))
+                block = digest.digest()
+            }
+            val toCopy = minOf(block.size, lengthBytes - produced)
+            System.arraycopy(block, 0, out, produced, toCopy)
+            produced += toCopy
+            counter++
+        }
+        return out
+    }
+
+    private fun obfuscateFallback(plaintext: String): String {
+        val bytes = plaintext.toByteArray(Charsets.UTF_8)
+        val stream = fallbackKeystream(bytes.size)
+        val xored = ByteArray(bytes.size) { i -> (bytes[i].toInt() xor stream[i].toInt()).toByte() }
+        return FALLBACK_OBFUSCATED_PREFIX + Base64.encodeToString(xored, Base64.NO_WRAP)
+    }
+
+    private fun deobfuscateFallback(encoded: String): String? = try {
+        val bytes = Base64.decode(encoded.removePrefix(FALLBACK_OBFUSCATED_PREFIX), Base64.NO_WRAP)
+        val stream = fallbackKeystream(bytes.size)
+        val xored = ByteArray(bytes.size) { i -> (bytes[i].toInt() xor stream[i].toInt()).toByte() }
+        String(xored, Charsets.UTF_8)
+    } catch (_: Exception) {
+        null
+    }
 
     private fun hasKeyAlias(): Boolean = runCatching {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -77,7 +127,15 @@ internal object SecurePrefs {
     }
 
     private fun decrypt(encoded: String): String? {
+        if (encoded.startsWith(FALLBACK_OBFUSCATED_PREFIX)) {
+            return deobfuscateFallback(encoded)
+        }
         if (encoded.startsWith(FALLBACK_PREFIX)) {
+            // Legacy (pre-hardening) fallback entries that were written before the p1: obfuscated
+            // format existed — read-only backward-compat path. Every new fallback write below uses
+            // FALLBACK_OBFUSCATED_PREFIX instead, and getString() opportunistically re-encrypts (or
+            // at minimum re-obfuscates) any entry still in this old plain p0: form the next time
+            // it's read.
             return encoded.removePrefix(FALLBACK_PREFIX)
         }
         if (!encoded.startsWith(ENCRYPTED_PREFIX)) return encoded
@@ -115,10 +173,10 @@ internal object SecurePrefs {
                         try {
                             encrypt(value, forceRecreate = true)
                         } catch (_: Exception) {
-                            FALLBACK_PREFIX + value
+                            obfuscateFallback(value)
                         }
                     } else {
-                        FALLBACK_PREFIX + value
+                        obfuscateFallback(value)
                     }
                 }
             }
@@ -132,8 +190,10 @@ internal object SecurePrefs {
         val encrypted = securePrefs.getString(key, null)
         if (encrypted != null) {
             val decoded = synchronized(keyLock) { decrypt(encrypted).orEmpty() }
-            // Opportunistically upgrade legacy/fallback p0: secrets back to Keystore AES-GCM if healthy now
-            if (encrypted.startsWith(FALLBACK_PREFIX) && decoded.isNotEmpty()) {
+            // Opportunistically upgrade legacy/fallback p0:/p1: secrets back to Keystore AES-GCM if healthy now
+            if ((encrypted.startsWith(FALLBACK_PREFIX) || encrypted.startsWith(FALLBACK_OBFUSCATED_PREFIX)) &&
+                decoded.isNotEmpty()
+            ) {
                 synchronized(keyLock) {
                     runCatching {
                         val upgraded = encrypt(decoded)
@@ -164,15 +224,20 @@ internal object SecurePrefs {
         editor.apply()
     }
 
-    /** Returns count of stored secrets currently using device-fallback (non-Keystore) encoding (`p0:`). */
+    /** Returns count of stored secrets currently using device-fallback (non-Keystore) encoding (`p0:`/`p1:`). */
     fun plaintextFallbackKeyCount(context: Context): Int = try {
         val sp = context.applicationContext.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
-        sp.all.values.count { it is String && it.startsWith(FALLBACK_PREFIX) && it.length > FALLBACK_PREFIX.length }
+        sp.all.values.count {
+            it is String && (
+                (it.startsWith(FALLBACK_PREFIX) && it.length > FALLBACK_PREFIX.length) ||
+                    (it.startsWith(FALLBACK_OBFUSCATED_PREFIX) && it.length > FALLBACK_OBFUSCATED_PREFIX.length)
+                )
+        }
     } catch (_: Exception) {
         0
     }
 
-    /** True if any saved API key fell back to non-Keystore encoding (`p0:`) due to an OEM Keystore error. */
+    /** True if any saved API key fell back to non-Keystore encoding (`p0:`/`p1:`) due to an OEM Keystore error. */
     fun isUsingPlaintextFallback(context: Context): Boolean = plaintextFallbackKeyCount(context) > 0
 
     /**

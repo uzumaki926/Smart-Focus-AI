@@ -135,18 +135,33 @@ internal val GURU_PROVIDERS = listOf(
     )
 )
 
-private val CLOUDFLARE_ACCOUNT_URL_REGEX =
-    Regex("""^https://[^/]*cloudflare\.com/client/v4/accounts/([a-zA-Z0-9_-]{12,64})(?:/|$)""", RegexOption.IGNORE_CASE)
+private val CLOUDFLARE_ACCOUNT_PATH_REGEX =
+    Regex("""/client/v4/accounts/([a-zA-Z0-9_-]{12,64})(?:/|$)""", RegexOption.IGNORE_CASE)
 
 /**
  * Extracts a bare Cloudflare Account ID from either a direct ID (12–64 chars) or a full
  * `https://api.cloudflare.com/client/v4/accounts/<ID>/ai/...` endpoint URL.
+ *
+ * Security (Area 2 hardening): the host is validated via [URI.getHost] — i.e. the host a real
+ * HTTP client would actually connect to — rather than a raw substring/regex match on the whole
+ * URL string. A naive `contains("cloudflare.com")`-style check can be fooled by a lookalike
+ * domain that merely ends in those characters (`evilcloudflare.com`), or by userinfo-smuggling
+ * (`https://api.cloudflare.com@evil.com/...`, where a browser/URI parser treats
+ * "api.cloudflare.com" as discarded userinfo and "evil.com" as the real host). Parsing with
+ * [URI] and checking [URI.getUserInfo] plus a dot-anchored suffix match closes both.
  */
 internal fun extractCloudflareAccountId(accountIdOrUrl: String): String? {
     val clean = accountIdOrUrl.trim()
     if (clean.isEmpty() || clean.contains("YOUR_ACCOUNT_ID", ignoreCase = true)) return null
     if (clean.matches(Regex("^[a-zA-Z0-9_-]{12,64}$"))) return clean
-    return CLOUDFLARE_ACCOUNT_URL_REGEX.find(clean)?.groupValues?.getOrNull(1)
+    if (!clean.startsWith("https://", ignoreCase = true)) return null
+    return runCatching {
+        val uri = URI(clean)
+        if (uri.userInfo != null) return@runCatching null
+        val host = uri.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (host != "cloudflare.com" && !host.endsWith(".cloudflare.com")) return@runCatching null
+        CLOUDFLARE_ACCOUNT_PATH_REGEX.find(uri.rawPath.orEmpty())?.groupValues?.getOrNull(1)
+    }.getOrNull()
 }
 
 /** True when an OpenAI-format Chat Completions call should send `max_completion_tokens` instead of legacy `max_tokens`. */
