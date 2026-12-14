@@ -1382,7 +1382,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         if (partial.isNotEmpty()) {
             val latest = chats.firstOrNull { it.id == chatId }
             if (latest != null) {
-                val stoppedMsg = GuruChatMessage(text = "$partial\n\n*(Stopped)*", isUser = false)
+                val stoppedMsg = GuruChatMessage(
+                    text = "${GuruMathAndMarkdown.fixDoubleEscapedNewlines(partial)}\n\n*(Stopped)*",
+                    isUser = false
+                )
                 val finalChat = latest.copy(updatedAt = System.currentTimeMillis(), messages = latest.messages + stoppedMsg)
                 updateAndPersistChats(listOf(finalChat) + chats.filterNot { it.id == chatId })
             }
@@ -2596,7 +2599,13 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         )
         if (aiRes.isFailure) return Result.failure(aiRes.exceptionOrNull()!!)
 
-        val (rawReplyText, routingNotice) = aiRes.getOrThrow()
+        val (rawReplyTextFromProvider, routingNotice) = aiRes.getOrThrow()
+        // Centralized output sanitizer (works the same for every BYOK provider): fixes a narrow
+        // glitch some models produce where an intended line break survives as the literal two
+        // characters backslash+n instead of a real newline, so replies never show that artifact
+        // mid-sentence while real LaTeX commands starting with "n" (\nu, \neq, \nabla, ...) are
+        // left untouched for the normal LaTeX-to-Unicode formatting pass below to handle.
+        val rawReplyText = GuruMathAndMarkdown.fixDoubleEscapedNewlines(rawReplyTextFromProvider)
         val withoutLegacyTag = GuruIntentRouter.stripLegacyGenerateImageTags(rawReplyText)
         val (cleanText, imageTagQueries) = GuruIntentRouter.extractWebImageTags(withoutLegacyTag)
 

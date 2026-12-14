@@ -274,12 +274,20 @@ internal object GuruTestJsonParser {
         val out = mutableListOf<GuruTestQuestion>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val text = o.optString("q").ifBlank { o.optString("question") }.trim()
+            // Centralized sanitizer: fixes the same narrow "literal backslash+n instead of a real
+            // newline" glitch chat replies are fixed for (see AiTutorViewModel), so a multi-part
+            // question/answer a model wrote with intended line breaks never shows that artifact on
+            // a quiz question card.
+            val text = GuruMathAndMarkdown.fixDoubleEscapedNewlines(
+                o.optString("q").ifBlank { o.optString("question") }.trim()
+            )
             if (text.isBlank()) continue
             val marks = o.optInt("marks", GuruTestCurriculum.defaultMarksFor(type)).coerceIn(1, 20)
             if (type == GuruTestType.MCQ) {
                 val optsArr = o.optJSONArray("options") ?: continue
-                val opts = (0 until optsArr.length()).map { optsArr.optString(it).trim() }.filter { it.isNotBlank() }
+                val opts = (0 until optsArr.length())
+                    .map { GuruMathAndMarkdown.fixDoubleEscapedNewlines(optsArr.optString(it).trim()) }
+                    .filter { it.isNotBlank() }
                 if (opts.size < 2) continue
                 val correct = o.optInt("correct", -1)
                 if (correct < 0 || correct >= opts.size) continue
@@ -293,7 +301,7 @@ internal object GuruTestJsonParser {
                     )
                 )
             } else {
-                val answer = o.optString("answer").trim()
+                val answer = GuruMathAndMarkdown.fixDoubleEscapedNewlines(o.optString("answer").trim())
                 out.add(
                     GuruTestQuestion(
                         id = UUID.randomUUID().toString(),
@@ -325,7 +333,7 @@ internal object GuruTestJsonParser {
             val (q, studentAnswer) = pair
             val o = byIndex[idx]
             val marksAwarded = (o?.optInt("marksAwarded", 0) ?: 0).coerceIn(0, q.marks)
-            val remark = o?.optString("remark").orEmpty()
+            val remark = GuruMathAndMarkdown.fixDoubleEscapedNewlines(o?.optString("remark").orEmpty())
             val status = if (marksAwarded >= q.marks) "correct" else if (marksAwarded <= 0) "wrong" else "correct"
             GuruTestQuestionResult(
                 questionId = q.id,

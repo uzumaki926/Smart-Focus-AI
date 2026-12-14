@@ -775,6 +775,45 @@ internal object GuruMathAndMarkdown {
     }
 
     /**
+     * Fixes a narrow, specific AI-output glitch some providers produce: an intended line break
+     * survives as the two literal characters backslash+n (what you'd see if a model double-escaped
+     * a newline while trying to keep otherwise-plain text or a JSON string valid) instead of a
+     * real newline. This turns exactly that pattern back into a real line break.
+     *
+     * The lookahead deliberately excludes any backslash-n immediately followed by a letter, so
+     * real LaTeX commands that start with "n" (`\n`u, `\n`eq, `\n`e, `\n`eg, `\n`abla, `\n`otin)
+     * are never touched here — those are handled correctly later by the LaTeX-to-Unicode pass.
+     */
+    internal fun fixDoubleEscapedNewlines(text: String): String {
+        if (!text.contains("\\n")) return text
+        return text.replace(Regex("""\\n(?![A-Za-z])"""), "\n")
+    }
+
+    /** Strips a leading literal "#".."######" heading marker from one line, keeping its text. */
+    private fun stripHeadingHashPrefix(line: String): String {
+        val m = headingRegex.matchEntire(line.trim())
+        return m?.groupValues?.get(2) ?: line
+    }
+
+    /**
+     * Drops pure decorative/divider-only lines (e.g. "====", "----", "****", "━━━━") and unwraps
+     * literal "### " heading markers, for UI surfaces that render plain `Text()` with no heading
+     * style or divider rule of their own (quiz/flashcard cards via [humanizeForPlainText]) — chat
+     * already handles both cleanly via [parseBlocks]/`GuruMarkdownText`, this gives plain-text
+     * surfaces the same freedom from clutter symbols.
+     */
+    private fun stripHeadingAndDividerClutter(text: String): String =
+        text.lines()
+            .filterNot { line ->
+                val trimmed = line.trim()
+                trimmed.isNotEmpty() && (
+                    (decorativeSpamRegex.matches(trimmed) && !hrRegex.matches(trimmed)) ||
+                        hrRegex.matches(trimmed)
+                    )
+            }
+            .joinToString("\n") { stripHeadingHashPrefix(it) }
+
+    /**
      * Converts a raw AI response into clean, readable plain text for Clipboard copying
      * (converts LaTeX formulas to crisp Unicode and removes noisy markdown tokens).
      */
@@ -824,7 +863,12 @@ internal object GuruMathAndMarkdown {
     internal fun humanizeForPlainText(raw: String): String {
         if (raw.isBlank()) return raw
         return try {
-            var s = raw
+            var s = fixDoubleEscapedNewlines(raw)
+            // Quiz/flashcard answers rarely need a heading or a divider rule, but when a model
+            // adds one anyway (e.g. "### Given" or a "----" separator line inside a long/short
+            // reference answer), this plain-text surface has no heading style or divider widget to
+            // render it with — so drop the clutter symbols instead of showing them literally.
+            s = stripHeadingAndDividerClutter(s)
             // Flatten $$ ... $$ and \[ ... \] block math the same way inline math gets flattened —
             // these show up often in AI-authored test questions (e.g. "$$\tau_{max} = pE$$").
             s = Regex("""\$\$(.+?)\$\$""", RegexOption.DOT_MATCHES_ALL).replace(s) { m -> formatMathExpression(m.groupValues[1]) }
