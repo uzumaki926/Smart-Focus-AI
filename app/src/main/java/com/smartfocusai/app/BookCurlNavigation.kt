@@ -5,6 +5,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,18 @@ data class BookNavItem(val icon: ImageVector, val label: String, val page: Strin
  * next one underneath, exactly like turning a real page. Tapping a dock destination still jumps
  * straight there with a spring settle, same as before.
  *
+ * Rendering safety invariants (these exist because an earlier revision froze/crashed on device):
+ *  - At rest EXACTLY ONE page is composed. A second page is only ever mounted as the fixed
+ *    reveal target of an in-progress turn (base/target captured at turn start, never re-picked
+ *    mid-animation), so a turn can never trigger a chain of fresh heavy-page compositions while
+ *    the spring is running.
+ *  - Every page layer paints an opaque [FocusPalette.Bg] backdrop, so one page can never show
+ *    through the other mid-turn.
+ *  - The stage's swipe detector only claims clearly horizontal drags (|dx| > |dy|); vertical or
+ *    diagonal-vertical movement is left entirely to nested scrolling, so lists keep scrolling.
+ *  - Turn state is explicitly cleared whenever an animation lands, so progress can never get
+ *    stuck mid-way with two pages and an input-blocking overlay live.
+ *
  * Only ever mounted while there is no active Strict Focus lock (see MainActivity) -- a locked
  * session keeps the original simple tap-only navigation completely untouched for safety, since
  * the lock must reliably prevent ever reaching Routine/Tools, even momentarily mid-swipe.
@@ -81,39 +96,104 @@ fun BookCurlNavigationHost(
 ) {
     val scope = rememberCoroutineScope()
     val maxIndex = (pageOrder.size - 1).coerceAtLeast(0)
-    val progressAnim = remember { Animatable(pageOrder.indexOf(selectedPage).coerceAtLeast(0).toFloat()) }
+    val initialIndex = pageOrder.indexOf(selectedPage).coerceIn(0, maxIndex)
+    val progressAnim = remember { Animatable(initialIndex.toFloat()) }
     var userDragActive by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedPage) {
-        val target = pageOrder.indexOf(selectedPage).coerceAtLeast(0).toFloat()
-        if (!userDragActive && abs(progressAnim.value - target) > 0.004f) {
-            progressAnim.animateTo(target, spring(dampingRatio = 0.86f, stiffness = 380f))
-        }
-    }
+    // Turn context: the page the turn started from and the page it is revealing. Captured once
+    // when a turn begins and cleared when it lands -- the renderer never guesses indices from a
+    // freely-moving progress value, which is what previously caused mid-animation page swaps.
+    var turnBase by remember { mutableStateOf(-1) }
+    var turnTarget by remember { mutableStateOf(-1) }
 
     fun settleTo(targetIndex: Int) {
         val clamped = targetIndex.coerceIn(0, maxIndex)
-        scope.launch {
-            userDragActive = true
-            progressAnim.animateTo(clamped.toFloat(), spring(dampingRatio = 0.86f, stiffness = 380f))
+        val p = progressAnim.value
+        val selected = pageOrder.indexOf(selectedPage).coerceIn(0, maxIndex)
+        if (clamped == selected && abs(p - selected) < 0.002f) {
+            // Already exactly where we should be -- just make sure no stale drag/turn state
+            // survives (this path runs for dock onDragCancel-at-rest too, and a stuck
+            // userDragActive=true here would permanently disable external page sync).
             userDragActive = false
-            if (pageOrder.getOrNull(clamped) != null && pageOrder[clamped] != selectedPage) {
+            turnBase = -1
+            turnTarget = -1
+            return
+        }
+        // Set synchronously so an external LaunchedEffect(selectedPage) racing in right now
+        // observes the drag/turn as active and stands down instead of fighting this animation.
+        userDragActive = true
+        scope.launch {
+            if (turnBase < 0) turnBase = p.roundToInt().coerceIn(0, maxIndex)
+            if (clamped != turnBase) {
+                turnTarget = clamped
+            } else {
+                // Animating back to the page the turn started from: keep revealing the existing
+                // neighbour so the same page pair renders in reverse -- overwriting the target
+                // with the base here would collapse the turn and flip to single(round(progress)),
+                // briefly showing the wrong page mid-flight.
+                val keptTarget = turnTarget
+                if (keptTarget < 0 || keptTarget == turnBase) {
+                    turnTarget = if (p >= turnBase) {
+                        (turnBase + 1).coerceAtMost(maxIndex)
+                    } else {
+                        (turnBase - 1).coerceAtLeast(0)
+                    }
+                }
+            }
+            progressAnim.animateTo(clamped.toFloat(), spring(dampingRatio = 0.86f, stiffness = 380f))
+            turnBase = -1
+            turnTarget = -1
+            userDragActive = false
+            if (pageOrder[clamped] != selectedPage) {
                 onSelectPage(pageOrder[clamped])
             }
         }
     }
 
-    fun liveDrag(newProgress: Float) {
-        scope.launch { progressAnim.snapTo(newProgress.coerceIn(0f, maxIndex.toFloat())) }
+    // External navigation (BackHandler, deep link, task-focus redirect, lock auto-reset): turn
+    // from whichever page is currently rendered to the newly selected one, then clear the state.
+    LaunchedEffect(selectedPage) {
+        val target = pageOrder.indexOf(selectedPage).coerceIn(0, maxIndex)
+        if (!userDragActive && abs(progressAnim.value - target) > 0.004f) {
+            if (turnBase < 0) turnBase = progressAnim.value.roundToInt().coerceIn(0, maxIndex)
+            turnTarget = target
+            progressAnim.animateTo(target.toFloat(), spring(dampingRatio = 0.86f, stiffness = 380f))
+            turnBase = -1
+            turnTarget = -1
+        }
     }
 
     Column(modifier = modifier) {
         BookCurlPagerStage(
             pageCount = pageOrder.size,
             progress = progressAnim.value,
-            onDragStart = { userDragActive = true },
-            onDragProgress = { liveDrag(it) },
-            onDragEnd = { velocity -> settleTo(resolveSnapTarget(progressAnim.value, velocity, maxIndex)) },
+            turnBase = turnBase,
+            turnTarget = turnTarget,
+            onDragStart = {
+                userDragActive = true
+                if (turnBase < 0) {
+                    turnBase = progressAnim.value.roundToInt().coerceIn(0, maxIndex)
+                }
+            },
+            onDragProgress = { newProgress ->
+                // A swipe stays within one page of where its turn began: the reveal target is
+                // always the immediate neighbour in the swipe direction, so a single drag can
+                // never walk the renderer across several fresh page compositions.
+                val anchor = if (turnBase >= 0) turnBase else newProgress.roundToInt().coerceIn(0, maxIndex)
+                val lo = (anchor - 1).coerceAtLeast(0)
+                val hi = (anchor + 1).coerceAtMost(maxIndex)
+                val clampedProgress = newProgress.coerceIn(lo.toFloat(), hi.toFloat())
+                if (turnBase < 0) turnBase = clampedProgress.roundToInt().coerceIn(0, maxIndex)
+                turnTarget = if (clampedProgress >= turnBase) {
+                    (turnBase + 1).coerceAtMost(maxIndex)
+                } else {
+                    (turnBase - 1).coerceAtLeast(0)
+                }
+                scope.launch { progressAnim.snapTo(clampedProgress) }
+            },
+            onDragEnd = { velocity ->
+                settleTo(resolveSnapTarget(progressAnim.value, velocity, maxIndex))
+            },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -125,9 +205,27 @@ fun BookCurlNavigationHost(
             items = navItems,
             progress = progressAnim.value,
             onTap = { index -> settleTo(index) },
-            onDragStart = { userDragActive = true },
-            onDragProgress = { liveDrag(it) },
-            onDragEnd = { velocity -> settleTo(resolveSnapTarget(progressAnim.value, velocity, maxIndex)) }
+            onDragStart = {
+                userDragActive = true
+                if (turnBase < 0) {
+                    turnBase = progressAnim.value.roundToInt().coerceIn(0, maxIndex)
+                }
+            },
+            onDragProgress = { newProgress ->
+                // The pill may follow the finger across the whole dock; the reveal target only
+                // hops to a new page after the finger commits well past the current one (0.75
+                // hysteresis), which keeps boundary jitter from remounting pages.
+                val p = newProgress.coerceIn(0f, maxIndex.toFloat())
+                if (turnBase < 0) turnBase = p.roundToInt().coerceIn(0, maxIndex)
+                val currentTarget = turnTarget
+                if (currentTarget < 0 || abs(p - currentTarget) > 0.75f) {
+                    turnTarget = p.roundToInt().coerceIn(0, maxIndex)
+                }
+                scope.launch { progressAnim.snapTo(p) }
+            },
+            onDragEnd = { _ ->
+                settleTo(resolveSnapTarget(progressAnim.value, 0f, maxIndex))
+            }
         )
     }
 }
@@ -141,13 +239,15 @@ private fun resolveSnapTarget(progress: Float, velocityPerSecond: Float, maxInde
 }
 
 // =============================================================================================
-// PAGE-CURL STAGE: hosts up to 2 adjacent pages + the curled-flap/shadow canvas overlay
+// PAGE-CURL STAGE: hosts the live pair of turn pages + the curled-flap/shadow canvas overlay
 // =============================================================================================
 
 @Composable
 private fun BookCurlPagerStage(
     pageCount: Int,
     progress: Float,
+    turnBase: Int,
+    turnTarget: Int,
     onDragStart: () -> Unit,
     onDragProgress: (Float) -> Unit,
     onDragEnd: (velocity: Float) -> Unit,
@@ -161,78 +261,122 @@ private fun BookCurlPagerStage(
 
     Box(
         modifier = modifier.pointerInput(pageCount) {
-            var dragStartProgress = 0f
-            var cumulativeDx = 0f
-            val velocityTracker = VelocityTracker()
-            detectHorizontalDragGestures(
-                onDragStart = {
-                    dragStartProgress = latestProgress.value
-                    cumulativeDx = 0f
-                    velocityTracker.resetTracking()
-                    latestOnDragStart.value()
-                },
-                onHorizontalDrag = { change, dragAmount ->
-                    cumulativeDx += dragAmount
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+            // Direction-locked swipe: only a clearly horizontal drag (|dx| > |dy| past touch
+            // slop) starts a page turn. Vertical-dominant movement backs off without consuming
+            // anything so nested lists (e.g. the Tools key panel) keep scrolling untouched.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val downId = down.id
+                val downPos = down.position
+                val slop = viewConfiguration.touchSlop
+                val velocityTracker = VelocityTracker()
+                velocityTracker.addPosition(down.uptimeMillis, downPos)
+                var lastTrackedTime = down.uptimeMillis
+                var claimed = false
+                var dragStartProgress = 0f
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == downId } ?: break
+                    if (!change.pressed) break
+                    if (!claimed && change.isConsumed) break
+
+                    val totalDx = change.position.x - downPos.x
+                    val totalDy = change.position.y - downPos.y
+
+                    if (change.uptimeMillis > lastTrackedTime) {
+                        lastTrackedTime = change.uptimeMillis
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    }
+
+                    if (!claimed) {
+                        if (abs(totalDy) > slop && abs(totalDy) >= abs(totalDx)) {
+                            // Vertical-dominant: this belongs to scrolling, not to us.
+                            break
+                        }
+                        if (abs(totalDx) > slop && abs(totalDx) > abs(totalDy)) {
+                            claimed = true
+                            dragStartProgress = latestProgress.value
+                            latestOnDragStart.value()
+                        } else {
+                            continue
+                        }
+                    }
+
+                    change.consume()
                     val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                    val deltaProgress = -cumulativeDx / (widthPx * 0.85f)
-                    latestOnDragProgress.value(dragStartProgress + deltaProgress)
-                },
-                onDragEnd = {
+                    latestOnDragProgress.value(dragStartProgress - totalDx / (widthPx * 0.85f))
+                }
+
+                if (claimed) {
                     val widthPx = size.width.toFloat().coerceAtLeast(1f)
                     val vel = velocityTracker.calculateVelocity().x
                     latestOnDragEnd.value(-vel / widthPx)
-                },
-                onDragCancel = { latestOnDragEnd.value(0f) }
-            )
+                }
+            }
         }
     ) {
         if (pageCount <= 1) {
-            Box(Modifier.fillMaxSize()) { pageContent(0) }
+            Box(Modifier.fillMaxSize().background(FocusPalette.Bg)) { pageContent(0) }
             return@Box
         }
 
         val maxIndex = pageCount - 1
-        val baseIndex = floor(progress).toInt().coerceIn(0, maxIndex - 1)
-        val nextIndex = (baseIndex + 1).coerceAtMost(maxIndex)
-        val t = (progress - baseIndex).coerceIn(0f, 1f)
+        val base = turnBase
+        val target = turnTarget
+        val activeTurn = base in 0..maxIndex && target in 0..maxIndex && base != target
+        val restIndex = progress.roundToInt().coerceIn(0, maxIndex)
+        val t = if (activeTurn) {
+            ((progress - base) / (target - base)).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
 
-        when {
-            t <= 0.001f -> {
-                Box(Modifier.fillMaxSize()) { pageContent(baseIndex) }
-            }
-            t >= 0.999f -> {
-                Box(Modifier.fillMaxSize()) { pageContent(nextIndex) }
-            }
-            else -> {
-                // Revealed page underneath: slightly scaled down & darkened, brightens as the curl completes.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
+        // UNDER layer -- one stable call site for the life of the stage. At rest it holds the
+        // single live page; during a turn it holds the revealed target (same slot, so landing
+        // the turn back on that exact page remounts nothing).
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (activeTurn) {
+                        Modifier.graphicsLayer {
                             val s = 0.985f + 0.015f * t
                             scaleX = s
                             scaleY = s
                         }
-                ) {
-                    pageContent(nextIndex)
-                    Box(
+                    } else {
                         Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = (0.28f * (1f - t)).coerceIn(0f, 1f)))
-                    )
-                }
-
-                // Turning page on top, clipped along the live curl fold line.
+                    }
+                )
+        ) {
+            Box(Modifier.fillMaxSize().background(FocusPalette.Bg)) {
+                pageContent(if (activeTurn) target else restIndex)
+            }
+            if (activeTurn) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .clip(GenericShape { size, _ -> buildCurlClipPath(size, t) })
-                ) {
-                    pageContent(baseIndex)
-                }
+                        .background(Color.Black.copy(alpha = (0.28f * (1f - t)).coerceIn(0f, 1f)))
+                )
+            }
+        }
 
-                // Curled back-flap + cast shadow, drawn above both pages.
+        if (activeTurn) {
+            // OVER layer -- the turning page, clipped along the live curl fold line, with its
+            // own opaque backdrop so the revealed page can never bleed through it.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(GenericShape { size, _ -> buildCurlClipPath(size, t) })
+                    .background(FocusPalette.Bg)
+            ) {
+                pageContent(base)
+            }
+
+            // Curled back-flap + cast shadow, drawn above both pages (skipped at the turn's
+            // exact endpoints where the geometry degenerates to nothing).
+            if (t > 0.002f && t < 0.998f) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawCurlFlap(size, t)
                 }
@@ -244,6 +388,7 @@ private fun BookCurlPagerStage(
 private fun Path.buildCurlClipPath(size: Size, t: Float) {
     val w = size.width
     val h = size.height
+    if (w <= 0f || h <= 0f) return
     val bx = w * (1f - 1.35f * t)
     val climbDistance = (h + w * 1.15f) * t
     val tx: Float
@@ -281,12 +426,20 @@ private fun Path.buildCurlClipPath(size: Size, t: Float) {
             lineTo(0f, h)
             close()
         } else {
-            val slope = h / (bx - tx)
-            val ly = (slope * (0f - tx)).coerceAtLeast(0f)
-            moveTo(0f, 0f)
-            lineTo(tx.coerceAtLeast(0f), 0f)
-            lineTo(0f, ly)
-            close()
+            val denom = bx - tx
+            if (abs(denom) < 0.001f) {
+                moveTo(0f, 0f)
+                lineTo(w, 0f)
+                lineTo(0f, h)
+                close()
+            } else {
+                val slope = h / denom
+                val ly = (slope * (0f - tx)).coerceIn(0f, h)
+                moveTo(0f, 0f)
+                lineTo(tx.coerceAtLeast(0f), 0f)
+                lineTo(0f, ly)
+                close()
+            }
         }
     }
 }
@@ -303,8 +456,10 @@ private fun reflectAcross(point: Offset, p1: Offset, p2: Offset): Offset {
 }
 
 private fun DrawScope.drawCurlFlap(size: Size, t: Float) {
+    if (t <= 0.002f || t >= 0.998f) return
     val w = size.width
     val h = size.height
+    if (w <= 0f || h <= 0f) return
     val bx = w * (1f - 1.35f * t)
     val climbDistance = (h + w * 1.15f) * t
     val tx: Float
@@ -319,14 +474,15 @@ private fun DrawScope.drawCurlFlap(size: Size, t: Float) {
 
     val p1 = Offset(tx, ty)
     val p2 = Offset(bx, h)
+    val foldLen = hypot(p2.x - p1.x, p2.y - p1.y)
+    if (foldLen < 1f) return
     val cornerBR = reflectAcross(Offset(w, h), p1, p2)
     val cornerTR = if (ty <= 0.01f) reflectAcross(Offset(w, 0f), p1, p2) else null
 
     val fdx = p2.x - p1.x
     val fdy = p2.y - p1.y
-    val flen = hypot(fdx, fdy).let { if (it < 0.01f) 1f else it }
-    var nx = -fdy / flen
-    var ny = fdx / flen
+    var nx = -fdy / foldLen
+    var ny = fdx / foldLen
     if (nx * (w - p1.x) + ny * (h - p1.y) > 0f) {
         nx = -nx
         ny = -ny
@@ -334,23 +490,26 @@ private fun DrawScope.drawCurlFlap(size: Size, t: Float) {
 
     // A. Drop shadow cast by the lifted page onto the newly revealed page underneath.
     val shadowWidth = 34f * sin(t * Math.PI.toFloat()) + 10f
-    val shadowPath = Path().apply {
-        moveTo(p1.x, p1.y)
-        lineTo(p2.x, p2.y)
-        lineTo(p2.x - nx * shadowWidth, p2.y - ny * shadowWidth)
-        lineTo(p1.x - nx * shadowWidth, p1.y - ny * shadowWidth)
-        close()
-    }
-    drawPath(
-        path = shadowPath,
-        brush = Brush.linearGradient(
-            0f to Color.Black.copy(alpha = 0.60f),
-            0.45f to Color.Black.copy(alpha = 0.24f),
-            1f to Color.Black.copy(alpha = 0f),
-            start = Offset(p1.x, p1.y),
-            end = Offset(p1.x - nx * shadowWidth, p1.y - ny * shadowWidth)
+    val shadowEnd = Offset(p1.x - nx * shadowWidth, p1.y - ny * shadowWidth)
+    if (abs(shadowEnd.x - p1.x) + abs(shadowEnd.y - p1.y) > 1f) {
+        val shadowPath = Path().apply {
+            moveTo(p1.x, p1.y)
+            lineTo(p2.x, p2.y)
+            lineTo(p2.x - nx * shadowWidth, p2.y - ny * shadowWidth)
+            lineTo(shadowEnd.x, shadowEnd.y)
+            close()
+        }
+        drawPath(
+            path = shadowPath,
+            brush = Brush.linearGradient(
+                0f to Color.Black.copy(alpha = 0.60f),
+                0.45f to Color.Black.copy(alpha = 0.24f),
+                1f to Color.Black.copy(alpha = 0f),
+                start = Offset(p1.x, p1.y),
+                end = shadowEnd
+            )
         )
-    )
+    }
 
     // B. Curled paper back-flap: cylindrical page-curl gradient + rim highlight.
     val flapPath = Path().apply {
@@ -362,22 +521,25 @@ private fun DrawScope.drawCurlFlap(size: Size, t: Float) {
     }
     val flapDepthRaw = hypot(cornerBR.x - p2.x, cornerBR.y - p2.y)
     val flapDepth = if (flapDepthRaw < 1f) 60f else flapDepthRaw.coerceAtMost(140f)
-    drawPath(
-        path = flapPath,
-        brush = Brush.linearGradient(
-            0.0f to Color(0xFF0D1914),
-            0.18f to Color(0xFF265341),
-            0.42f to Color(0xFF18352A),
-            1.0f to Color(0xFF0F211A),
-            start = Offset(p2.x, p2.y),
-            end = Offset(p2.x + nx * flapDepth, p2.y + ny * flapDepth)
+    val flapEnd = Offset(p2.x + nx * flapDepth, p2.y + ny * flapDepth)
+    if (abs(flapEnd.x - p2.x) + abs(flapEnd.y - p2.y) > 1f) {
+        drawPath(
+            path = flapPath,
+            brush = Brush.linearGradient(
+                0.0f to Color(0xFF0D1914),
+                0.18f to Color(0xFF265341),
+                0.42f to Color(0xFF18352A),
+                1.0f to Color(0xFF0F211A),
+                start = Offset(p2.x, p2.y),
+                end = flapEnd
+            )
         )
-    )
-    drawPath(
-        path = flapPath,
-        color = Color(0xFF5FD3A8).copy(alpha = 0.35f),
-        style = Stroke(width = 1.2.dp.toPx())
-    )
+        drawPath(
+            path = flapPath,
+            color = Color(0xFF5FD3A8).copy(alpha = 0.35f),
+            style = Stroke(width = 1.2.dp.toPx())
+        )
+    }
 }
 
 // =============================================================================================
