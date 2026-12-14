@@ -921,28 +921,7 @@ fun SmartFocusApp(
                         .imePadding()
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        AnimatedContent(
-                            targetState = selectedPage,
-                            transitionSpec = {
-                                val movingForward = pageIndex(targetState) > pageIndex(initialState)
-                                val slideSpec = tween<IntOffset>(240, easing = FastOutSlowInEasing)
-                                val fadeInSpec = tween<Float>(180, easing = FastOutSlowInEasing)
-                                val fadeOutSpec = tween<Float>(140, easing = FastOutSlowInEasing)
-                                if (movingForward) {
-                                    (slideInHorizontally(slideSpec) { it / 2 } + fadeIn(fadeInSpec)) togetherWith
-                                        (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeOutSpec))
-                                } else {
-                                    (slideInHorizontally(slideSpec) { -it / 2 } + fadeIn(fadeInSpec)) togetherWith
-                                        (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeOutSpec))
-                                }
-                            },
-                            label = "main_nav_transition"
-                        ) { page ->
+                    val renderMainPage: @Composable (String) -> Unit = { page ->
                             when (page) {
                                 "Focus" -> FocusHubPage(
                                     slots = slots,
@@ -1171,75 +1150,117 @@ fun SmartFocusApp(
 
                                 else -> AiTutorPage(accent = FocusPalette.Violet)
                             }
-                        }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    if (isFocusLocked) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            AnimatedContent(
+                                targetState = selectedPage,
+                                transitionSpec = {
+                                    val movingForward = pageIndex(targetState) > pageIndex(initialState)
+                                    val slideSpec = tween<IntOffset>(240, easing = FastOutSlowInEasing)
+                                    val fadeInSpec = tween<Float>(180, easing = FastOutSlowInEasing)
+                                    val fadeOutSpec = tween<Float>(140, easing = FastOutSlowInEasing)
+                                    if (movingForward) {
+                                        (slideInHorizontally(slideSpec) { it / 2 } + fadeIn(fadeInSpec)) togetherWith
+                                            (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeOutSpec))
+                                    } else {
+                                        (slideInHorizontally(slideSpec) { -it / 2 } + fadeIn(fadeInSpec)) togetherWith
+                                            (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeOutSpec))
+                                    }
+                                },
+                                label = "main_nav_transition"
+                            ) { page ->
+                                renderMainPage(page)
+                            }
+                        }
 
-                    // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock (Focus · Routine · AI Tutor · Tools)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(FocusPalette.DockSurfaceBrush)
-                            .border(1.dp, Color(0xFF23423C), RoundedCornerShape(99.dp))
-                            .padding(vertical = 6.dp, horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BottomNavDestination(
-                            icon = Icons.Default.Timer,
-                            label = "Focus",
-                            selected = selectedPage == "Focus",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedPage = "Focus" }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.Schedule,
-                            label = if (isFocusLocked) "Locked" else "Routine",
-                            selected = selectedPage == "Routine",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (isFocusLocked) {
-                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    selectedPage = "Routine"
+                        Spacer(Modifier.height(10.dp))
+
+                        // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock (Focus · Routine · AI Tutor · Tools)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(FocusPalette.DockSurfaceBrush)
+                                .border(1.dp, Color(0xFF23423C), RoundedCornerShape(99.dp))
+                                .padding(vertical = 6.dp, horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BottomNavDestination(
+                                icon = Icons.Default.Timer,
+                                label = "Focus",
+                                selected = selectedPage == "Focus",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = { selectedPage = "Focus" }
+                            )
+                            BottomNavDestination(
+                                icon = Icons.Default.Schedule,
+                                label = if (isFocusLocked) "Locked" else "Routine",
+                                selected = selectedPage == "Routine",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (isFocusLocked) {
+                                        Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        selectedPage = "Routine"
+                                    }
                                 }
-                            }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.AutoAwesome,
-                            label = "AI Tutor",
-                            selected = selectedPage == "AI Tutor",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedPage = "AI Tutor" }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.Build,
-                            label = "Tools",
-                            selected = selectedPage == "Tools",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (isFocusLocked) {
-                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    selectedPage = "Tools"
+                            )
+                            BottomNavDestination(
+                                icon = Icons.Default.AutoAwesome,
+                                label = "AI Tutor",
+                                selected = selectedPage == "AI Tutor",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = { selectedPage = "AI Tutor" }
+                            )
+                            BottomNavDestination(
+                                icon = Icons.Default.Build,
+                                label = "Tools",
+                                selected = selectedPage == "Tools",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (isFocusLocked) {
+                                        Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        selectedPage = "Tools"
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
+                    } else {
+                        BookCurlNavigationHost(
+                            pageOrder = listOf("Focus", "Routine", "AI Tutor", "Tools"),
+                            navItems = listOf(
+                                BookNavItem(Icons.Default.Timer, "Focus", "Focus"),
+                                BookNavItem(Icons.Default.Schedule, "Routine", "Routine"),
+                                BookNavItem(Icons.Default.AutoAwesome, "AI Tutor", "AI Tutor"),
+                                BookNavItem(Icons.Default.Build, "Tools", "Tools")
+                            ),
+                            selectedPage = selectedPage,
+                            onSelectPage = { selectedPage = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) { page -> renderMainPage(page) }
                     }
                 }
                 SnackbarHost(
