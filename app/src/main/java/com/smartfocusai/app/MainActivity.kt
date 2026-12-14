@@ -56,6 +56,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
@@ -133,7 +134,7 @@ object FocusSchedulePrefs {
 // S13: explicit allowlist of tab names the "open_tab" intent extra may request. Anything not in
 // this set (from a malicious app crafting an intent, or a stale/garbled value) falls back to the
 // safe default "Focus" tab instead of being trusted.
-private val OPEN_TAB_ALLOWLIST = setOf("Focus Timer", "Focus", "Daily Routine", "Routine", "AI Tutor")
+private val OPEN_TAB_ALLOWLIST = setOf("Focus Timer", "Focus", "Daily Routine", "Routine", "AI Tutor", "Tools")
 
 private fun isValidTab(raw: String?): Boolean = raw != null && raw in OPEN_TAB_ALLOWLIST
 
@@ -143,6 +144,7 @@ private fun normalizeTabName(raw: String?): String {
         "Focus Timer", "Focus" -> "Focus"
         "Daily Routine", "Routine" -> "Routine"
         "AI Tutor" -> "AI Tutor"
+        "Tools" -> "Tools"
         else -> "Focus"
     }
 }
@@ -151,6 +153,7 @@ private fun pageIndex(page: String): Int = when (page) {
     "Focus" -> 0
     "Routine" -> 1
     "AI Tutor" -> 2
+    "Tools" -> 3
     else -> 0
 }
 
@@ -1157,6 +1160,15 @@ fun SmartFocusApp(
                                     }
                                 )
 
+                                "Tools" -> ToolsHubPage(
+                                    onOpenAiTutorScreen = { selectedPage = "AI Tutor" }
+                                )
+
+                                "AI Tutor" -> AiTutorPage(
+                                    accent = FocusPalette.Violet,
+                                    onExitToToolsHub = { selectedPage = "Tools" }
+                                )
+
                                 else -> AiTutorPage(accent = FocusPalette.Violet)
                             }
                         }
@@ -1164,7 +1176,7 @@ fun SmartFocusApp(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock (Focus · Routine · AI Tutor)
+                    // Unified Matte Jet-Black Editorial Floating Capsule Navigation Dock (Focus · Routine · AI Tutor · Tools)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1211,6 +1223,22 @@ fun SmartFocusApp(
                             activeContentColor = FocusPalette.Ink,
                             modifier = Modifier.weight(1f),
                             onClick = { selectedPage = "AI Tutor" }
+                        )
+                        BottomNavDestination(
+                            icon = Icons.Default.Build,
+                            label = "Tools",
+                            selected = selectedPage == "Tools",
+                            accent = FocusPalette.Marigold,
+                            activeBrush = FocusPalette.MarigoldPillBrush,
+                            activeContentColor = FocusPalette.Ink,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (isFocusLocked) {
+                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    selectedPage = "Tools"
+                                }
+                            }
                         )
                     }
                 }

@@ -84,6 +84,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     var currentChatId by mutableStateOf("")
     var screen by mutableStateOf("dashboard")
 
+    // True while the user is inside "settings" / "connectors" / "memory" / "syllabus_manager"
+    // because they tapped a card on the dedicated Tools bottom-nav tab (rather than reaching that
+    // screen from this page's own dashboard). Leaving the screen then returns to the Tools tab
+    // instead of this page's dashboard -- see AiTutorPage's maybeExitToToolsHub().
+    var cameFromToolsHub by mutableStateOf(false)
+
     // ---------------- Test Dashboard & Result Dashboard state ----------------
     // Shared Subject -> Chapter -> Paper Type selection flow used by BOTH "Test" (generates &
     // takes a brand-new paper) and "Result" (jumps straight to the already-submitted answers).

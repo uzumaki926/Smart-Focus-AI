@@ -135,7 +135,8 @@ import java.io.File
 @Composable
 fun AiTutorPage(
     accent: Color,
-    vm: AiTutorViewModel = viewModel()
+    vm: AiTutorViewModel = viewModel(),
+    onExitToToolsHub: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
@@ -581,11 +582,29 @@ fun AiTutorPage(
         openExternalWebUrlSafe(context, url.trim())
     }
 
+    // When one of the Connectors/My Memory/Manage Syllabus/API Settings screens was opened from
+    // the dedicated "Tools" bottom-nav tab (rather than from this page's own dashboard), leaving
+    // that screen should return the user to the Tools tab instead of landing them on the AI Tutor
+    // dashboard, which would otherwise feel like an unrelated tab switch.
+    fun maybeExitToToolsHub() {
+        if (vm.cameFromToolsHub) {
+            vm.cameFromToolsHub = false
+            onExitToToolsHub()
+        }
+    }
+
     fun navigateToDashboard() {
         showProviderMenu = false
         showAttachmentMenu = false
         vm.clearStatusNotice()
         vm.screen = "dashboard"
+        maybeExitToToolsHub()
+    }
+
+    fun finishSettingsAndMaybeExit(): Boolean {
+        val done = vm.finishSettings()
+        if (done) maybeExitToToolsHub()
+        return done
     }
 
     // Shared Test/Result flow screen steps back one step at a time instead of jumping
@@ -605,7 +624,7 @@ fun AiTutorPage(
 
     BackHandler(enabled = vm.screen != "dashboard") {
         if (vm.screen == "settings") {
-            vm.finishSettings()
+            finishSettingsAndMaybeExit()
         } else if (vm.screen == "test_flow") {
             handleTestFlowBack()
         } else {
@@ -1350,80 +1369,11 @@ fun AiTutorPage(
                                             )
                                         }
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            vm.refreshConnectorState()
-                                            vm.clearStatusNotice()
-                                            vm.screen = "connectors"
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Extension,
-                                            contentDescription = "Connectors",
-                                            tint = if (vm.isGoogleDriveConnected) FocusPalette.Marigold else Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    IconButton(
-                                        onClick = {
-                                            vm.clearStatusNotice()
-                                            vm.screen = "memory"
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Psychology,
-                                            contentDescription = "My Memory",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    IconButton(
-                                        onClick = {
-                                            vm.clearStatusNotice()
-                                            vm.screen = "syllabus_manager"
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                    ) {
-                                        Icon(
-                                            Icons.Default.CloudUpload,
-                                            contentDescription = "Manage Syllabus",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    IconButton(
-                                        onClick = {
-                                            expandAllProviders = false
-                                            vm.clearStatusNotice()
-                                            vm.tavilyStatusMessage = ""
-                                            vm.screen = "settings"
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.16f))
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Settings,
-                                            contentDescription = "API Settings",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    // The Connectors / My Memory / Manage Syllabus / API Settings icon
+                                    // buttons that used to live here were moved out to their own
+                                    // dedicated "Tools" bottom-nav tab (see ToolsHubPage) so this header
+                                    // stays compact and those options get full, legible cards instead of
+                                    // cramped 38dp icon buttons.
                                 }
 
                                 // Inline instant ask bar (jumps straight into chat & answers fast)
@@ -3434,7 +3384,7 @@ fun AiTutorPage(
                             Spacer(Modifier.height(8.dp))
                         }
                         Button(
-                            onClick = { vm.finishSettings() },
+                            onClick = { finishSettingsAndMaybeExit() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp),
@@ -4535,3 +4485,99 @@ fun AiTutorPage(
     }
 }
 
+/**
+ * Dedicated "Tools" bottom-nav tab: a single home for the Connectors & Cloud, My Memory, Manage
+ * Syllabus, and AI Providers & Keys screens. These used to be 4 small icon buttons crammed into
+ * the AI Tutor dashboard's header -- they now get full, legible cards on their own tab instead,
+ * and tapping one opens the existing screen (unchanged) inside the AI Tutor tab.
+ */
+@Composable
+fun ToolsHubPage(
+    vm: AiTutorViewModel = viewModel(),
+    onOpenAiTutorScreen: () -> Unit
+) {
+    val openScreen: (String) -> Unit = { target ->
+        vm.cameFromToolsHub = true
+        vm.clearStatusNotice()
+        vm.tavilyStatusMessage = ""
+        if (target == "connectors") vm.refreshConnectorState()
+        vm.screen = target
+        onOpenAiTutorScreen()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FocusPalette.Bg)
+            .padding(top = 2.dp)
+    ) {
+        Text(
+            text = "Tools & Settings",
+            color = FocusPalette.TextPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.4).sp
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "Connectors, memory, syllabus & your API keys -- all in one place",
+            color = FocusPalette.TextMuted,
+            fontSize = 12.5.sp
+        )
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TutorFeatureCard(
+                title = "Connectors & Cloud",
+                subtitle = "Google Drive, Tavily & more",
+                icon = Icons.Default.Extension,
+                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                borderColor = FocusPalette.Border,
+                iconBg = FocusPalette.Cyan,
+                modifier = Modifier.weight(1f),
+                onClick = { openScreen("connectors") }
+            )
+            TutorFeatureCard(
+                title = "My Memory",
+                subtitle = "What the AI remembers about you",
+                icon = Icons.Default.Psychology,
+                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                borderColor = FocusPalette.Border,
+                iconBg = FocusPalette.Violet,
+                modifier = Modifier.weight(1f),
+                onClick = { openScreen("memory") }
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TutorFeatureCard(
+                title = "Manage Syllabus",
+                subtitle = "Upload, replace or remove chapters",
+                icon = Icons.Default.CloudUpload,
+                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                borderColor = FocusPalette.Border,
+                iconBg = FocusPalette.Amber,
+                modifier = Modifier.weight(1f),
+                onClick = { openScreen("syllabus_manager") }
+            )
+            TutorFeatureCard(
+                title = "AI Providers & Keys",
+                subtitle = "Add or manage API keys",
+                icon = Icons.Default.Settings,
+                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                borderColor = FocusPalette.Border,
+                iconBg = FocusPalette.Indigo,
+                modifier = Modifier.weight(1f),
+                onClick = { openScreen("settings") }
+            )
+        }
+    }
+}
