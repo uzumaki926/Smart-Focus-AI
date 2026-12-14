@@ -384,7 +384,6 @@ fun AiTutorPage(
     var messageToFlag by remember { mutableStateOf<Triple<String, Int, GuruChatMessage>?>(null) }
     var showOutcomeMenu by remember { mutableStateOf(false) }
     var testAttemptToDelete by remember { mutableStateOf<GuruTestAttempt?>(null) }
-    var showWipeAllDataDialog by remember { mutableStateOf(false) }
     var zoomedLocalImagePath by remember { mutableStateOf<String?>(null) }
     var cropPendingTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
@@ -865,83 +864,6 @@ fun AiTutorPage(
             },
             dismissButton = {
                 TextButton(onClick = { messageToFlag = null }) {
-                    Text("Cancel", color = FocusPalette.TextMuted)
-                }
-            }
-        )
-    }
-
-    if (showWipeAllDataDialog) {
-        var confirmText by remember { mutableStateOf("") }
-        var wiping by remember { mutableStateOf(false) }
-        val ready = confirmText.trim().equals("DELETE", ignoreCase = true)
-
-        AlertDialog(
-            onDismissRequest = { if (!wiping) showWipeAllDataDialog = false },
-            containerColor = FocusPalette.Surface,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(21.dp))
-                    Text(
-                        "Delete All Local Data?",
-                        color = FocusPalette.Rose,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 16.sp
-                    )
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• Saved quiz mistakes, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
-                        color = FocusPalette.TextSecondary,
-                        fontSize = 11.8.sp,
-                        lineHeight = 16.5.sp
-                    )
-                    OutlinedTextField(
-                        value = confirmText,
-                        onValueChange = { confirmText = it.take(12) },
-                        label = { Text("Type DELETE to confirm", fontSize = 11.5.sp) },
-                        singleLine = true,
-                        enabled = !wiping,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = FocusPalette.Rose,
-                            unfocusedBorderColor = FocusPalette.BorderStrong,
-                            focusedTextColor = FocusPalette.TextPrimary,
-                            unfocusedTextColor = FocusPalette.TextPrimary
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = ready && !wiping,
-                    onClick = {
-                        wiping = true
-                        uiScope.launch {
-                            vm.prepareForDataReset()
-                            withContext(Dispatchers.IO) {
-                                SmartFocusDataReset.wipeAllLocalData(context)
-                            }
-                            showWipeAllDataDialog = false
-                            Toast.makeText(context, "All local data deleted. Restarting app…", Toast.LENGTH_SHORT).show()
-                            SmartFocusDataReset.restartAppFresh(context)
-                        }
-                    }
-                ) {
-                    Text(
-                        if (wiping) "Deleting…" else "Delete Everything",
-                        color = if (ready && !wiping) FocusPalette.Rose else FocusPalette.TextMuted,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !wiping, onClick = { showWipeAllDataDialog = false }) {
                     Text("Cancel", color = FocusPalette.TextMuted)
                 }
             }
@@ -2971,6 +2893,7 @@ private fun AiProviderKeysPanel(
     val availableProviders = vm.availableProviders()
     var showApiKeys by remember { mutableStateOf(false) }
     var showTavilyKey by remember { mutableStateOf(false) }
+    var showWipeAllDataDialog by remember { mutableStateOf(false) }
 
     fun openExternalUrl(url: String) {
         // S9: isSafeExternalUrl-equivalent gate (isSafeExternalWebUrl in AiProviderClient.kt)
@@ -4522,6 +4445,84 @@ private fun AiProviderKeysPanel(
                         }
                     }
                 }
+
+    if (showWipeAllDataDialog) {
+        var confirmText by remember { mutableStateOf("") }
+        var wiping by remember { mutableStateOf(false) }
+        val ready = confirmText.trim().equals("DELETE", ignoreCase = true)
+
+        AlertDialog(
+            onDismissRequest = { if (!wiping) showWipeAllDataDialog = false },
+            containerColor = FocusPalette.Surface,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(21.dp))
+                    Text(
+                        "Delete All Local Data?",
+                        color = FocusPalette.Rose,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "This permanently erases ALL Smart Focus AI data on this phone and resets the app:\n• All AI Tutor chats, attached photos, PDFs, diagrams & documents\n• All encrypted API keys & Google OAuth tokens (+ Keystore key)\n• Focus timer history, streaks & blocked attempt counters\n• Daily routine tasks & scheduled reminder alarms\n• Saved quiz mistakes, consent state & AI flag log\n\nFiles already saved to Downloads/ or Google Drive are NOT touched.",
+                        color = FocusPalette.TextSecondary,
+                        fontSize = 11.8.sp,
+                        lineHeight = 16.5.sp
+                    )
+                    OutlinedTextField(
+                        value = confirmText,
+                        onValueChange = { confirmText = it.take(12) },
+                        label = { Text("Type DELETE to confirm", fontSize = 11.5.sp) },
+                        singleLine = true,
+                        enabled = !wiping,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FocusPalette.Rose,
+                            unfocusedBorderColor = FocusPalette.BorderStrong,
+                            focusedTextColor = FocusPalette.TextPrimary,
+                            unfocusedTextColor = FocusPalette.TextPrimary
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = ready && !wiping,
+                    onClick = {
+                        wiping = true
+                        uiScope.launch {
+                            vm.prepareForDataReset()
+                            withContext(Dispatchers.IO) {
+                                SmartFocusDataReset.wipeAllLocalData(context)
+                            }
+                            showWipeAllDataDialog = false
+                            Toast.makeText(context, "All local data deleted. Restarting app…", Toast.LENGTH_SHORT).show()
+                            SmartFocusDataReset.restartAppFresh(context)
+                        }
+                    }
+                ) {
+                    Text(
+                        if (wiping) "Deleting…" else "Delete Everything",
+                        color = if (ready && !wiping) FocusPalette.Rose else FocusPalette.TextMuted,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !wiping, onClick = { showWipeAllDataDialog = false }) {
+                    Text("Cancel", color = FocusPalette.TextMuted)
+                }
+            }
+        )
+    }
+
 }
 
 /**

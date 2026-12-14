@@ -90,6 +90,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
     // instead of this page's dashboard -- see AiTutorPage's maybeExitToToolsHub().
     var cameFromToolsHub by mutableStateOf(false)
 
+    // True right after an onboarding/dropdown "connect your API key" action requests every
+    // provider card in AiProviderKeysPanel (now permanently embedded in the Tools tab) start
+    // expanded, instead of only the first one -- shared ViewModel state since the panel now lives
+    // in a different composable (ToolsHubPage) than the places that set this flag.
+    var expandAllProviders by mutableStateOf(false)
+
     // ---------------- Test Dashboard & Result Dashboard state ----------------
     // Shared Subject -> Chapter -> Paper Type selection flow used by BOTH "Test" (generates &
     // takes a brand-new paper) and "Result" (jumps straight to the already-submitted answers).
