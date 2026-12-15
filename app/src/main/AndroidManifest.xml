@@ -165,6 +165,13 @@
 
         </service>
 
+        <!-- Declared so Android actually delivers onTaskRemoved when the user swipes Smart Focus
+             AI away from Recents: the watcher then auto-disables the Accessibility Shield ONLY
+             when no Focus session is active (an active session/timer is never torn down). -->
+        <service
+            android:name=".TaskRemovalWatcherService"
+            android:exported="false" />
+
         <receiver
             android:name=".TimerNotificationReceiver"
             android:exported="false" />

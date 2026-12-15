@@ -106,6 +106,11 @@ internal object GuruSyllabusMemory {
     fun markingAndPatternSearchQuery(board: String, classLevel: String, subject: String, year: String): String =
         "$board Class $classLevel $subject exam pattern marking scheme question paper design blueprint $year".take(300)
 
+    /** Third, topic-depth query: fetches the chapter-wise/unit-wise full topic breakdown so the
+     * distilled syllabus isn't just chapter names but the complete sub-topic list too. */
+    fun topicWiseSearchQuery(board: String, classLevel: String, subject: String, year: String): String =
+        "$board Class $classLevel $subject complete chapter wise topic sub-topic list syllabus $year breakdown".take(300)
+
     /** Builds the JSON-only distillation prompt fed one raw web-search context blob at a time. */
     fun buildDistillPrompt(
         subject: String,
@@ -120,8 +125,8 @@ internal object GuruSyllabusMemory {
             Raw web text:
             $rawWebText
             Reply with ONLY a raw JSON object, no markdown code fences, no extra text, shaped exactly like:
-            {"syllabus": "concise comma or semicolon separated list of chapter/unit names actually found, or empty string if not found", "markingScheme": "concise description of how marks are actually awarded/deducted per question type if found, or empty string", "paperStructure": "concise description of the real exam paper's sections, question counts and mark distribution if found, or empty string"}
-            Keep each value under 420 characters.
+            {"syllabus": "comma or semicolon separated list of EVERY chapter/unit name actually found, including topic/sub-topic names when present, or empty string if not found", "markingScheme": "description of how marks are actually awarded/deducted per question type if found, or empty string", "paperStructure": "description of the real exam paper's sections, question counts and mark distribution if found, or empty string"}
+            Keep "syllabus" under 1400 characters (list the full chapter/topic breakdown, not a sample) and the other two values under 700 characters each.
         """.trimIndent()
     }
 

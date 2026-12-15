@@ -3096,14 +3096,12 @@ private fun AiProviderKeysPanel(
                     )
                 }
 
-                LazyColumn(
-                    modifier = panelModifier,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp)
+                Column(
+                    modifier = panelModifier.padding(top = 12.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Keystore plaintext fallback security warning banner (shown ONLY if OEM Keystore failed)
                     if (SecurePrefs.isUsingPlaintextFallback(context)) {
-                        item {
                             Surface(
                                 color = FocusPalette.Amber.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(16.dp),
@@ -3124,10 +3122,8 @@ private fun AiProviderKeysPanel(
                                     )
                                 }
                             }
-                        }
                     }
 
-                    item {
                         Surface(
                             color = FocusPalette.Emerald.copy(alpha = 0.10f),
                             shape = RoundedCornerShape(16.dp),
@@ -3163,9 +3159,7 @@ private fun AiProviderKeysPanel(
                                 }
                             }
                         }
-                    }
 
-                    item {
                         Text(
                             text = "AI PROVIDERS",
                             color = FocusPalette.TextMuted,
@@ -3174,9 +3168,8 @@ private fun AiProviderKeysPanel(
                             letterSpacing = 1.sp,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                    }
 
-                    items(allProviders, key = { it.id }) { provider ->
+                    allProviders.forEach { provider ->
                         val isConnected = vm.isProviderSavedConnected(provider.id)
                         val isSelected = vm.selectedProviderId == provider.id && isConnected
                         val draftKeyNow = vm.draftKeys[provider.id].orEmpty()
@@ -3797,7 +3790,6 @@ private fun AiProviderKeysPanel(
                         }
                     }
 
-                    item {
                         Text(
                             text = "WEB SEARCH (OPTIONAL)",
                             color = FocusPalette.TextMuted,
@@ -3806,9 +3798,7 @@ private fun AiProviderKeysPanel(
                             letterSpacing = 1.sp,
                             modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                         )
-                    }
 
-                    item {
                         val hasDedicatedImgKey = vm.savedImageApiKey.isNotBlank()
                         val hasAnyImgKey = vm.hasAnyImageGenApiKey()
                         val detectedImgCfg = remember(vm.draftImageApiKey, vm.draftImageCfAccountId) {
@@ -4020,9 +4010,7 @@ private fun AiProviderKeysPanel(
                                 }
                             }
                         }
-                    }
 
-                    item {
                         val hasTavilySaved = vm.savedTavilyKey.isNotBlank()
                         Surface(
                             color = FocusPalette.Surface,
@@ -4236,9 +4224,8 @@ private fun AiProviderKeysPanel(
                                 }
                             }
                         }
-                    }
 
-                    item {
+                    Column {
                         if (vm.statusMessage.isNotBlank()) {
                             if (vm.statusIsInfo) {
                                 InfoBanner(vm.statusMessage, onDismiss = { vm.clearStatusNotice() })
@@ -4334,7 +4321,6 @@ private fun AiProviderKeysPanel(
                     }
 
                     // 1-Tap Delete All Local Data / Reset App + Local AI Flag Log Reset
-                    item {
                         var flagCount by remember { mutableStateOf(AiContentFlagLog.getFlagCount(context)) }
                         Surface(
                             color = FocusPalette.Rose.copy(alpha = 0.06f),
@@ -4443,7 +4429,6 @@ private fun AiProviderKeysPanel(
                                 }
                             }
                         }
-                    }
                 }
 
     if (showWipeAllDataDialog) {
@@ -4545,15 +4530,16 @@ fun ToolsHubPage(
         onOpenAiTutorScreen()
     }
 
-    // Note: the header + 3 feature cards are a plain (non-scrolling) Column, and
-    // [AiProviderKeysPanel] below them owns its own internal LazyColumn and scrolls on its own
-    // within the remaining vertical space -- two independently-scrolling lists must never be
-    // nested inside one another in Compose, so this fixed-header-plus-scrolling-body split is the
-    // safe way to put the full key panel "directly below" the cards on the very same screen.
+    // The WHOLE Tools page -- header, feature cards and the full API-keys panel -- scrolls as
+    // one continuous page (previously only the small keys panel at the bottom scrolled while
+    // everything above it was frozen, which made the screen feel stuck/cut off). The panel is
+    // now a plain Column (no nested LazyColumn), so there is exactly one vertical scroll
+    // container here and nothing can fight it.
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(FocusPalette.Bg)
+            .verticalScroll(rememberScrollState())
             .padding(top = 2.dp)
     ) {
         Text(
@@ -4637,9 +4623,7 @@ fun ToolsHubPage(
             vm = vm,
             accent = FocusPalette.Violet,
             onOpenConnectors = { openScreen("connectors") },
-            panelModifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+            panelModifier = Modifier.fillMaxWidth()
         )
     }
 }

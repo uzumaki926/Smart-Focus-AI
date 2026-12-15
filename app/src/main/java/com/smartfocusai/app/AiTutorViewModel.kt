@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -3240,21 +3241,35 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             val classLevel = studentClassLevel()
             val year = GuruSyllabusMemory.currentAcademicYear()
             val tavilyKey = savedTavilyKey
-            val rawWebText = withContext(Dispatchers.IO) {
+            // Thorough, off-main-thread fetch: three complementary Tavily queries (official
+            // syllabus, marking/pattern, and a chapter-wise topic breakdown) x6 results each,
+            // with one full retry after a short backoff so a transient network/Tavily hiccup
+            // can't silently skip the yearly syllabus learn (that was the "sometimes nothing
+            // loads" path). The whole block stays on Dispatchers.IO.
+            suspend fun fetchSyllabusBlob(): String = withContext(Dispatchers.IO) {
                 val q1 = GuruSyllabusMemory.syllabusSearchQuery(board, classLevel, clean, year)
                 val q2 = GuruSyllabusMemory.markingAndPatternSearchQuery(board, classLevel, clean, year)
-                val r1 = searchGuruWeb(apiKey = tavilyKey, query = q1, maxResults = 4, includeImages = false).getOrNull()
-                val r2 = searchGuruWeb(apiKey = tavilyKey, query = q2, maxResults = 4, includeImages = false).getOrNull()
+                val q3 = GuruSyllabusMemory.topicWiseSearchQuery(board, classLevel, clean, year)
+                val r1 = searchGuruWeb(apiKey = tavilyKey, query = q1, maxResults = 6, includeImages = false).getOrNull()
+                val r2 = searchGuruWeb(apiKey = tavilyKey, query = q2, maxResults = 6, includeImages = false).getOrNull()
+                val r3 = searchGuruWeb(apiKey = tavilyKey, query = q3, maxResults = 6, includeImages = false).getOrNull()
                 buildString {
-                    if (!r1?.contextText.isNullOrBlank()) append(r1!!.contextText.take(2500))
-                    if (!r2?.contextText.isNullOrBlank()) {
-                        if (isNotEmpty()) append("\n\n")
-                        append(r2!!.contextText.take(2500))
+                    for (r in listOf(r1, r2, r3)) {
+                        val text = r?.contextText
+                        if (!text.isNullOrBlank()) {
+                            if (isNotEmpty()) append("\n\n")
+                            append(text.take(3000))
+                        }
                     }
                 }
             }
+            var rawWebText = fetchSyllabusBlob()
+            if (rawWebText.isBlank()) {
+                delay(800)
+                rawWebText = fetchSyllabusBlob()
+            }
             if (rawWebText.isBlank()) return
-            val distillPrompt = GuruSyllabusMemory.buildDistillPrompt(clean, board, classLevel, year, rawWebText.take(5000))
+            val distillPrompt = GuruSyllabusMemory.buildDistillPrompt(clean, board, classLevel, year, rawWebText.take(7000))
             val res = requestTestJson(distillPrompt, AiTaskKind.CHAT)
             val parsed = res.getOrNull()?.let { GuruSyllabusMemory.parseDistillResponse(it) }
             if (parsed != null) {
@@ -3349,7 +3364,11 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
             var lastResult: Result<String>? = null
             var anySuccess = false
             val merged = LinkedHashMap<String, String>() // dedupe key -> original display text
-            val maxAttempts = if (isGrammar) 1 else 3
+            // Grammar topic lists get the same multi-attempt union treatment as chapter lists:
+            // a single AI call is non-deterministic and routinely returned only a handful of
+            // topics (the "only a few grammar topics load" bug). Retrying and unioning until
+            // an attempt adds nothing new converges on the full set.
+            val maxAttempts = 3
             for (attempt in 0 until maxAttempts) {
                 // Keep the web-search excerpt only on the very first attempt — later attempts go
                 // in "pure knowledge" mode so a short/partial excerpt can't anchor every retry to
@@ -3385,7 +3404,10 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 chapterCache[cacheKey] = chapters
                 // Save as this subject/section's trusted complete list for the rest of the
                 // academic year — "make AI learn and save these chapters when all chapters load".
-                if (!isGrammar) {
+                // Grammar lists persist too (they used to refetch every visit, which felt slow),
+                // but only once the converged union is plausibly complete so a rare bad partial
+                // can never be frozen onto disk for the whole year.
+                if (!isGrammar || chapters.size >= 8) {
                     withContext(Dispatchers.IO) { GuruChapterListMemory.save(appCtx, cacheKey, chapters) }
                 }
             } else if (lastResult?.isSuccess == true) {

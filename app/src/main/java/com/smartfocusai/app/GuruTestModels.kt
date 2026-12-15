@@ -211,8 +211,9 @@ internal object GuruTestPrompts {
      * Sandhi, Samas — kept apart from the Literature chapter list above. */
     fun buildGrammarTopicListPrompt(subject: String, board: String, classLevel: String): String {
         return """
-            List the standard $subject Grammar topics taught as part of the Class $classLevel $board board $subject syllabus for the current academic year (for example, for English: Tenses, Active and Passive Voice, Narration, Modals, Articles, Clauses, Determiners, Punctuation; for Hindi: Sandhi, Samas, Alankar, Vachya, Karak, Kaal, Muhavare, Paryayvachi/Vilom Shabd — pick the ones genuinely in this board's syllabus, in the same language/script the subject is normally taught in).
-            Reply with ONLY a raw JSON array of topic name strings, in a sensible teaching order, no markdown code fences, no extra text, for example ["Tenses","Active and Passive Voice"].
+            List the COMPLETE set of $subject Grammar topics taught across the full-year Class $classLevel $board board $subject syllabus for the current academic year — every single topic, in syllabus/teaching order (for English this means the whole spread: Tenses, Active and Passive Voice, Voice, Narration/Reported Speech, Modals, Articles, Prepositions, Conjunctions, Clauses, Determiners, Quantifiers, Question Tags, Phrasal Verbs, Idioms & Phrases, Punctuation, Spelling, Vocabulary, Comprehension skills etc.; for Hindi: Sandhi, Samas, Alankar, Vachya, Karak, Kaal, Muhavare, Paryayvachi/Vilom Shabd, Utpreksha, Alochana etc. — keep only the ones genuinely in this board's syllabus, in the same language/script the subject is normally taught in).
+            A full-year board syllabus almost always covers at least 15–30 distinct grammar topics — if you can only think of a handful, you are truncating: think harder and list every topic actually taught during the year. Never return a sample or summary subset.
+            Reply with ONLY a raw JSON array of topic name strings, in a sensible teaching order, no markdown code fences, no extra text, for example ["Tenses","Active and Passive Voice","Narration"].
         """.trimIndent()
     }
 

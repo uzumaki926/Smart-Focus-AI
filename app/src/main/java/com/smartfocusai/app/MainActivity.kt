@@ -24,7 +24,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import java.lang.ref.WeakReference
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1312,11 +1311,9 @@ private fun BottomNavDestination(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val labelColor by animateColorAsState(
-        targetValue = if (selected) activeContentColor else Color(0xFFB5ACA3),
-        animationSpec = tween(durationMillis = 220),
-        label = "nav_label_color"
-    )
+    // Icon-only, compact destination: no text label rendered (the `label` argument is kept as
+    // the icon's contentDescription for accessibility). The active pill + icon tint alone
+    // communicate selection, matching the unlocked book-curl dock.
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(99.dp))
@@ -1330,22 +1327,14 @@ private fun BottomNavDestination(
                 }
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (selected) activeContentColor else Color(0xFFD6CEC6),
-            modifier = Modifier.size(19.dp)
-        )
-        Text(
-            text = label,
-            color = labelColor,
-            fontSize = 9.5.sp,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-            maxLines = 1
+            modifier = Modifier.size(20.dp)
         )
     }
 }

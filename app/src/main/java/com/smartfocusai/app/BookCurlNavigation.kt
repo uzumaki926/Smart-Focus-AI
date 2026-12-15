@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -43,14 +42,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -363,12 +361,18 @@ private fun BookCurlPagerStage(
         }
 
         if (activeTurn) {
+            // Direction-aware turn: navigating toward Focus (target below base) keeps the
+            // classic bottom-right peel so the revealed page sweeps in right-to-left; navigating
+            // toward Tools (target above base) mirrors the whole curl horizontally so the new
+            // page sweeps in from the opposite (left) side instead of always peeling the same way.
+            val mirror = target > base
+
             // OVER layer -- the turning page, clipped along the live curl fold line, with its
             // own opaque backdrop so the revealed page can never bleed through it.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .clip(GenericShape { size, _ -> buildCurlClipPath(size, t) })
+                    .clip(GenericShape { size, _ -> buildCurlClipPath(size, t, mirror) })
                     .background(FocusPalette.Bg)
             ) {
                 pageContent(base)
@@ -378,17 +382,31 @@ private fun BookCurlPagerStage(
             // exact endpoints where the geometry degenerates to nothing).
             if (t > 0.002f && t < 0.998f) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCurlFlap(size, t)
+                    if (mirror) {
+                        withTransform({
+                            translate(size.width, 0f)
+                            scale(-1f, 1f)
+                        }) {
+                            drawCurlFlap(size, t)
+                        }
+                    } else {
+                        drawCurlFlap(size, t)
+                    }
                 }
             }
         }
     }
 }
 
-private fun Path.buildCurlClipPath(size: Size, t: Float) {
+private fun Path.buildCurlClipPath(size: Size, t: Float, mirror: Boolean) {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return
+    // Direction-aware mirror: for a forward turn every x coordinate is flipped about the
+    // page's vertical centre line (x -> w - x) while the path is built, so the curl peels
+    // from the bottom-left instead of the bottom-right. Done coordinate-wise (no Matrix
+    // API needed); y coordinates are untouched.
+    val mx: (Float) -> Float = if (mirror) { x -> w - x } else { x -> x }
     val bx = w * (1f - 1.35f * t)
     val climbDistance = (h + w * 1.15f) * t
     val tx: Float
@@ -403,41 +421,41 @@ private fun Path.buildCurlClipPath(size: Size, t: Float) {
 
     if (ty > 0f) {
         if (bx >= 0f) {
-            moveTo(0f, 0f)
-            lineTo(w, 0f)
-            lineTo(w, ty)
-            lineTo(bx, h)
-            lineTo(0f, h)
+            moveTo(mx(0f), 0f)
+            lineTo(mx(w), 0f)
+            lineTo(mx(w), ty)
+            lineTo(mx(bx), h)
+            lineTo(mx(0f), h)
             close()
         } else {
             val slope = (h - ty) / (bx - w)
             val ly = (ty + slope * (0f - w)).coerceAtLeast(0f)
-            moveTo(0f, 0f)
-            lineTo(w, 0f)
-            lineTo(w, ty)
-            lineTo(0f, ly)
+            moveTo(mx(0f), 0f)
+            lineTo(mx(w), 0f)
+            lineTo(mx(w), ty)
+            lineTo(mx(0f), ly)
             close()
         }
     } else {
         if (bx >= 0f) {
-            moveTo(0f, 0f)
-            lineTo(tx.coerceAtLeast(0f), 0f)
-            lineTo(bx, h)
-            lineTo(0f, h)
+            moveTo(mx(0f), 0f)
+            lineTo(mx(tx.coerceAtLeast(0f)), 0f)
+            lineTo(mx(bx), h)
+            lineTo(mx(0f), h)
             close()
         } else {
             val denom = bx - tx
             if (abs(denom) < 0.001f) {
-                moveTo(0f, 0f)
-                lineTo(w, 0f)
-                lineTo(0f, h)
+                moveTo(mx(0f), 0f)
+                lineTo(mx(w), 0f)
+                lineTo(mx(0f), h)
                 close()
             } else {
                 val slope = h / denom
                 val ly = (slope * (0f - tx)).coerceIn(0f, h)
-                moveTo(0f, 0f)
-                lineTo(tx.coerceAtLeast(0f), 0f)
-                lineTo(0f, ly)
+                moveTo(mx(0f), 0f)
+                lineTo(mx(tx.coerceAtLeast(0f)), 0f)
+                lineTo(mx(0f), ly)
                 close()
             }
         }
@@ -605,7 +623,7 @@ private fun ContinuousNavDock(
                     modifier = Modifier
                         .padding(start = pillOffset)
                         .width(cellWidth)
-                        .height(38.dp)
+                        .height(30.dp)
                         .clip(RoundedCornerShape(99.dp))
                         .background(FocusPalette.MarigoldPillBrush)
                         .border(1.dp, FocusPalette.Marigold.copy(alpha = 0.55f), RoundedCornerShape(99.dp))
@@ -620,25 +638,20 @@ private fun ContinuousNavDock(
                 items.forEachIndexed { index, item ->
                     val dist = abs(progress - index)
                     val isActive = dist < 0.48f
+                    // Icon-only, compact dock: no text labels -- the active pill + icon tint
+                    // alone communicate the selected destination (label kept as contentDescription
+                    // for accessibility).
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
                             imageVector = item.icon,
                             contentDescription = item.label,
                             tint = if (isActive) FocusPalette.Ink else Color(0xFFD6CEC6),
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Text(
-                            text = item.label,
-                            color = if (isActive) FocusPalette.Ink else Color(0xFFB5ACA3),
-                            fontSize = 9.5.sp,
-                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
-                            maxLines = 1
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
