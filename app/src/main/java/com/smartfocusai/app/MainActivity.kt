@@ -374,7 +374,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleNavigationIntent(intent)
+        // Process share/OAuth/preset intents ONLY on fresh creation. On rotation or process
+        // recreation the same intent re-runs here and would duplicate the shared-text/image
+        // import, re-exchange an already-used OAuth code (invalid_grant), or re-show the preset
+        // dialog. New intents for this singleTask activity always arrive via onNewIntent below.
+        if (savedInstanceState == null) {
+            handleNavigationIntent(intent)
+        }
 
         setContent {
             SmartFocusApp(
