@@ -433,15 +433,23 @@ class FocusTimerService : Service() {
     private val watchdogRunnable = object : Runnable {
         override fun run() {
             if (isDestroyed) return
-            val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
-            if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
-                runOnMain { FocusOverlayLockManager.hideAll(this@FocusTimerService) }
-                return
-            }
-            enforceForegroundWatchdog(snapshot)
-            val intervalMs = if (AccessibilityHelper.hasOverlayPermission(this@FocusTimerService)) 550L else 2_000L
-            if (!isDestroyed) {
-                watchdogHandler?.postDelayed(this, intervalMs)
+            try {
+                val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
+                if (!snapshot.isActive || snapshot.isPaused || snapshot.remainingMs <= 0L) {
+                    runOnMain { FocusOverlayLockManager.hideAll(this@FocusTimerService) }
+                    return
+                }
+                enforceForegroundWatchdog(snapshot)
+                val intervalMs = if (AccessibilityHelper.hasOverlayPermission(this@FocusTimerService)) 550L else 2_000L
+                if (!isDestroyed) {
+                    watchdogHandler?.postDelayed(this, intervalMs)
+                }
+            } catch (_: Exception) {
+                // A watchdog tick must never kill the process — retry on the next tick instead,
+                // so lock enforcement keeps running even if one check fails unexpectedly.
+                if (!isDestroyed) {
+                    watchdogHandler?.postDelayed(this, 2_000L)
+                }
             }
         }
     }
@@ -458,47 +466,53 @@ class FocusTimerService : Service() {
 
     private val timerRunnable = object : Runnable {
         override fun run() {
-            val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
+            try {
+                val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
 
-            if (!snapshot.isActive) {
-                FocusOverlayLockManager.hideAll(this@FocusTimerService)
-                stopForegroundAndSelf()
-                return
-            }
-
-            if (snapshot.isPaused) {
-                FocusOverlayLockManager.hideAll(this@FocusTimerService)
-                stopForegroundAndSelf(keepOverlayIfLocked = false)
-                return
-            }
-
-            if (snapshot.remainingMs <= 0L) {
-                cancelCompletionAlarm(this@FocusTimerService)
-                FocusSessionStore.clearAllowedExternalSession()
-                FocusOverlayLockManager.hideAll(this@FocusTimerService)
-                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
-                val summary = FocusSessionStore.completeSession(this@FocusTimerService)
-                if (summary != null) {
-                    showCompletionNotification(this@FocusTimerService, summary)
+                if (!snapshot.isActive) {
+                    FocusOverlayLockManager.hideAll(this@FocusTimerService)
+                    stopForegroundAndSelf()
+                    return
                 }
-                stopForegroundAndSelf()
-                return
+
+                if (snapshot.isPaused) {
+                    FocusOverlayLockManager.hideAll(this@FocusTimerService)
+                    stopForegroundAndSelf(keepOverlayIfLocked = false)
+                    return
+                }
+
+                if (snapshot.remainingMs <= 0L) {
+                    cancelCompletionAlarm(this@FocusTimerService)
+                    FocusSessionStore.clearAllowedExternalSession()
+                    FocusOverlayLockManager.hideAll(this@FocusTimerService)
+                    MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
+                    val summary = FocusSessionStore.completeSession(this@FocusTimerService)
+                    if (summary != null) {
+                        showCompletionNotification(this@FocusTimerService, summary)
+                    }
+                    stopForegroundAndSelf()
+                    return
+                }
+
+                FocusOverlayLockManager.updateIfVisible(this@FocusTimerService, snapshot)
+
+                val remMin = ((snapshot.remainingMs + 59_999L) / 60_000L).toInt()
+                if (remMin != lastWidgetMinuteBucket) {
+                    lastWidgetMinuteBucket = remMin
+                    SmartFocusWidgetProvider.refreshAll(this@FocusTimerService)
+                }
+
+                if (canPostNotifications(this@FocusTimerService)) {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.notify(NOTIFICATION_ID, buildOngoingNotification(snapshot))
+                }
+
+                handler.postDelayed(this, 1000L)
+            } catch (_: Exception) {
+                // A single timer tick must never crash the app (notification/overlay/
+                // session-store hiccup) — keep the timer ticking on the next second.
+                handler.postDelayed(this, 1000L)
             }
-
-            FocusOverlayLockManager.updateIfVisible(this@FocusTimerService, snapshot)
-
-            val remMin = ((snapshot.remainingMs + 59_999L) / 60_000L).toInt()
-            if (remMin != lastWidgetMinuteBucket) {
-                lastWidgetMinuteBucket = remMin
-                SmartFocusWidgetProvider.refreshAll(this@FocusTimerService)
-            }
-
-            if (canPostNotifications(this@FocusTimerService)) {
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                manager.notify(NOTIFICATION_ID, buildOngoingNotification(snapshot))
-            }
-
-            handler.postDelayed(this, 1000L)
         }
     }
 
