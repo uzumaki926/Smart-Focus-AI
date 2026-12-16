@@ -1187,7 +1187,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                 setInfoNotice("Photo cropped & sharpened for HD AI reading.")
                 val currentChats = chats
                 viewModelScope.launch(Dispatchers.IO) {
-                    AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats)
+                    runCatching { AiTutorStorage.deleteImageFileIfUnreferenced(appCtx, oldPath, currentChats) }
                 }
             } else if (res.isFailure) {
                 setErrorNotice("Could not crop photo: ${res.exceptionOrNull()?.message ?: "Unknown error"}")
@@ -1324,7 +1324,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         if (removed != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteAttachmentsForChat(appCtx, removed, remaining)
+                runCatching { AiTutorStorage.deleteAttachmentsForChat(appCtx, removed, remaining) }
             }
         }
     }
@@ -1340,7 +1340,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         }
         updateAndPersistChats(updatedChats)
         viewModelScope.launch(Dispatchers.IO) {
-            AiTutorStorage.deleteAttachmentsForMessages(appCtx, listOf(removedMsg), updatedChats)
+            runCatching { AiTutorStorage.deleteAttachmentsForMessages(appCtx, listOf(removedMsg), updatedChats) }
         }
     }
 
@@ -1739,7 +1739,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         // Clean up any images, generated diagrams, PDFs, and PPTX slides from truncated/replaced messages
         if (discardedMessages.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteAttachmentsForMessages(appCtx, discardedMessages, newChatList)
+                runCatching { AiTutorStorage.deleteAttachmentsForMessages(appCtx, discardedMessages, newChatList) }
             }
         }
 
@@ -2907,7 +2907,7 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
         updateAndPersistChats(trimmedChats)
         if (discardedReplies.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                AiTutorStorage.deleteAttachmentsForMessages(appCtx, discardedReplies, trimmedChats)
+                runCatching { AiTutorStorage.deleteAttachmentsForMessages(appCtx, discardedReplies, trimmedChats) }
             }
         }
 
