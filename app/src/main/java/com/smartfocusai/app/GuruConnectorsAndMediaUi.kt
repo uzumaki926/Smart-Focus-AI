@@ -72,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1108,7 +1109,7 @@ internal fun GuruConnectorsScreen(
     var clientIdDraft by remember(account.clientId) { mutableStateOf(account.clientId) }
     var manualTokenDraft by remember { mutableStateOf("") }
     var showAdvancedOAuth by remember { mutableStateOf(false) }
-    var showSetupGuide by remember { mutableStateOf(false) }
+    var showSetupGuide by rememberSaveable { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf("") }
     var bannerMsg by remember { mutableStateOf("") }
     var bannerIsError by remember { mutableStateOf(false) }

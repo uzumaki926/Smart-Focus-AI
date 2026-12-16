@@ -451,7 +451,7 @@ internal fun FocusHubPage(
 
     var overlayEnabled by remember { mutableStateOf(AccessibilityHelper.hasOverlayPermission(context)) }
     var isScreenPinned by remember { mutableStateOf(MainActivity.isScreenPinned(context)) }
-    var showFullPrivacyPolicyDialog by remember { mutableStateOf(false) }
+    var showFullPrivacyPolicyDialog by rememberSaveable { mutableStateOf(false) }
     val essentialApps = remember { AccessibilityHelper.resolveEssentialQuickApps(context) }
 
     // Re-check optional Screen Lock Overlay permission when returning from Settings
