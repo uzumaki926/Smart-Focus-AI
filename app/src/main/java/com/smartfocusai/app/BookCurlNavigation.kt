@@ -617,7 +617,10 @@ private fun ContinuousNavDock(
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val cellWidth = maxWidth / count
-                val pillOffset = cellWidth * progress
+                // Spring settle to page 0 can transiently overshoot below zero (dampingRatio
+                // < 1) — clamp so the pill offset can never feed negative padding (which threw
+                // "Padding must be non-negative" and crashed the app on the nav dock).
+                val pillOffset = (cellWidth * progress).coerceAtLeast(0.dp)
 
                 Box(
                     modifier = Modifier
