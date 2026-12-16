@@ -3894,7 +3894,8 @@ private fun AiProviderKeysPanel(
                                                 border = BorderStroke(1.dp, FocusPalette.Violet.copy(alpha = 0.5f)),
                                                 modifier = Modifier.height(32.dp)
                                             ) {
-                                                Icon(Icons.Default.OpenInNew, null, tint = FocusPalette.Violet, modifier = Modifier.size(13.dp))
+                                                // Decorative — the button's Text(label) is the accessible name.
+                                                Icon(Icons.Default.OpenInNew, contentDescription = null, tint = FocusPalette.Violet, modifier = Modifier.size(13.dp))
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(label, color = FocusPalette.Violet, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }

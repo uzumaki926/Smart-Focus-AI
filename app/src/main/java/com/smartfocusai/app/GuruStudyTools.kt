@@ -476,7 +476,8 @@ internal fun InteractiveStudyDeckDialog(
                             .background(FocusPalette.BotanicalHeroBrush),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AutoAwesome, null, tint = FocusPalette.Marigold, modifier = Modifier.size(17.dp))
+                        // Decorative — the "Study Deck" title text beside it is the accessible name.
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = FocusPalette.Marigold, modifier = Modifier.size(17.dp))
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {

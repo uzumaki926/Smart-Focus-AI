@@ -520,7 +520,8 @@ internal fun AssistantMessageBubble(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, null, tint = FocusPalette.Rose, modifier = Modifier.size(12.dp))
+                            // Decorative — "Find Videos" text below is the accessible name.
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = FocusPalette.Rose, modifier = Modifier.size(12.dp))
                             Text("Find Videos", color = FocusPalette.Rose, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
