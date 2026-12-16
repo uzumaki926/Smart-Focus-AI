@@ -968,6 +968,14 @@ object FocusSessionStore {
         existingJson: String?,
         record: FocusSessionRecord
     ): String {
+        // If the stored history is unreadable, keep the raw payload instead of rewriting the
+        // whole log with only the new record — one corrupt history must never be destroyed by
+        // the next append (the new record is skipped only in this rare corrupt case; all other
+        // session stats are still credited by the caller as before).
+        if (!existingJson.isNullOrBlank()) {
+            val rootParseOk = runCatching { JSONArray(existingJson) }.isSuccess
+            if (!rootParseOk) return existingJson
+        }
         val existing = parseSessionLogs(existingJson)
         val combined = (listOf(record) + existing).take(MAX_SESSION_LOGS)
         val arr = JSONArray()

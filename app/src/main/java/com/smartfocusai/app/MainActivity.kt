@@ -616,6 +616,15 @@ private fun loadRoutineTasks(prefs: SharedPreferences): List<RoutineTask> {
             )
         }
     } catch (_: Exception) {
+        // Corrupt/unreadable payload: stash the raw string first so no later write can
+        // silently destroy it. The parsed list still falls through as before (empty view),
+        // but the original bytes remain recoverable from the backup key.
+        runCatching {
+            val raw = prefs.getString("routine_tasks", null)
+            if (!raw.isNullOrBlank()) {
+                prefs.edit().putString("routine_tasks_unreadable_backup", raw).apply()
+            }
+        }
     }
     if (shouldResetChecks && list.isNotEmpty()) {
         persistRoutineTasks(prefs, list)
