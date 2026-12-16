@@ -184,9 +184,11 @@
             android:name=".RoutineTaskAlarmReceiver"
             android:exported="false" />
 
+        <!-- exported=false: APPWIDGET_UPDATE comes from the system, which always reaches
+             non-exported receivers; this stops third-party apps spoofing fake updates. -->
         <receiver
             android:name=".SmartFocusWidgetProvider"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
