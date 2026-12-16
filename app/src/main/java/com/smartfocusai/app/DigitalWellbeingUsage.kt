@@ -58,6 +58,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1386,7 +1388,12 @@ internal object DigitalWellbeingUsage {
 @Composable
 fun AppUsagePage(accent: Color) {
     val context = LocalContext.current
-    var selectedPeriod by remember { mutableStateOf(UsagePeriod.DAILY) }
+    // Survive rotation: keep the picked period (enums need an explicit saver to be saveable).
+    val usagePeriodSaver = Saver<UsagePeriod, String>(
+        save = { it.name },
+        restore = { name -> UsagePeriod.entries.firstOrNull { it.name == name } }
+    )
+    var selectedPeriod by rememberSaveable(stateSaver = usagePeriodSaver) { mutableStateOf(UsagePeriod.DAILY) }
     var hasPermission by remember { mutableStateOf(DigitalWellbeingUsage.hasUsageAccess(context)) }
     var snapshot by remember { mutableStateOf<UsageReportSnapshot?>(null) }
     var showAllApps by remember { mutableStateOf(false) }

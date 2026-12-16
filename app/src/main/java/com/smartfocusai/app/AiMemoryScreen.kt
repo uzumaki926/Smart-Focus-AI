@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +57,8 @@ internal fun AiMemoryScreen(accent: Color) {
     val context = LocalContext.current
     var facts by remember { mutableStateOf(SmartFocusMemory.facts(context)) }
     var info by remember { mutableStateOf(SmartFocusMemory.storageInfo(context)) }
-    var draft by remember { mutableStateOf("") }
+    // Saveable so the user's half-typed fact survives rotation/process recreation.
+    var draft by rememberSaveable { mutableStateOf("") }
 
     fun refresh() {
         facts = SmartFocusMemory.facts(context)
