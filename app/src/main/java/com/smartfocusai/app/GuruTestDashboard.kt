@@ -105,7 +105,7 @@ private fun TestSubjectStep(vm: AiTutorViewModel) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         StepHeader(title, "Pick a subject (based on your Class ${vm.studentClassLevel()} profile)")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(subjects) { subject ->
+            items(subjects, key = { it }) { subject ->
                 PickerRow(subject, FocusPalette.Coral) { vm.selectTestSubjectAndLoadChapters(subject) }
             }
         }
@@ -121,7 +121,8 @@ private fun TestCategoryStep(vm: AiTutorViewModel) {
                 listOf(
                     "literature" to "📖 Literature (Prose & Poetry)",
                     "grammar" to "✍️ Grammar"
-                )
+                ),
+                key = { it.first }
             ) { (id, label) ->
                 PickerRow(label, FocusPalette.Coral) { vm.selectTestCategory(id) }
             }
@@ -160,7 +161,7 @@ private fun TestChapterStep(vm: AiTutorViewModel) {
         }
         if (vm.testChapterOptions.isNotEmpty()) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f, fill = false)) {
-                items(vm.testChapterOptions) { chapter ->
+                items(vm.testChapterOptions, key = { it }) { chapter ->
                     PickerRow(chapter, FocusPalette.Violet) { vm.selectTestChapter(chapter) }
                 }
             }
@@ -202,7 +203,7 @@ private fun TestTypeStep(vm: AiTutorViewModel) {
             }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(types) { type ->
+            items(types, key = { it }) { type ->
                 PickerRow(type.label, FocusPalette.Emerald) { vm.selectTestType(type) }
             }
         }
@@ -217,7 +218,7 @@ private fun TestCountStep(vm: AiTutorViewModel) {
             Text(vm.testGenerationError, color = FocusPalette.Rose, fontSize = 12.5.sp, modifier = Modifier.padding(bottom = 10.dp))
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(GuruTestCurriculum.QUESTION_COUNT_OPTIONS) { count ->
+            items(GuruTestCurriculum.QUESTION_COUNT_OPTIONS, key = { it }) { count ->
                 PickerRow("$count questions", FocusPalette.Marigold) { vm.selectTestCount(count) }
             }
         }
