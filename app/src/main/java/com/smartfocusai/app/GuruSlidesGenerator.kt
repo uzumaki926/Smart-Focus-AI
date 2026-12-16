@@ -34,7 +34,9 @@ object GuruSlidesGenerator {
         fun flushSlide() {
             if (currentBullets.isEmpty()) return
             currentBullets.chunked(MAX_BULLETS_PER_SLIDE).forEachIndexed { chunkIdx, chunk ->
-                if (slides.size >= MAX_SLIDES - 1) return
+                // Non-local return would exit flushSlide() itself and skip the clear() below,
+                // leaving stale bullets behind — skip only this remaining chunk instead.
+                if (slides.size >= MAX_SLIDES - 1) return@forEachIndexed
                 val t = if (chunkIdx == 0) currentTitle else "$currentTitle (cont.)"
                 slides.add(StudySlideSpec(title = t.take(85), bullets = chunk))
             }
