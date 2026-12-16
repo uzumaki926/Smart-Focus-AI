@@ -3278,6 +3278,12 @@ class AiTutorViewModel(application: Application) : AndroidViewModel(application)
                     GuruSyllabusMemory.saveDistilled(appCtx, clean, syllabus, markingScheme, paperStructure)
                 }
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // Never swallow cancellation — let the background coroutine stop cleanly.
+            throw ce
+        } catch (_: Exception) {
+            // Best-effort background learn: a web-search/provider/parse failure here must never
+            // crash the app — these launches (chat path + test-subject select) have no handler.
         } finally {
             // Mark this subject as "checked" for the academic year no matter what happened above —
             // including when the web search found nothing usable to save. Otherwise a subject with
