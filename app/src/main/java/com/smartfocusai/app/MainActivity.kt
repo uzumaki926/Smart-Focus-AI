@@ -521,11 +521,19 @@ class MainActivity : ComponentActivity() {
         }
         val dataUri = intent?.data
         if (dataUri != null && dataUri.scheme == "com.smartfocusai.app") {
-            GoogleCloudConnector.pendingOAuthCallbackUri = dataUri
-            oauthCallbackNonce++
-            requestedTabState = "AI Tutor"
-            requestedTabNonce++
-            return
+            // Only the registered OAuth redirect may trigger callback handling — any website
+            // can mint a link with this scheme, and it must not switch tabs or fake a sign-in
+            // attempt. Accept both URI forms of the registered "com.smartfocusai.app:/oauth2redirect".
+            val isRegisteredRedirect = dataUri.path == "/oauth2redirect" ||
+                (dataUri.host == "oauth2redirect" && dataUri.path.isNullOrEmpty())
+            if (isRegisteredRedirect) {
+                GoogleCloudConnector.pendingOAuthCallbackUri = dataUri
+                oauthCallbackNonce++
+                requestedTabState = "AI Tutor"
+                requestedTabNonce++
+                return
+            }
+            // Any other link using our scheme is ignored (falls through, no tab change).
         }
         val tab = intent?.getStringExtra("open_tab")
         if (!tab.isNullOrBlank()) {
