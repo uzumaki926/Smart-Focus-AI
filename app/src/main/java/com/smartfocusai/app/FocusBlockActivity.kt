@@ -514,7 +514,7 @@ private fun FocusBlockScreen(
                                 Text(
                                     text = "Focus Time",
                                     color = Color(0xFFD6CEC6),
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
@@ -527,7 +527,7 @@ private fun FocusBlockScreen(
                                 Text(
                                     text = "Ends ${formatEndClockTime(displayedRemainingSec)}",
                                     color = FocusPalette.CoralMid,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }

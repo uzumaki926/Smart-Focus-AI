@@ -692,7 +692,7 @@ internal fun WeeklyStudyReportCard(
                             Text(
                                 text = "${bar.minutes}m",
                                 color = if (bar.isToday) FocusPalette.Coral else FocusPalette.TextMuted,
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -745,7 +745,7 @@ private fun WeeklyStatChip(label: String, value: String, modifier: Modifier = Mo
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(text = value, color = FocusPalette.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-            Text(text = label, color = FocusPalette.TextMuted, fontSize = 9.5.sp, maxLines = 1)
+            Text(text = label, color = FocusPalette.TextMuted, fontSize = 10.sp, maxLines = 1)
         }
     }
 }

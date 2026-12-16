@@ -283,7 +283,7 @@ internal fun AssistantMessageBubble(
                     Text(
                         text = "Web Grounded",
                         color = FocusPalette.Cyan,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                     )
@@ -297,7 +297,7 @@ internal fun AssistantMessageBubble(
                     Text(
                         text = "${message.webVideos.size} Videos",
                         color = FocusPalette.Rose,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                     )
@@ -313,7 +313,7 @@ internal fun AssistantMessageBubble(
                     Text(
                         text = "$answerWordCount words · ${mins}m read",
                         color = FocusPalette.Coral,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                     )
@@ -638,7 +638,7 @@ internal fun ChatSummaryRow(
                             Text(
                                 text = chat.subjectTag,
                                 color = accent,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )

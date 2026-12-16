@@ -1013,7 +1013,7 @@ private fun PermissionOnboardingCard(
                     Text(
                         text = if (isGranted) "ALLOWED ✓" else "REQUIRED",
                         color = cardAccent,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 0.5.sp
                     )
@@ -1492,7 +1492,7 @@ private fun SuggestedApiProviderCard(
                             Text(
                                 text = badge,
                                 color = accent,
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )

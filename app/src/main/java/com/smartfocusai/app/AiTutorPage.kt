@@ -2076,7 +2076,7 @@ fun AiTutorPage(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text("  ▼", color = FocusPalette.TextMuted, fontSize = 9.sp)
+                                    Text("  ▼", color = FocusPalette.TextMuted, fontSize = 10.sp)
                                 }
                             }
                             DropdownMenu(

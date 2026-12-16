@@ -1742,7 +1742,7 @@ fun AppUsagePage(accent: Color) {
                                     Text(
                                         text = "EXACT SYNC",
                                         color = FocusPalette.Marigold,
-                                        fontSize = 8.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = 0.4.sp
                                     )
@@ -1824,7 +1824,7 @@ fun AppUsagePage(accent: Color) {
                                         Text(
                                             text = todayPillLabel,
                                             color = FocusPalette.Ink,
-                                            fontSize = 9.5.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
                                             style = TextStyle(fontFeatureSettings = "tnum")
@@ -1935,7 +1935,7 @@ fun AppUsagePage(accent: Color) {
                             Text(
                                 text = "TOP APP",
                                 color = FocusPalette.TextMuted,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.7.sp
                             )
@@ -1981,7 +1981,7 @@ fun AppUsagePage(accent: Color) {
                             Text(
                                 text = "HISTORY",
                                 color = FocusPalette.TextMuted,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.7.sp
                             )
@@ -1994,7 +1994,7 @@ fun AppUsagePage(accent: Color) {
                                 Text(
                                     text = "90d",
                                     color = FocusPalette.TextSecondary,
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -2099,7 +2099,7 @@ fun AppUsagePage(accent: Color) {
                         Text(
                             text = "TOP 3 BREAKDOWN",
                             color = FocusPalette.TextMuted,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp
                         )
@@ -2559,7 +2559,7 @@ private fun CircularUsageRing(
                 Text(
                     text = "share",
                     color = Color(0xFFD6CEC6),
-                    fontSize = 8.sp
+                    fontSize = 10.sp
                 )
             }
         }

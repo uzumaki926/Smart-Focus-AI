@@ -2007,7 +2007,7 @@ private fun EditorialFocusTimerDial(
                     Text(
                         text = subPillText,
                         color = Color(0xFFEAE4DD),
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2017,7 +2017,7 @@ private fun EditorialFocusTimerDial(
                     Text(
                         text = extraNote,
                         color = FocusPaper.CoralMid,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -2363,7 +2363,7 @@ private fun SubjectMiniChartCard(
                 Text(
                     text = if (totalMinutes > 0) formatEditorialDuration(totalMinutes) else if (selected) "Selected" else "Ready",
                     color = FocusPaper.TextSecondary,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     style = TextStyle(fontFeatureSettings = "tnum")
                 )
@@ -2710,7 +2710,7 @@ private fun FocusStatMiniCard(
             Text(
                 text = title.uppercase(),
                 color = FocusPaper.TextMuted,
-                fontSize = 9.5.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp,
                 maxLines = 1,

@@ -729,7 +729,7 @@ internal fun AccessibilityIntroView(
                         Text(
                             text = if (batteryUnrestricted) "UNRESTRICTED" else "RECOMMENDED",
                             color = if (batteryUnrestricted) FocusPalette.Emerald else FocusPalette.Amber,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                         )

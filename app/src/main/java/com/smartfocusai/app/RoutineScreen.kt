@@ -588,7 +588,7 @@ internal fun DailyRoutinePage(
                             text = day.dayShort.take(3).lowercase(Locale.getDefault())
                                 .replaceFirstChar { it.titlecase(Locale.getDefault()) },
                             color = if (day.isToday) Color(0xFFD6CEC6) else FocusPalette.TextMuted,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
@@ -797,7 +797,7 @@ internal fun DailyRoutinePage(
                                     Text(
                                         text = "done",
                                         color = Color(0xFFD6CEC6),
-                                        fontSize = 9.sp
+                                        fontSize = 10.sp
                                     )
                                 }
                             }
@@ -924,7 +924,7 @@ internal fun DailyRoutinePage(
                                     Text(
                                         text = "of ${formatMinutesCompact(totalMinutes)}",
                                         color = Color(0xFFD6CEC6),
-                                        fontSize = 8.5.sp,
+                                        fontSize = 10.sp,
                                         maxLines = 1
                                     )
                                 }
@@ -969,7 +969,7 @@ internal fun DailyRoutinePage(
                             Text(
                                 text = "${formatMinutesCompact(remainingMinutes)} left",
                                 color = FocusPalette.TextMuted,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 maxLines = 1
                             )
                         }
@@ -1007,7 +1007,7 @@ internal fun DailyRoutinePage(
                         Text(
                             text = "UP NEXT · ${nextMeta.label.uppercase(Locale.getDefault())}",
                             color = FocusPalette.CoralMutedText,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp
                         )
@@ -2138,7 +2138,7 @@ private fun TimelineTaskRow(
                     Text(
                         text = parts.drop(1).joinToString(" "),
                         color = FocusPalette.TextMuted,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
@@ -2154,7 +2154,7 @@ private fun TimelineTaskRow(
                 Text(
                     text = "FLEX",
                     color = FocusPalette.TextMuted.copy(alpha = 0.55f),
-                    fontSize = 8.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.5.sp
                 )
@@ -2279,7 +2279,7 @@ private fun TimelineTaskRow(
                             Text(
                                 text = "UP NEXT",
                                 color = FocusPalette.Lime,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 0.6.sp
                             )

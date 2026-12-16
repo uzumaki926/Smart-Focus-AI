@@ -695,7 +695,7 @@ private fun FlashcardDeckBody(cards: List<GuruFlashcard>) {
                 Text(
                     text = if (flipped) "ANSWER · TAP TO FLIP" else "CONCEPT · TAP TO REVEAL",
                     color = if (flipped) Color.White else FocusPalette.Ink,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                 )

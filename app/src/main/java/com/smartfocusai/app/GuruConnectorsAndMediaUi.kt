@@ -367,7 +367,7 @@ private fun WebImageCardItem(
                         Text(
                             text = webImg.sourceName,
                             color = FocusPalette.Cyan,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
@@ -815,7 +815,7 @@ internal fun StudyVideoCardsSection(videos: List<GuruVideoResult>) {
                                 Text(
                                     text = video.platform,
                                     color = platformColor,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
                                 )
@@ -1259,7 +1259,7 @@ internal fun GuruConnectorsScreen(
                             Text(
                                 text = if (account.isOAuthConnected) "LIVE" else if (driveInstalled) "APP READY" else "SETUP",
                                 color = if (account.isOAuthConnected) FocusPalette.Emerald else FocusPalette.Amber,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
@@ -1809,7 +1809,7 @@ private fun ConnectorSectionCard(
                     Text(
                         text = badgeText,
                         color = badgeColor,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
