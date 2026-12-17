@@ -134,6 +134,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import java.util.Calendar
 import kotlin.math.PI
@@ -263,12 +264,10 @@ private fun buildCurrentWeekFocusBuckets(
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
-    val dayMs = 24L * 60L * 60L * 1000L
-    val weekEnd = weekStart + 7L * dayMs
     val sums = IntArray(7)
     for (rec in logs) {
-        if (rec.timestamp in weekStart until weekEnd) {
-            val slot = ((rec.timestamp - weekStart) / dayMs).toInt().coerceIn(0, 6)
+        val slot = localDayIndexOf(weekStart, rec.timestamp)
+        if (slot in 0..6) {
             sums[slot] += rec.minutes.coerceAtLeast(0)
         }
     }
@@ -277,6 +276,35 @@ private fun buildCurrentWeekFocusBuckets(
         sums[todayIdx] = liveTodayMin
     }
     return WeeklyFocusBuckets(sums.toList(), todayIdx)
+}
+
+/**
+ * Index (0..6) of the local calendar day [timestampMs] falls on, counting real local midnights
+ * from [weekStartMs]. DST-safe: fixed 24h blocks drift by an hour twice a year and could file a
+ * record into the wrong day's bucket. Returns -1 when the timestamp lies outside the week.
+ */
+private fun localDayIndexOf(weekStartMs: Long, timestampMs: Long): Int {
+    val start = Calendar.getInstance().apply {
+        timeInMillis = weekStartMs
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val target = Calendar.getInstance().apply {
+        timeInMillis = timestampMs
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    if (target.timeInMillis < start.timeInMillis) return -1
+    var idx = 0
+    while (idx < 7 && start.timeInMillis < target.timeInMillis) {
+        start.add(Calendar.DAY_OF_YEAR, 1)
+        idx++
+    }
+    return if (start.timeInMillis == target.timeInMillis) idx else -1
 }
 
 private fun buildSubjectMiniBars(
@@ -293,12 +321,10 @@ private fun buildSubjectMiniBars(
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
-    val dayMs = 24L * 60L * 60L * 1000L
-    val weekEnd = weekStart + 7L * dayMs
     val sums = IntArray(7)
     for (rec in matching) {
-        if (rec.timestamp in weekStart until weekEnd) {
-            val slot = ((rec.timestamp - weekStart) / dayMs).toInt().coerceIn(0, 6)
+        val slot = localDayIndexOf(weekStart, rec.timestamp)
+        if (slot in 0..6) {
             sums[slot] += rec.minutes.coerceAtLeast(0)
         }
     }
@@ -341,9 +367,11 @@ internal fun FocusHubPage(
 
     var completionSummary by remember { mutableStateOf<FocusCompletionSummary?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var showCustomDurationDialog by remember { mutableStateOf(false) }
-    var showGoalDialog by remember { mutableStateOf(false) }
-    var showCustomLabelDialog by remember { mutableStateOf(false) }
+    // Saveable so a rotation doesn't close these pickers mid-choice (single boolean flags only).
+    var showCustomDurationDialog by rememberSaveable { mutableStateOf(false) }
+    var showGoalDialog by rememberSaveable { mutableStateOf(false) }
+    var showCustomLabelDialog by rememberSaveable { mutableStateOf(false) }
+    var showEndFocusConfirm by remember { mutableStateOf(false) }
     var subjectPickerExpanded by remember { mutableStateOf(false) }
 
     // 1.10: surface denied POST_NOTIFICATIONS state instead of only requesting it once, silently,
@@ -499,12 +527,17 @@ internal fun FocusHubPage(
         )
     }
 
-    // Smooth ticker while on the Focus tab
+    // Smooth ticker while on the Focus tab. Skipped entirely while the app is backgrounded so
+    // an idle dashboard doesn't keep reading SharedPreferences every 500ms — ON_RESUME above
+    // re-syncs the moment the app comes back.
+    val tickerLifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         while (true) {
-            syncFromStore()
-            isScreenPinned = MainActivity.isScreenPinned(context)
             delay(500L)
+            if (tickerLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                syncFromStore()
+                isScreenPinned = MainActivity.isScreenPinned(context)
+            }
         }
     }
 
@@ -639,6 +672,42 @@ internal fun FocusHubPage(
         )
     }
 
+    // Confirm before ending a session early (only reachable non-strict — the overflow menu
+    // hides this item while Strict Focus is active, so the lock still runs to 00:00).
+    if (showEndFocusConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEndFocusConfirm = false },
+            containerColor = FocusPalette.Surface,
+            title = { Text("End Focus Session?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Abhi tak ka focus time aaj ke hisaab se credit ho jayega aur session band ho jayega.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEndFocusConfirm = false
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val credited = FocusTimerService.endSession(context)
+                        syncFromStore()
+                        if (credited > 0) {
+                            Toast.makeText(
+                                context,
+                                "Session ended · ${credited} min credited",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(context, "Session ended", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FocusPaper.Coral)
+                ) { Text("End Karein") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndFocusConfirm = false }) { Text("Wapas") }
+            }
+        )
+    }
+
     // -------------------------------------------------------------------------
     // ACTIVE / PAUSED FOCUS VIEW (Editorial Phone-3 Full-Focus Screen)
     // -------------------------------------------------------------------------
@@ -703,7 +772,9 @@ internal fun FocusHubPage(
                     onExpandedChange = { showOverflowMenu = it },
                     onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
                     onOpenDailyGoal = { showGoalDialog = true },
-                    onOpenPrivacy = { showFullPrivacyPolicyDialog = true }
+                    onOpenPrivacy = { showFullPrivacyPolicyDialog = true },
+                    endFocusVisible = snapshot.isActive && !snapshot.strictMode,
+                    onEndFocus = { showEndFocusConfirm = true }
                 )
             }
 
@@ -947,9 +1018,13 @@ internal fun FocusHubPage(
                                     .background(FocusPaper.Ink)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        FocusTimerService.addTime(context, 300)
+                                        val added = FocusTimerService.addTime(context, 300)
                                         syncFromStore()
-                                        Toast.makeText(context, "Added 5 minutes", Toast.LENGTH_SHORT).show()
+                                        if (added) {
+                                            Toast.makeText(context, "Added 5 minutes", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "Session already ended", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1693,7 +1768,9 @@ private fun FocusOverflowMenuButton(
     onExpandedChange: (Boolean) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenDailyGoal: () -> Unit,
-    onOpenPrivacy: () -> Unit
+    onOpenPrivacy: () -> Unit,
+    endFocusVisible: Boolean = false,
+    onEndFocus: () -> Unit = {}
 ) {
     Box {
         Box(
@@ -1742,6 +1819,17 @@ private fun FocusOverflowMenuButton(
                     onOpenPrivacy()
                 }
             )
+            // Hidden while Strict Focus is active (endFocusVisible=false) — strict sessions
+            // still run untouched to 00:00, exactly as before.
+            if (endFocusVisible) {
+                DropdownMenuItem(
+                    text = { Text("End Focus Session", color = FocusPaper.Coral, fontWeight = FontWeight.Medium) },
+                    onClick = {
+                        onExpandedChange(false)
+                        onEndFocus()
+                    }
+                )
+            }
         }
     }
 }

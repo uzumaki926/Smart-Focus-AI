@@ -818,16 +818,6 @@ object FocusSessionStore {
         return enabled && computeRemainingMs(prefs, nowWallMs, nowRealtimeMs) > 0L
     }
 
-    fun enableBlockingForActiveSession(context: Context, blockedAppsCount: Int = 0) {
-        val p = prefs(context)
-        if (!p.getBoolean(KEY_SESSION_ACTIVE, false)) return
-        val editor = p.edit().putBoolean(KEY_BLOCKING_ENABLED, true)
-        if (blockedAppsCount > 0) {
-            editor.putInt(KEY_SESSION_BLOCKED_APPS_COUNT, blockedAppsCount)
-        }
-        editor.apply()
-    }
-
     fun clearCompletedBanner(context: Context) {
         prefs(context).edit()
             .putBoolean(KEY_COMPLETED_BANNER_PENDING, false)

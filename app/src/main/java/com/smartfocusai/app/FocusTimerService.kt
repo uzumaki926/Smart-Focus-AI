@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +23,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
+import android.provider.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -102,9 +104,14 @@ class FocusTimerService : Service() {
             }
         }
 
-        fun addTime(context: Context, seconds: Int) {
+        /**
+         * Adds extra seconds to the running session.
+         * Returns true only when the time was actually credited — false when the session
+         * already ended, so callers can avoid a misleading "Added" toast.
+         */
+        fun addTime(context: Context, seconds: Int): Boolean {
             val appCtx = context.applicationContext
-            if (!FocusSessionStore.addExtraSeconds(appCtx, seconds)) return
+            if (!FocusSessionStore.addExtraSeconds(appCtx, seconds)) return false
             val snapshot = FocusSessionStore.getSnapshot(appCtx)
             if (snapshot.isActive && !snapshot.isPaused) {
                 scheduleCompletionAlarm(appCtx, snapshot.remainingMs)
@@ -119,6 +126,33 @@ class FocusTimerService : Service() {
                     }
                 }
             }
+            return true
+        }
+
+        /**
+         * Ends the active or paused session with partial credit (logged as "Ended Early").
+         * Lifts the screen-lock overlay immediately, drops the ongoing notification, cancels the
+         * completion alarm, and asks a live service to tear itself down.
+         * Returns credited full minutes (0 when there was no session to end).
+         */
+        fun endSession(context: Context): Int {
+            val appCtx = context.applicationContext
+            val credited = FocusSessionStore.cancelSession(appCtx)
+            cancelCompletionAlarm(appCtx)
+            clearOngoingNotification(appCtx)
+            FocusOverlayLockManager.hideAll(appCtx)
+            if (isServiceRunning) {
+                try {
+                    appCtx.startService(
+                        Intent(appCtx, FocusTimerService::class.java).apply {
+                            action = ACTION_REFRESH
+                        }
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            SmartFocusWidgetProvider.refreshAll(appCtx)
+            return credited
         }
 
         fun refreshNotificationIfRunning(context: Context) {
@@ -149,13 +183,29 @@ class FocusTimerService : Service() {
             }
             manager.createNotificationChannel(ongoingChannel)
 
+            // Completion must actually alert: default notification sound + an explicit vibration
+            // pattern (a bare enableVibration(true) with no sound stays silent on many devices).
             val completeChannel = NotificationChannel(
                 COMPLETE_CHANNEL_ID,
                 context.getString(R.string.channel_timer_complete_name),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = context.getString(R.string.channel_timer_complete_desc)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
                 enableVibration(true)
+                setVibrationPattern(longArrayOf(0, 400, 200, 400))
+            }
+            // Notification channels keep their FIRST-created settings forever — drop the old
+            // sound-less channel once so already-installed devices get the alert too.
+            val existingComplete = manager.getNotificationChannel(COMPLETE_CHANNEL_ID)
+            if (existingComplete != null && existingComplete.sound == null) {
+                manager.deleteNotificationChannel(COMPLETE_CHANNEL_ID)
             }
             manager.createNotificationChannel(completeChannel)
         }

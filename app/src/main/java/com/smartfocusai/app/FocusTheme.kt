@@ -468,8 +468,15 @@ internal fun formatCountdownClock(totalSeconds: Int): String {
 }
 
 internal fun formatEndClockTime(remainingSeconds: Int, nowWallMs: Long = System.currentTimeMillis()): String {
-    val endDate = Date(nowWallMs + remainingSeconds.coerceAtLeast(0) * 1000L)
-    return SimpleDateFormat("h:mm a", Locale.getDefault()).format(endDate)
+    val endMs = nowWallMs + remainingSeconds.coerceAtLeast(0) * 1000L
+    val endCal = Calendar.getInstance().apply { timeInMillis = endMs }
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowWallMs }
+    // A session crossing midnight would otherwise show next-day's clock time with no way to
+    // tell it isn't today — append the date only in that case.
+    val crossesMidnight = endCal.get(Calendar.YEAR) != nowCal.get(Calendar.YEAR) ||
+        endCal.get(Calendar.DAY_OF_YEAR) != nowCal.get(Calendar.DAY_OF_YEAR)
+    val pattern = if (crossesMidnight) "h:mm a, d MMM" else "h:mm a"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(endMs))
 }
 
 internal fun formatRelativeTimestamp(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
