@@ -1181,7 +1181,8 @@ fun SmartFocusApp(
                                         scheduleEnabled = false
                                         scheduleError = ""
                                         prefs.edit().putBoolean(FocusSchedulePrefs.ENABLED, false).apply()
-                                    }
+                                    },
+                                    usingNewUi = useNewUi
                                 )
 
                                 "Tools" -> ToolsHubPage(

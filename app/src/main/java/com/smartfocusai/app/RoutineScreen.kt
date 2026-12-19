@@ -295,7 +295,8 @@ internal fun DailyRoutinePage(
     onMinuteChange: (String) -> Unit,
     onDurationChange: (Int) -> Unit,
     onSchedule: () -> Unit,
-    onCancelSchedule: () -> Unit
+    onCancelSchedule: () -> Unit,
+    usingNewUi: Boolean = false
 ) {
     // "All" shows a continuous full-day timeline; section keys focus on a single time block.
     var viewFilter by remember { mutableStateOf("All") }
@@ -475,7 +476,7 @@ internal fun DailyRoutinePage(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
-                        .background(FocusPalette.Coral)
+                        .background(if (usingNewUi) FocusPalette.Marigold else FocusPalette.Coral)
                         .clickable { openAddModal(activeQuickAddSection) }
                         .padding(horizontal = 15.dp, vertical = 10.dp)
                 ) {
@@ -486,12 +487,12 @@ internal fun DailyRoutinePage(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "New routine block",
-                            tint = Color.White,
+                            tint = if (usingNewUi) FocusPalette.Ink else Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "New block",
-                            color = Color.White,
+                            color = if (usingNewUi) FocusPalette.Ink else Color.White,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -707,7 +708,8 @@ internal fun DailyRoutinePage(
                 Surface(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(24.dp),
-                    color = FocusPalette.CardSoft
+                    color = if (usingNewUi) FocusPalette.Card else FocusPalette.CardSoft,
+                    border = if (usingNewUi) BorderStroke(1.dp, FocusPalette.Border) else null
                 ) {
                     Column(
                         modifier = Modifier
@@ -833,7 +835,8 @@ internal fun DailyRoutinePage(
                 Surface(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(24.dp),
-                    color = FocusPalette.CardSoft
+                    color = if (usingNewUi) FocusPalette.Card else FocusPalette.CardSoft,
+                    border = if (usingNewUi) BorderStroke(1.dp, FocusPalette.Border) else null
                 ) {
                     Column(
                         modifier = Modifier
@@ -1116,7 +1119,11 @@ internal fun DailyRoutinePage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(99.dp))
-                    .background(FocusPalette.CardSoft)
+                    .background(if (usingNewUi) FocusPalette.Card else FocusPalette.CardSoft)
+                    .then(
+                        if (usingNewUi) Modifier.border(1.dp, FocusPalette.Border, RoundedCornerShape(99.dp))
+                        else Modifier
+                    )
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1131,7 +1138,10 @@ internal fun DailyRoutinePage(
                             .weight(1f)
                             .clip(RoundedCornerShape(99.dp))
                             .then(
-                                if (selected) Modifier.background(if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink)
+                                if (selected) Modifier.background(
+                                    if (usingNewUi) FocusPalette.Marigold
+                                    else if (FocusPalette.isDarkMode) FocusPalette.Coral else FocusPalette.Ink
+                                )
                                 else Modifier.background(Color.Transparent)
                             )
                             .clickable { statusFilter = key }
@@ -1140,7 +1150,9 @@ internal fun DailyRoutinePage(
                     ) {
                         Text(
                             text = if (cnt > 0) "$label ($cnt)" else label,
-                            color = if (selected) Color.White else FocusPalette.TextSecondary,
+                            color = if (selected) {
+                                if (usingNewUi) FocusPalette.Ink else Color.White
+                            } else FocusPalette.TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                             maxLines = 1
@@ -1186,7 +1198,7 @@ internal fun DailyRoutinePage(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            color = FocusPalette.Surface,
+            color = if (usingNewUi) FocusPalette.Card else FocusPalette.Surface,
             border = BorderStroke(
                 width = 1.dp,
                 color = if (taskText.isNotBlank()) FocusPalette.Lime.copy(alpha = 0.72f) else FocusPalette.Border
@@ -1488,7 +1500,7 @@ internal fun DailyRoutinePage(
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
-                        color = FocusPalette.Surface,
+                        color = if (usingNewUi) FocusPalette.Card else FocusPalette.Surface,
                         border = BorderStroke(1.dp, tplMeta.color.copy(alpha = 0.28f)),
                         modifier = Modifier.width(184.dp)
                     ) {
@@ -1562,7 +1574,7 @@ internal fun DailyRoutinePage(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            color = FocusPalette.Surface,
+            color = if (usingNewUi) FocusPalette.Card else FocusPalette.Surface,
             border = BorderStroke(
                 width = 1.dp,
                 color = if (scheduleEnabled) FocusPalette.Emerald.copy(alpha = 0.40f) else FocusPalette.Border
