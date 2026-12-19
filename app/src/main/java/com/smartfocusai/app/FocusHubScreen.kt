@@ -713,6 +713,427 @@ internal fun FocusHubPage(
         )
     }
 
+    // =========================================================================
+    // NEO ACTIVE FOCUS VIEW — Step 2b. Same session snapshot, same controls
+    // (strict pause gate, pin lock, pause/resume, +5m, End Focus overflow) on
+    // Neo surfaces. Classic view below stays untouched.
+    // =========================================================================
+    if (snapshot.isActive && usingNewUi) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top bar: Circular History | Subject Pill | Overflow (+ End Focus)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(FocusPaper.Sand)
+                        .clickable { navigateTo(FocusSubScreen.HISTORY) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = "Session History",
+                        tint = FocusPaper.TextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 10.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(FocusPaper.Sand)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CoralGridEmblem(size = 15.dp)
+                    Text(
+                        text = selectedLabel,
+                        color = FocusPaper.TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                FocusOverflowMenuButton(
+                    expanded = showOverflowMenu,
+                    onExpandedChange = { showOverflowMenu = it },
+                    onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
+                    onOpenDailyGoal = { showGoalDialog = true },
+                    onOpenPrivacy = { showFullPrivacyPolicyDialog = true },
+                    usingNewUi = usingNewUi,
+                    onToggleUiStyle = onToggleUiStyle,
+                    endFocusVisible = snapshot.isActive && !snapshot.strictMode,
+                    onEndFocus = { showEndFocusConfirm = true }
+                )
+            }
+
+            // Nudge banner if running without optional Screen Lock Overlay
+            if (!overlayEnabled) {
+                Surface(
+                    color = FocusPalette.MarigoldWash,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, FocusPaper.Amber.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { AccessibilityHelper.openOverlaySettings(context) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = FocusPaper.Amber, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Tap here to allow the optional Focus Lock overlay when you leave the timer.",
+                            color = FocusPalette.Amber,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            // Hero Dual Concentric Coral Ring + Solid Black Core Timer
+            val badgeText = when {
+                isPaused -> "Paused · Tap Resume"
+                snapshot.strictMode -> "Strict · Ends ${formatEndClockTime(displayedSeconds)}"
+                else -> "Session ${snapshot.todayCompletedSessions + 1} · Ends ${formatEndClockTime(displayedSeconds)}"
+            }
+            EditorialFocusTimerDial(
+                displayedSeconds = displayedSeconds,
+                remainingFraction = animatedRemaining,
+                subPillText = badgeText,
+                ringSizeDp = 266.dp,
+                isPaused = isPaused,
+                isStrict = snapshot.strictMode,
+                extraNote = if (snapshot.addedSeconds > 0) "+${snapshot.addedSeconds / 60}m added" else null
+            )
+
+            // Motivational card — Neo surface
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(FocusPalette.Card)
+                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = when {
+                        isPaused -> "Catch your breath!"
+                        snapshot.strictMode -> "Deep lock engaged!"
+                        else -> "You’re doing great!"
+                    },
+                    color = FocusPaper.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = when {
+                        isPaused -> "Tap Resume below whenever you’re ready to jump back in."
+                        isScreenPinned -> "Screen pinned · use Android’s unpin gesture if needed."
+                        overlayEnabled -> "Screen Lock active · Stay focused until the timer finishes."
+                        else -> "Stay in the zone. Amazing things happen when you focus."
+                    },
+                    color = FocusPaper.TextMuted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            // Neo controls deck — glass surface, identical control logic
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(FocusPalette.Card)
+                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(28.dp))
+            ) {
+                // Progress strip across top of deck
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(FocusPaper.Sand)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(elapsedFraction.coerceIn(0.03f, 1f))
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(FocusPalette.MarigoldPillBrush)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left Circle: Screen Pinning toggle
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(FocusPaper.Ink)
+                                    .border(
+                                        width = if (isScreenPinned) 2.5.dp else 0.dp,
+                                        color = if (isScreenPinned) FocusPaper.WhiteCard else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                                    .clickable {
+                                        if (isScreenPinned) {
+                                            if (snapshot.strictMode) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Strict Mode — unpins automatically when timer ends.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                MainActivity.releaseScreenPinIfActive(forAllowedLaunch = false)
+                                                isScreenPinned = false
+                                            }
+                                        } else if (MainActivity.requestScreenPin(context)) {
+                                            isScreenPinned = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Shield,
+                                    contentDescription = "Pin Screen",
+                                    tint = if (isScreenPinned) FocusPaper.Marigold else Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isScreenPinned) "Pinned ✓" else "Pin Lock",
+                                color = FocusPaper.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        // Center HUGE Circle: Pause / Resume / Strict Locked
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .clip(CircleShape)
+                                    .background(FocusPaper.Ink)
+                                    .clickable {
+                                        when {
+                                            isRunning && snapshot.strictMode -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Strict Mode — Pause is locked until 00:00.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            isRunning -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                FocusTimerService.pause(context)
+                                                syncFromStore()
+                                            }
+                                            isPaused -> {
+                                                // Resume directly without ever sending the user back to the
+                                                // Accessibility / Display Over Other Apps setup screen!
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                FocusTimerService.resume(context)
+                                                syncFromStore()
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isRunning && snapshot.strictMode -> Icons.Default.Lock
+                                        isRunning -> Icons.Default.Pause
+                                        else -> Icons.Default.PlayArrow
+                                    },
+                                    contentDescription = when {
+                                        isRunning && snapshot.strictMode -> "Strict Locked"
+                                        isRunning -> "Pause"
+                                        else -> "Resume"
+                                    },
+                                    tint = FocusPaper.Marigold,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    isRunning && snapshot.strictMode -> "Strict"
+                                    isRunning -> "Pause"
+                                    else -> "Resume"
+                                },
+                                color = FocusPaper.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // Right Circle: +5m Extend (End Focus intentionally omitted — unlocks at 00:00)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(FocusPaper.Ink)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val added = FocusTimerService.addTime(context, 300)
+                                        syncFromStore()
+                                        if (added) {
+                                            Toast.makeText(context, "Added 5 minutes", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "Session already ended", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add 5 minutes",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Text(
+                                text = "+5 min",
+                                color = FocusPaper.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (snapshot.strictMode) {
+                            "Strict Focus · Unlocks automatically at 00:00"
+                        } else {
+                            "Focus Active · Unlocks automatically at 00:00"
+                        },
+                        color = FocusPaper.CoralMutedText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Lock Readiness Status Strip
+            Surface(
+                color = if (overlayEnabled) FocusPaper.Surface else FocusPalette.MarigoldWash,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (overlayEnabled) FocusPaper.SandDeep else FocusPaper.Amber.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (!overlayEnabled) {
+                            AccessibilityHelper.openOverlaySettings(context)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Screen Lock Overlay is active. Tap Pin Lock for optional Android screen pinning.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (overlayEnabled) FocusPaper.Emerald else FocusPaper.Amber)
+                    )
+                    Text(
+                        text = if (overlayEnabled) {
+                            "Focus overlay available · screen pinning is separate"
+                        } else {
+                            "Tap to enable Screen Lock Overlay (optional)"
+                        },
+                        color = if (overlayEnabled) FocusPaper.TextSecondary else FocusPalette.Amber,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Always-accessible Essentials + 6 Study Slots
+            FocusAppsAndEssentialsCard(
+                essentialApps = essentialApps,
+                slots = slots,
+                installedApps = installedApps,
+                selectedSlotCount = selectedSlotPackages.size,
+                isDeepLock = isDeepLock,
+                isSessionActive = true,
+                onOpenEssential = { app ->
+                    if (!AccessibilityHelper.launchEssentialApp(context, app.id, app.packageName)) {
+                        Toast.makeText(context, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onOpenSlotApp = onOpenSlotApp,
+                onRequestEditSlot = onRequestEditSlot
+            )
+        }
+        return
+    }
+
     // -------------------------------------------------------------------------
     // ACTIVE / PAUSED FOCUS VIEW (Editorial Phone-3 Full-Focus Screen)
     // -------------------------------------------------------------------------
