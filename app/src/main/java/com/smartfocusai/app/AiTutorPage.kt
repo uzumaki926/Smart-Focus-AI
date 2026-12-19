@@ -1113,7 +1113,10 @@ fun AiTutorPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(28.dp))
-                                .background(if (usingNewUi) FocusPalette.Ink else FocusPalette.BotanicalHeroBrush)
+                                .then(
+                                    if (usingNewUi) Modifier.background(FocusPalette.Ink)
+                                    else Modifier.background(FocusPalette.BotanicalHeroBrush)
+                                )
                                 .then(
                                     if (usingNewUi) Modifier.border(1.dp, FocusPalette.Border, RoundedCornerShape(28.dp))
                                     else Modifier

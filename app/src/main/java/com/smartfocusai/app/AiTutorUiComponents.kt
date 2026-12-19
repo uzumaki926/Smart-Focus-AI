@@ -136,7 +136,10 @@ internal fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 312.dp)
                 .clip(shape)
-                .background(if (neo) FocusPalette.Coral else FocusPalette.BotanicalHeroBrush)
+                .then(
+                    if (neo) Modifier.background(FocusPalette.Coral)
+                    else Modifier.background(FocusPalette.BotanicalHeroBrush)
+                )
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
