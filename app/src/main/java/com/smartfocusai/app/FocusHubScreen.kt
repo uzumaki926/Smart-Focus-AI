@@ -576,6 +576,7 @@ internal fun FocusHubPage(
             FocusCompletionView(
                 summary = summary,
                 dailyGoalMinutes = snapshot.dailyGoalMinutes,
+                neo = usingNewUi,
                 onDone = {
                     completionSummary = null
                     subScreen = FocusSubScreen.TIMER
@@ -592,6 +593,7 @@ internal fun FocusHubPage(
         FocusSubScreen.HISTORY -> {
             FocusHistoryView(
                 snapshot = snapshot,
+                neo = usingNewUi,
                 onBack = { subScreen = FocusSubScreen.TIMER }
             )
             return
@@ -4267,7 +4269,8 @@ private fun FocusCompletionView(
     summary: FocusCompletionSummary,
     dailyGoalMinutes: Int,
     onDone: () -> Unit,
-    onStartAnother: () -> Unit
+    onStartAnother: () -> Unit,
+    neo: Boolean = false
 ) {
     val goalPct = ((summary.todayFocusSeconds.toFloat() / (dailyGoalMinutes * 60f).coerceAtLeast(60f)) * 100f)
         .roundToInt()
@@ -4276,7 +4279,7 @@ private fun FocusCompletionView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FocusPaper.Bg)
+            .background(if (neo) Color.Transparent else FocusPaper.Bg)
             .verticalScroll(rememberScrollState())
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -4286,8 +4289,8 @@ private fun FocusCompletionView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
-                .background(FocusPaper.WhiteCard)
-                .border(1.dp, FocusPaper.SandDeep, RoundedCornerShape(28.dp))
+                .background(if (neo) FocusPalette.Card else FocusPaper.WhiteCard)
+                .border(1.dp, if (neo) FocusPalette.Border else FocusPaper.SandDeep, RoundedCornerShape(28.dp))
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -4423,7 +4426,8 @@ private fun CompletionStatRow(label: String, value: String, valueColor: Color) {
 @Composable
 private fun FocusHistoryView(
     snapshot: FocusSessionSnapshot,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    neo: Boolean = false
 ) {
     val context = LocalContext.current
     var logs by remember { mutableStateOf(FocusSessionStore.getSessionLogs(context)) }
@@ -4463,7 +4467,7 @@ private fun FocusHistoryView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FocusPaper.Bg)
+            .background(if (neo) Color.Transparent else FocusPaper.Bg)
     ) {
         Row(
             modifier = Modifier
