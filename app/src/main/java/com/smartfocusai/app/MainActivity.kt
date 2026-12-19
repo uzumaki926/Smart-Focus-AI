@@ -72,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -675,6 +676,8 @@ fun SmartFocusApp(
     }
     var selectedPage by rememberSaveable { mutableStateOf(requestedTab) }
     var pendingFocusPreset by remember { mutableStateOf<FocusPresetRequest?>(null) }
+    // New vs Classic UI chrome (persisted; New is the default, Classic stays one tap away).
+    var useNewUi by remember { mutableStateOf(UiStylePrefs.useNewUi(context)) }
 
     LaunchedEffect(privacyAccepted, permissionsOnboardingDone, showSplash) {
         if (privacyAccepted && permissionsOnboardingDone && !showSplash) {
@@ -917,6 +920,33 @@ fun SmartFocusApp(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(FocusPalette.Bg)
+                        // Neo UI: soft aurora wash — Marigold glow from the top, teal glow from
+                        // the bottom, layered over the base color. Classic UI keeps the flat bg.
+                        .then(
+                            if (useNewUi) {
+                                Modifier
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                FocusPalette.Marigold.copy(alpha = 0.13f),
+                                                FocusPalette.Marigold.copy(alpha = 0f),
+                                                FocusPalette.Marigold.copy(alpha = 0f)
+                                            )
+                                        )
+                                    )
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                FocusPalette.Coral.copy(alpha = 0f),
+                                                FocusPalette.Coral.copy(alpha = 0f),
+                                                FocusPalette.Coral.copy(alpha = 0.10f)
+                                            )
+                                        )
+                                    )
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                 Column(
                     modifier = Modifier
@@ -942,6 +972,12 @@ fun SmartFocusApp(
                                         if (!AccessibilityHelper.launchAllowedPackage(context, pkg)) {
                                             Toast.makeText(context, "Could not open app", Toast.LENGTH_SHORT).show()
                                         }
+                                    },
+                                    usingNewUi = useNewUi,
+                                    onToggleUiStyle = {
+                                        val next = !useNewUi
+                                        UiStylePrefs.setUseNewUi(context, next)
+                                        useNewUi = next
                                     }
                                 )
 
@@ -1171,71 +1207,128 @@ fun SmartFocusApp(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Matte Jet-Black Editorial Floating Capsule Navigation Dock
-                    // (Focus · Routine · AI Tutor · Tools)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(FocusPalette.DockSurfaceBrush)
-                            .border(1.dp, Color(0xFF23423C), RoundedCornerShape(99.dp))
-                            .padding(vertical = 6.dp, horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BottomNavDestination(
-                            icon = Icons.Default.Timer,
-                            label = "Focus",
-                            selected = selectedPage == "Focus",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedPage = "Focus" }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.Schedule,
-                            label = if (isFocusLocked) "Locked" else "Routine",
-                            selected = selectedPage == "Routine",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (isFocusLocked) {
-                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    selectedPage = "Routine"
-                                }
-                            }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.AutoAwesome,
-                            label = "AI Tutor",
-                            selected = selectedPage == "AI Tutor",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedPage = "AI Tutor" }
-                        )
-                        BottomNavDestination(
-                            icon = Icons.Default.Build,
-                            label = "Tools",
-                            selected = selectedPage == "Tools",
-                            accent = FocusPalette.Marigold,
-                            activeBrush = FocusPalette.MarigoldPillBrush,
-                            activeContentColor = FocusPalette.Ink,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (isFocusLocked) {
-                                    Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    selectedPage = "Tools"
-                                }
-                            }
-                        )
+                    // Shared navigation actions — single source of truth for BOTH docks, so the
+                    // Strict-Focus Toast gates behave identically in Classic and Neo UI.
+                    val goFocus: () -> Unit = { selectedPage = "Focus" }
+                    val goRoutine: () -> Unit = {
+                        if (isFocusLocked) {
+                            Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            selectedPage = "Routine"
+                        }
+                    }
+                    val goAiTutor: () -> Unit = { selectedPage = "AI Tutor" }
+                    val goTools: () -> Unit = {
+                        if (isFocusLocked) {
+                            Toast.makeText(context, "Stay on Focus Timer or AI Tutor until session ends.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            selectedPage = "Tools"
+                        }
+                    }
+
+                    if (!useNewUi) {
+                        // Classic dock — original Matte Jet-Black Editorial capsule, untouched.
+                        // (Focus · Routine · AI Tutor · Tools)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(FocusPalette.DockSurfaceBrush)
+                                .border(1.dp, Color(0xFF23423C), RoundedCornerShape(99.dp))
+                                .padding(vertical = 6.dp, horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BottomNavDestination(
+                                icon = Icons.Default.Timer,
+                                label = "Focus",
+                                selected = selectedPage == "Focus",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = goFocus
+                            )
+                            BottomNavDestination(
+                                icon = Icons.Default.Schedule,
+                                label = if (isFocusLocked) "Locked" else "Routine",
+                                selected = selectedPage == "Routine",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = goRoutine
+                            )
+                            BottomNavDestination(
+                                icon = Icons.Default.AutoAwesome,
+                                label = "AI Tutor",
+                                selected = selectedPage == "AI Tutor",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = goAiTutor
+                            )
+                            BottomNavDestination(
+                                icon = Icons.Default.Build,
+                                label = "Tools",
+                                selected = selectedPage == "Tools",
+                                accent = FocusPalette.Marigold,
+                                activeBrush = FocusPalette.MarigoldPillBrush,
+                                activeContentColor = FocusPalette.Ink,
+                                modifier = Modifier.weight(1f),
+                                onClick = goTools
+                            )
+                        }
+                    } else {
+                        // Neo dock — glassy floating segmented card with a solid marigold
+                        // active pill. Same four labeled destinations, same locked behavior.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .shadow(10.dp, RoundedCornerShape(28.dp))
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(FocusPalette.Card.copy(alpha = 0.94f))
+                                .border(1.dp, FocusPalette.Border, RoundedCornerShape(28.dp))
+                                .padding(vertical = 6.dp, horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            NeoBottomNavDestination(
+                                icon = Icons.Default.Timer,
+                                label = "Focus",
+                                selected = selectedPage == "Focus",
+                                accent = FocusPalette.Marigold,
+                                modifier = Modifier.weight(1f),
+                                onClick = goFocus
+                            )
+                            NeoBottomNavDestination(
+                                icon = Icons.Default.Schedule,
+                                label = if (isFocusLocked) "Locked" else "Routine",
+                                selected = selectedPage == "Routine",
+                                accent = FocusPalette.Marigold,
+                                modifier = Modifier.weight(1f),
+                                onClick = goRoutine
+                            )
+                            NeoBottomNavDestination(
+                                icon = Icons.Default.AutoAwesome,
+                                label = "AI Tutor",
+                                selected = selectedPage == "AI Tutor",
+                                accent = FocusPalette.Marigold,
+                                modifier = Modifier.weight(1f),
+                                onClick = goAiTutor
+                            )
+                            NeoBottomNavDestination(
+                                icon = Icons.Default.Build,
+                                label = "Tools",
+                                selected = selectedPage == "Tools",
+                                accent = FocusPalette.Marigold,
+                                modifier = Modifier.weight(1f),
+                                onClick = goTools
+                            )
+                        }
                     }
                 }
                 SnackbarHost(
@@ -1317,6 +1410,50 @@ private fun BottomNavDestination(
             color = if (selected) activeContentColor else Color(0xFFD6CEC6),
             fontSize = 10.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Neo-UI variant of the labeled bottom-nav destination: solid marigold active pill with ink
+ * content, theme-adaptive muted inactive state (the classic dock hardcodes its inactive color
+ * for the jet-black capsule, which would vanish on the light Neo card).
+ */
+private fun NeoBottomNavDestination(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(99.dp))
+            .then(
+                if (selected) {
+                    Modifier.background(accent)
+                } else {
+                    Modifier.background(Color.Transparent)
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) FocusPalette.Ink else FocusPalette.TextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = if (selected) FocusPalette.Ink else FocusPalette.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1
         )
     }

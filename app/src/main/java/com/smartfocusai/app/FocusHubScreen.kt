@@ -348,7 +348,9 @@ internal fun FocusHubPage(
     pendingPreset: FocusPresetRequest?,
     onPresetConsumed: () -> Unit,
     onRequestEditSlot: (Int) -> Unit,
-    onOpenSlotApp: (String) -> Unit
+    onOpenSlotApp: (String) -> Unit,
+    usingNewUi: Boolean = true,
+    onToggleUiStyle: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -773,6 +775,8 @@ internal fun FocusHubPage(
                     onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
                     onOpenDailyGoal = { showGoalDialog = true },
                     onOpenPrivacy = { showFullPrivacyPolicyDialog = true },
+                    usingNewUi = usingNewUi,
+                    onToggleUiStyle = onToggleUiStyle,
                     endFocusVisible = snapshot.isActive && !snapshot.strictMode,
                     onEndFocus = { showEndFocusConfirm = true }
                 )
@@ -1249,7 +1253,9 @@ internal fun FocusHubPage(
                 onExpandedChange = { showOverflowMenu = it },
                 onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
                 onOpenDailyGoal = { showGoalDialog = true },
-                onOpenPrivacy = { showFullPrivacyPolicyDialog = true }
+                onOpenPrivacy = { showFullPrivacyPolicyDialog = true },
+                usingNewUi = usingNewUi,
+                onToggleUiStyle = onToggleUiStyle
             )
         }
 
@@ -1769,6 +1775,8 @@ private fun FocusOverflowMenuButton(
     onOpenOverlaySettings: () -> Unit,
     onOpenDailyGoal: () -> Unit,
     onOpenPrivacy: () -> Unit,
+    usingNewUi: Boolean = true,
+    onToggleUiStyle: () -> Unit = {},
     endFocusVisible: Boolean = false,
     onEndFocus: () -> Unit = {}
 ) {
@@ -1817,6 +1825,19 @@ private fun FocusOverflowMenuButton(
                 onClick = {
                     onExpandedChange(false)
                     onOpenPrivacy()
+                }
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = if (usingNewUi) "Switch to Classic UI" else "Switch to New UI",
+                        color = FocusPaper.TextPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onToggleUiStyle()
                 }
             )
             // Hidden while Strict Focus is active (endFocusVisible=false) — strict sessions
