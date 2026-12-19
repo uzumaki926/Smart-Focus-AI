@@ -1420,6 +1420,7 @@ private fun BottomNavDestination(
  * content, theme-adaptive muted inactive state (the classic dock hardcodes its inactive color
  * for the jet-black capsule, which would vanish on the light Neo card).
  */
+@Composable
 private fun NeoBottomNavDestination(
     icon: ImageVector,
     label: String,
