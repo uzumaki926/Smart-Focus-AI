@@ -136,7 +136,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -1118,6 +1121,667 @@ internal fun FocusHubPage(
                 selectedSlotCount = selectedSlotPackages.size,
                 isDeepLock = isDeepLock,
                 isSessionActive = true,
+                onOpenEssential = { app ->
+                    if (!AccessibilityHelper.launchEssentialApp(context, app.id, app.packageName)) {
+                        Toast.makeText(context, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onOpenSlotApp = onOpenSlotApp,
+                onRequestEditSlot = onRequestEditSlot
+            )
+        }
+        return
+    }
+
+    // =========================================================================
+    // NEO IDLE DASHBOARD — New UI Step 2. Same stores, handlers and controls as
+    // the classic view below (parity), re-arranged into a hero card + card
+    // stack. The classic block stays untouched; the toggle switches between them.
+    // =========================================================================
+    if (usingNewUi) {
+        val neoTodayLabel = remember {
+            SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date())
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Neo header: logo + greeting with today's date + status/actions
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.smart_focus_logo),
+                    contentDescription = "Smart Focus AI",
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, FocusPaper.SandDeep, CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Smart Focus",
+                        color = FocusPaper.TextPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.4).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = neoTodayLabel,
+                        color = FocusPaper.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                // Compact Warm Lock Pill (same behavior as classic)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(FocusPaper.Sand)
+                        .clickable {
+                            if (overlayEnabled) {
+                                Toast.makeText(
+                                    context,
+                                    "Screen Lock Overlay is ON. Tap Pin Lock during focus to pin navigation buttons.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                AccessibilityHelper.openOverlaySettings(context)
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(lockPillColor)
+                    )
+                    Text(
+                        text = lockPillLabel,
+                        color = FocusPaper.TextPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(Modifier.width(5.dp))
+
+                BotanicalThemeTogglePill(compact = true) { nextMode ->
+                    Toast.makeText(context, "Theme: ${nextMode.label}", Toast.LENGTH_SHORT).show()
+                }
+
+                Spacer(Modifier.width(5.dp))
+
+                // Circular History button with signature tiny coral indicator dot
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(FocusPaper.Sand)
+                        .clickable { navigateTo(FocusSubScreen.HISTORY) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = "Focus History",
+                        tint = FocusPaper.TextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    if (snapshot.todayCompletedSessions > 0 || snapshot.currentStreakDays > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(FocusPaper.Coral)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                FocusOverflowMenuButton(
+                    expanded = showOverflowMenu,
+                    onExpandedChange = { showOverflowMenu = it },
+                    onOpenOverlaySettings = { AccessibilityHelper.openOverlaySettings(context) },
+                    onOpenDailyGoal = { showGoalDialog = true },
+                    onOpenPrivacy = { showFullPrivacyPolicyDialog = true },
+                    usingNewUi = usingNewUi,
+                    onToggleUiStyle = onToggleUiStyle
+                )
+            }
+
+            // Notifications warning (identical to classic)
+            if (notificationsDenied && !notificationsCardDismissed) {
+                Surface(
+                    color = FocusPalette.MarigoldWash,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, FocusPaper.Amber.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.NotificationsOff,
+                            contentDescription = null,
+                            tint = FocusPaper.Amber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Notifications are off",
+                                color = FocusPaper.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "The timer notification and your daily reminder won't appear until you allow notifications.",
+                                color = FocusPalette.Amber,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text(
+                                    text = "Open Settings",
+                                    color = FocusPaper.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable {
+                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                                )
+                                Text(
+                                    text = "Dismiss",
+                                    color = FocusPaper.TextMuted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { notificationsCardDismissed = true }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. HERO CARD — subject + dial + duration presets + start CTA in one surface
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(FocusPalette.Card)
+                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(26.dp))
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Subject pill + expand toggle (same logic)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(FocusPaper.Sand)
+                            .clickable { subjectPickerExpanded = !subjectPickerExpanded }
+                            .padding(horizontal = 15.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CoralGridEmblem(size = 15.dp)
+                        Text(
+                            text = selectedLabel,
+                            color = FocusPaper.TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = if (subjectPickerExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Select subject",
+                            tint = FocusPaper.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = if (strictMode) "Strict" else "Standard",
+                        color = if (strictMode) FocusPaper.Coral else FocusPaper.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // Expandable subject chips (same logic, marigold active state)
+                AnimatedVisibility(
+                    visible = subjectPickerExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val chips = remember(selectedLabel) {
+                            if (selectedLabel in FocusSessionStore.presetLabels) {
+                                FocusSessionStore.presetLabels
+                            } else {
+                                listOf(selectedLabel) + FocusSessionStore.presetLabels
+                            }
+                        }
+                        chips.forEach { label ->
+                            val active = selectedLabel == label
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (active) FocusPaper.Marigold else FocusPaper.Sand)
+                                    .clickable {
+                                        selectedLabel = label
+                                        FocusSessionStore.savePreferencesSelection(
+                                            context, selectedMinutes, label, selectedBlockMode, strictMode
+                                        )
+                                        subjectPickerExpanded = false
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) FocusPaper.Ink else FocusPaper.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(FocusPaper.Coral.copy(alpha = 0.14f))
+                                .border(1.dp, FocusPaper.Coral.copy(alpha = 0.5f), RoundedCornerShape(99.dp))
+                                .clickable { showCustomLabelDialog = true }
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = FocusPaper.Coral, modifier = Modifier.size(12.dp))
+                            Text("Custom", color = FocusPaper.Coral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Signature dual-ring timer dial (same component as classic)
+                EditorialFocusTimerDial(
+                    displayedSeconds = displayedSeconds,
+                    remainingFraction = 1f,
+                    subPillText = "${if (strictMode) "Strict · " else ""}Ends ${formatEndClockTime(displayedSeconds)}",
+                    ringSizeDp = 232.dp,
+                    isPaused = false,
+                    isStrict = strictMode,
+                    extraNote = null
+                )
+
+                // Duration preset pills (same logic, marigold active state)
+                val isCustom = selectedMinutes !in presetDurations
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    presetDurations.forEach { mins ->
+                        val isSel = selectedMinutes == mins
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (isSel) FocusPaper.Marigold else FocusPaper.Sand)
+                                .clickable {
+                                    selectedMinutes = mins
+                                    FocusSessionStore.savePreferencesSelection(
+                                        context, mins, selectedLabel, selectedBlockMode, strictMode
+                                    )
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${mins}m",
+                                color = if (isSel) FocusPaper.Ink else FocusPaper.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (isCustom) FocusPaper.Marigold else FocusPaper.WhiteCard)
+                            .border(1.dp, if (isCustom) FocusPaper.Marigold else FocusPaper.SandDeep, RoundedCornerShape(99.dp))
+                            .clickable { showCustomDurationDialog = true }
+                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = if (isCustom) FocusPaper.Ink else FocusPaper.TextSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isCustom) "${selectedMinutes}m" else "Custom",
+                            color = if (isCustom) FocusPaper.Ink else FocusPaper.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Neo Start CTA — solid marigold pill inside the hero card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(FocusPaper.Marigold)
+                        .clickable { requestStartFocus() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(FocusPaper.Ink),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = FocusPaper.Marigold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Start Focus Session",
+                            color = FocusPaper.Ink,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.1).sp
+                        )
+                    }
+                }
+            }
+
+            // Idle lock-readiness nudge banner (identical to classic)
+            if (!overlayEnabled) {
+                Surface(
+                    color = FocusPaper.WhiteCard,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, FocusPaper.Coral.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(FocusPaper.Coral.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = FocusPaper.Coral,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Text(
+                            text = "Allow “Display over other apps” to show the optional Focus overlay when you leave the timer.",
+                            color = FocusPaper.TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { AccessibilityHelper.openOverlaySettings(context) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Allow",
+                                color = FocusPaper.Coral,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Today's goal + 7-day chart (same component as classic)
+            TodayGoalCoralCard(
+                goalMinutes = goalTargetMin,
+                todayMinutes = todayMinutes,
+                goalPercent = goalPercent,
+                weeklyBuckets = weeklyBuckets,
+                onEditGoal = { showGoalDialog = true },
+                onOpenHistory = { navigateTo(FocusSubScreen.HISTORY) }
+            )
+
+            // 4. Stats row — moved up right under the goal card in Neo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FocusStatMiniCard(
+                    title = "Streak",
+                    value = "${snapshot.currentStreakDays}d",
+                    accent = FocusPaper.Coral,
+                    modifier = Modifier.weight(1f)
+                )
+                FocusStatMiniCard(
+                    title = "Sessions",
+                    value = "${snapshot.todayCompletedSessions} / ${snapshot.totalCompletedSessions}",
+                    accent = FocusPaper.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                FocusStatMiniCard(
+                    title = "Today",
+                    value = formatEditorialDuration(snapshot.todayFocusSeconds / 60),
+                    accent = FocusPaper.Violet,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // 5. "Your Subject" mini-chart cards (identical to classic)
+            val featuredSubjects = remember(selectedLabel, sessionLogs) {
+                val ranked = sessionLogs
+                    .groupBy { it.label }
+                    .entries
+                    .sortedByDescending { it.value.sumOf { r -> r.minutes } }
+                    .map { it.key }
+                val candidates = (listOf(selectedLabel) + ranked + FocusSessionStore.presetLabels).distinct()
+                candidates.take(2)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Your Subject",
+                        color = FocusPaper.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp
+                    )
+                    Text(
+                        text = if (subjectPickerExpanded) "Hide" else "See all",
+                        color = FocusPaper.TextMuted,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { subjectPickerExpanded = !subjectPickerExpanded }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    featuredSubjects.forEach { subj ->
+                        val (subjTotal, subjBars) = remember(sessionLogs, subj, weeklyBuckets.todayIndex) {
+                            buildSubjectMiniBars(sessionLogs, subj, weeklyBuckets.todayIndex)
+                        }
+                        val isSelected = selectedLabel.equals(subj, ignoreCase = true)
+                        SubjectMiniChartCard(
+                            subject = subj,
+                            totalMinutes = subjTotal,
+                            bars = subjBars,
+                            activeIndex = weeklyBuckets.todayIndex,
+                            selected = isSelected,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                selectedLabel = subj
+                                FocusSessionStore.savePreferencesSelection(
+                                    context, selectedMinutes, subj, selectedBlockMode, strictMode
+                                )
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 6. Strict Mode card — Neo surface (card + hairline), same switch logic
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(FocusPalette.Card)
+                    .border(1.dp, FocusPalette.Border, RoundedCornerShape(24.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Focus Lock & Strict Mode",
+                    color = FocusPaper.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "App-specific blocking is not used. The optional overlay helps you stay on the timer.",
+                    color = FocusPaper.TextMuted,
+                    fontSize = 11.sp
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(FocusPaper.WhiteCard)
+                        .clickable {
+                            strictMode = !strictMode
+                            FocusSessionStore.savePreferencesSelection(
+                                context, selectedMinutes, selectedLabel, selectedBlockMode, strictMode
+                            )
+                        }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (strictMode) FocusPaper.Coral.copy(alpha = 0.16f) else FocusPaper.Sand),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (strictMode) FocusPaper.Coral else FocusPaper.TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Strict Mode",
+                            color = FocusPaper.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Locks Pause until timer reaches 00:00",
+                            color = FocusPaper.TextMuted,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    Switch(
+                        checked = strictMode,
+                        onCheckedChange = {
+                            strictMode = it
+                            FocusSessionStore.savePreferencesSelection(
+                                context, selectedMinutes, selectedLabel, selectedBlockMode, it
+                            )
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = FocusPaper.Coral,
+                            uncheckedThumbColor = FocusPaper.TextPrimary,
+                            uncheckedTrackColor = FocusPaper.Sand
+                        )
+                    )
+                }
+            }
+
+            // 7. Essentials + allowed study slots (same component as classic)
+            FocusAppsAndEssentialsCard(
+                essentialApps = essentialApps,
+                slots = slots,
+                installedApps = installedApps,
+                selectedSlotCount = selectedSlotPackages.size,
+                isDeepLock = isDeepLock,
+                isSessionActive = false,
                 onOpenEssential = { app ->
                     if (!AccessibilityHelper.launchEssentialApp(context, app.id, app.packageName)) {
                         Toast.makeText(context, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()

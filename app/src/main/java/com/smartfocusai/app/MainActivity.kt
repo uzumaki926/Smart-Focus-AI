@@ -924,11 +924,15 @@ fun SmartFocusApp(
                         // the bottom, layered over the base color. Classic UI keeps the flat bg.
                         .then(
                             if (useNewUi) {
+                                // Dark mode needs much stronger glows — at 0.13 the marigold
+                                // wash was invisible on the near-black dark background.
+                                val topAlpha = if (FocusPalette.isDarkMode) 0.34f else 0.13f
+                                val bottomAlpha = if (FocusPalette.isDarkMode) 0.26f else 0.10f
                                 Modifier
                                     .background(
                                         Brush.verticalGradient(
                                             listOf(
-                                                FocusPalette.Marigold.copy(alpha = 0.13f),
+                                                FocusPalette.Marigold.copy(alpha = topAlpha),
                                                 FocusPalette.Marigold.copy(alpha = 0f),
                                                 FocusPalette.Marigold.copy(alpha = 0f)
                                             )
@@ -939,7 +943,7 @@ fun SmartFocusApp(
                                             listOf(
                                                 FocusPalette.Coral.copy(alpha = 0f),
                                                 FocusPalette.Coral.copy(alpha = 0f),
-                                                FocusPalette.Coral.copy(alpha = 0.10f)
+                                                FocusPalette.Coral.copy(alpha = bottomAlpha)
                                             )
                                         )
                                     )
@@ -1288,10 +1292,10 @@ fun SmartFocusApp(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
-                                .shadow(10.dp, RoundedCornerShape(28.dp))
+                                .shadow(12.dp, RoundedCornerShape(28.dp))
                                 .clip(RoundedCornerShape(28.dp))
-                                .background(FocusPalette.Card.copy(alpha = 0.94f))
-                                .border(1.dp, FocusPalette.Border, RoundedCornerShape(28.dp))
+                                .background(FocusPalette.CardSoft.copy(alpha = 0.96f))
+                                .border(1.dp, FocusPalette.BorderStrong, RoundedCornerShape(28.dp))
                                 .padding(vertical = 6.dp, horizontal = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
