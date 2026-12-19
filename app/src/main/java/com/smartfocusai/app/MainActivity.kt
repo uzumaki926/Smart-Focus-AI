@@ -1186,15 +1186,17 @@ fun SmartFocusApp(
                                 )
 
                                 "Tools" -> ToolsHubPage(
-                                    onOpenAiTutorScreen = { selectedPage = "AI Tutor" }
+                                    onOpenAiTutorScreen = { selectedPage = "AI Tutor" },
+                                    usingNewUi = useNewUi
                                 )
 
                                 "AI Tutor" -> AiTutorPage(
                                     accent = FocusPalette.Violet,
-                                    onExitToToolsHub = { selectedPage = "Tools" }
+                                    onExitToToolsHub = { selectedPage = "Tools" },
+                                    usingNewUi = useNewUi
                                 )
 
-                                else -> AiTutorPage(accent = FocusPalette.Violet)
+                                else -> AiTutorPage(accent = FocusPalette.Violet, usingNewUi = useNewUi)
                             }
                     }
 

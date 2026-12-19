@@ -127,7 +127,8 @@ internal fun UserMessageBubble(
     accent: Color,
     enabled: Boolean,
     onEdit: () -> Unit,
-    onImageClick: ((String) -> Unit)? = null
+    onImageClick: ((String) -> Unit)? = null,
+    neo: Boolean = false
 ) {
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
@@ -135,7 +136,7 @@ internal fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 312.dp)
                 .clip(shape)
-                .background(FocusPalette.BotanicalHeroBrush)
+                .background(if (neo) FocusPalette.Coral else FocusPalette.BotanicalHeroBrush)
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

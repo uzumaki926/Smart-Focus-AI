@@ -136,7 +136,8 @@ import java.io.File
 fun AiTutorPage(
     accent: Color,
     vm: AiTutorViewModel = viewModel(),
-    onExitToToolsHub: () -> Unit = {}
+    onExitToToolsHub: () -> Unit = {},
+    usingNewUi: Boolean = false
 ) {
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
@@ -968,7 +969,7 @@ fun AiTutorPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FocusPalette.Bg)
+            .background(if (usingNewUi) Color.Transparent else FocusPalette.Bg)
     ) {
         if (vm.screen != "dashboard" && vm.screen != "chat") {
             Row(
@@ -1112,7 +1113,11 @@ fun AiTutorPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(28.dp))
-                                .background(FocusPalette.BotanicalHeroBrush)
+                                .background(if (usingNewUi) FocusPalette.Ink else FocusPalette.BotanicalHeroBrush)
+                                .then(
+                                    if (usingNewUi) Modifier.border(1.dp, FocusPalette.Border, RoundedCornerShape(28.dp))
+                                    else Modifier
+                                )
                         ) {
                             Column(
                                 modifier = Modifier
@@ -2300,6 +2305,7 @@ fun AiTutorPage(
                                     UserMessageBubble(
                                         message = message,
                                         accent = accent,
+                                        neo = usingNewUi,
                                         enabled = !vm.loading && !vm.readingDocument && !vm.processingImage,
                                         onEdit = { vm.startEditingMessage(index, message) },
                                         onImageClick = { clickedPath -> zoomedLocalImagePath = clickedPath }
@@ -4520,7 +4526,8 @@ private fun AiProviderKeysPanel(
 @Composable
 fun ToolsHubPage(
     vm: AiTutorViewModel = viewModel(),
-    onOpenAiTutorScreen: () -> Unit
+    onOpenAiTutorScreen: () -> Unit,
+    usingNewUi: Boolean = false
 ) {
     val openScreen: (String) -> Unit = { target ->
         vm.cameFromToolsHub = true
@@ -4539,7 +4546,7 @@ fun ToolsHubPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FocusPalette.Bg)
+            .background(if (usingNewUi) Color.Transparent else FocusPalette.Bg)
             .verticalScroll(rememberScrollState())
             .padding(top = 2.dp)
     ) {
@@ -4564,7 +4571,8 @@ fun ToolsHubPage(
             title = "Connectors & Cloud",
             subtitle = "Google Drive, Tavily & more",
             icon = Icons.Default.Extension,
-            gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+            gradientColors = if (usingNewUi) listOf(FocusPalette.Card, FocusPalette.Card)
+            else listOf(FocusPalette.CardSoft, FocusPalette.Surface),
             borderColor = FocusPalette.Border,
             iconBg = FocusPalette.Cyan,
             modifier = Modifier.fillMaxWidth(),
@@ -4582,7 +4590,8 @@ fun ToolsHubPage(
                 title = "My Memory",
                 subtitle = "What the AI remembers about you",
                 icon = Icons.Default.Psychology,
-                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                gradientColors = if (usingNewUi) listOf(FocusPalette.Card, FocusPalette.Card)
+                else listOf(FocusPalette.CardSoft, FocusPalette.Surface),
                 borderColor = FocusPalette.Border,
                 iconBg = FocusPalette.Violet,
                 modifier = Modifier.weight(1f),
@@ -4592,7 +4601,8 @@ fun ToolsHubPage(
                 title = "Manage Syllabus",
                 subtitle = "Upload, replace or remove chapters",
                 icon = Icons.Default.CloudUpload,
-                gradientColors = listOf(FocusPalette.CardSoft, FocusPalette.Surface),
+                gradientColors = if (usingNewUi) listOf(FocusPalette.Card, FocusPalette.Card)
+                else listOf(FocusPalette.CardSoft, FocusPalette.Surface),
                 borderColor = FocusPalette.Border,
                 iconBg = FocusPalette.Amber,
                 modifier = Modifier.weight(1f),
