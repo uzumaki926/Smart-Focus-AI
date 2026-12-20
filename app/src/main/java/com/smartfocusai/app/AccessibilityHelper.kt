@@ -1,5 +1,7 @@
 package com.smartfocusai.app
 
+import android.util.Log
+
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.ActivityOptions
@@ -270,6 +272,8 @@ internal object PackageAllowlistPolicy {
 
 object AccessibilityHelper {
 
+    private const val TAG = "AccessibilityHelper"
+
     private const val CACHE_TTL_MS = 15_000L
 
     @Volatile
@@ -305,7 +309,7 @@ object AccessibilityHelper {
                     return true
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
 
         // Secondary fallback: Settings.Secure master toggle + enabled services string
@@ -315,7 +319,7 @@ object AccessibilityHelper {
                 Settings.Secure.ACCESSIBILITY_ENABLED,
                 0
             ) == 1
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             false
         }
         if (!masterEnabled) return false
@@ -339,7 +343,7 @@ object AccessibilityHelper {
      */
     fun hasOverlayPermission(context: Context): Boolean = try {
         Settings.canDrawOverlays(context)
-    } catch (_: Exception) {
+    } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         false
     }
 
@@ -361,7 +365,7 @@ object AccessibilityHelper {
                 val si = info.resolveInfo?.serviceInfo
                 si != null && si.packageName == expected.packageName && si.name == expected.className
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             false
         }
         return if (amRunning && AppBlockerService.isLiveConnected) {
@@ -375,7 +379,7 @@ object AccessibilityHelper {
     fun isIgnoringBatteryOptimizations(context: Context): Boolean = try {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-    } catch (_: Exception) {
+    } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         false
     }
 
@@ -391,7 +395,7 @@ object AccessibilityHelper {
             try {
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return
-            } catch (_: Exception) {
+            } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             }
         }
         Toast.makeText(context, "Open Settings → Apps → Smart Focus AI → Battery → Unrestricted", Toast.LENGTH_LONG).show()
@@ -492,7 +496,7 @@ object AccessibilityHelper {
         }
         try {
             context.startActivity(intent)
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             openAppInfoSettings(context)
         }
     }
@@ -521,13 +525,13 @@ object AccessibilityHelper {
         }
         try {
             context.startActivity(targetedIntent)
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             try {
                 val fallback = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(fallback)
-            } catch (_: Exception) {
+            } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             }
         }
     }
@@ -545,7 +549,7 @@ object AccessibilityHelper {
         }
         try {
             context.startActivity(intent)
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
     }
 
@@ -619,7 +623,7 @@ object AccessibilityHelper {
             tm?.defaultDialerPackage?.takeIf { it.isNotBlank() && it != "android" }
                 ?: Intent(Intent.ACTION_DIAL).resolveActivity(pm)?.packageName?.takeIf { it != "android" }
                 ?: Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).resolveActivity(pm)?.packageName?.takeIf { it != "android" }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             null
         }
 
@@ -629,7 +633,7 @@ object AccessibilityHelper {
                     .resolveActivity(pm)?.packageName?.takeIf { it != "android" }
                 ?: Intent(Intent.ACTION_VIEW, Uri.parse("sms:"))
                     .resolveActivity(pm)?.packageName?.takeIf { it != "android" }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             null
         }
 
@@ -642,7 +646,7 @@ object AccessibilityHelper {
                     Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI),
                     0
                 ).firstOrNull()?.activityInfo?.packageName?.takeIf { it != "android" }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             null
         }
 
@@ -670,7 +674,7 @@ object AccessibilityHelper {
                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
                 )
                 .toBundle()
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             null
         }
     }
@@ -699,7 +703,7 @@ object AccessibilityHelper {
                 try {
                     fgAct.startActivity(prepared)
                     launched = true
-                } catch (_: Exception) {
+                } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
                 }
             }
             if (!launched) {
@@ -720,7 +724,7 @@ object AccessibilityHelper {
                         pi.send()
                     }
                     launched = true
-                } catch (_: Exception) {
+                } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
                 }
             }
             if (!launched) {
@@ -732,7 +736,7 @@ object AccessibilityHelper {
                         appCtx.startActivity(prepared)
                     }
                     launched = true
-                } catch (_: Exception) {
+                } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
                 }
             }
             launched
@@ -758,7 +762,7 @@ object AccessibilityHelper {
             Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(ComponentName(actInfo.packageName, actInfo.name))
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
             null
         }
     }
@@ -936,7 +940,7 @@ object AccessibilityHelper {
             pm.queryIntentActivities(homeIntent, 0)
                 .mapNotNull { it.activityInfo?.packageName }
                 .forEach { launchers.add(it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
         launchers.remove(context.packageName)
         launchers.remove("android")
@@ -961,18 +965,18 @@ object AccessibilityHelper {
                     imes.add(it)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
 
         // Default & installed Dialer, Emergency, SMS, and Contacts apps
         try {
             val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
             tm?.defaultDialerPackage?.takeIf { it.isNotBlank() }?.let { essentials.add(it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
         try {
             Telephony.Sms.getDefaultSmsPackage(context)?.takeIf { it.isNotBlank() }?.let { essentials.add(it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
         try {
             val dialIntent = Intent(Intent.ACTION_DIAL)
@@ -1004,7 +1008,7 @@ object AccessibilityHelper {
             pm.queryIntentActivities(contactsView, 0)
                 .mapNotNull { it.activityInfo?.packageName }
                 .forEach { essentials.add(it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) { Log.w(TAG, "swallowed exception", e);
         }
 
         essentials.remove("android")

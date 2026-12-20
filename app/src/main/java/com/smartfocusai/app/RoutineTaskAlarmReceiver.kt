@@ -39,7 +39,12 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
 
         internal fun contentRequestCodeForTask(taskId: String): Int = requestCodeForTask(taskId) + 1
         internal fun startFocusRequestCodeForTask(taskId: String): Int = requestCodeForTask(taskId) + 2
-        internal fun notificationIdForTask(taskId: String): Int = requestCodeForTask(taskId) + 3
+        /**
+         * Full 32-bit hash instead of the shared alarm slot: notification IDs only need to be
+         * distinct, and the widened space makes accidental overwrite between two tasks
+         * astronomically unlikely (the old mod-200_000 scheme collided far more often).
+         */
+        internal fun notificationIdForTask(taskId: String): Int = taskId.hashCode()
 
         /** Parses common 12h ("06:30 AM", "7:00 PM") or 24h ("14:15") time strings into (hour24, minute). */
         internal fun parseTaskStartTime(raw: String): Pair<Int, Int>? {
@@ -128,6 +133,9 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
                 timeLabel = timeLabel,
                 durationMinutes = durationMinutes
             )
+            // Upgrade hygiene: drop any pre-data-URI alarm for this task so an app update
+            // can't leave a duplicate that rings alongside the newly scheduled one.
+            cancelAlarmVariant(context, taskId, withData = false)
             val cal = Calendar.getInstance()
             if (dateKey.isNotBlank()) {
                 val parts = dateKey.split("-")
@@ -163,17 +171,30 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             return true
         }
 
-        fun cancelTaskReminder(context: Context, taskId: String) {
+        /** Intent identity for a task's alarm broadcast; [withData] selects the current
+         *  data-URI scheme or the pre-upgrade no-data scheme. */
+        private fun taskAlarmIntent(context: Context, taskId: String, withData: Boolean): Intent =
+            Intent(context, RoutineTaskAlarmReceiver::class.java).apply {
+                if (withData) data = Uri.parse("smartfocus://task/$taskId")
+            }
+
+        private fun cancelAlarmVariant(context: Context, taskId: String, withData: Boolean) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val intent = Intent(context, RoutineTaskAlarmReceiver::class.java)
             val pi = PendingIntent.getBroadcast(
                 context,
                 requestCodeForTask(taskId),
-                intent,
+                taskAlarmIntent(context, taskId, withData),
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             ) ?: return
             runCatching { alarmManager.cancel(pi) }
             pi.cancel()
+        }
+
+        fun cancelTaskReminder(context: Context, taskId: String) {
+            // Current data-URI identity, plus the pre-upgrade no-data identity so an app
+            // update mid-schedule can never leave an uncancelable duplicate alarm behind.
+            cancelAlarmVariant(context, taskId, withData = true)
+            cancelAlarmVariant(context, taskId, withData = false)
         }
 
         fun syncAllTaskReminders(context: Context, tasks: List<RoutineTask>) {
@@ -195,6 +216,9 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             durationMinutes: Int
         ): PendingIntent {
             val intent = Intent(context, RoutineTaskAlarmReceiver::class.java).apply {
+                // Data URI makes each task's PendingIntent unique even when two taskIds map
+                // into the same request-code slot (extras are NOT part of PI identity).
+                data = Uri.parse("smartfocus://task/$taskId")
                 putExtra(EXTRA_TASK_ID, taskId)
                 putExtra(EXTRA_TASK_TITLE, title)
                 putExtra(EXTRA_TASK_SECTION, section)
@@ -270,6 +294,9 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
             val notifId = notificationIdForTask(taskId)
             val openFocus = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                // Distinct data keeps the two action PendingIntents unique across taskIds
+                // that share a request-code slot (extras alone don't distinguish PIs).
+                data = Uri.parse("smartfocus://task/$taskId/start-focus")
                 putExtra("open_tab", "Focus")
                 putExtra("preset_duration", duration)
                 putExtra("preset_label", title)
@@ -283,6 +310,7 @@ class RoutineTaskAlarmReceiver : BroadcastReceiver() {
 
             val openRoutine = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                data = Uri.parse("smartfocus://task/$taskId/open-routine")
                 putExtra("open_tab", "Routine")
             }
             val contentPi = PendingIntent.getActivity(
