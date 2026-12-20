@@ -46,6 +46,12 @@ object FocusOverlayLockManager {
     var isFullScreenShowing: Boolean = false
         private set
 
+    /** True only when the lock window is genuinely attached to WindowManager — keeps the
+     *  watchdog from trusting a stale flag after the system silently drops the window
+     *  (e.g. window/process trim around a Recents swipe). */
+    val isFullScreenReallyShowing: Boolean
+        get() = isFullScreenShowing && fullScreenView?.isAttachedToWindow == true
+
     @Volatile
     var isReturnPillShowing: Boolean = false
         private set
@@ -119,7 +125,9 @@ object FocusOverlayLockManager {
             }
 
             val wantDark = resolveOverlayDarkMode(appCtx)
-            if (fullScreenView != null && isFullScreenShowing && fullScreenWasDark == wantDark) {
+            if (fullScreenView != null && isFullScreenShowing && fullScreenWasDark == wantDark &&
+                fullScreenView?.isAttachedToWindow == true
+            ) {
                 fullScreenView?.animate()?.cancel()
                 fullScreenView?.alpha = 1f
                 bindSnapshotToOverlay(appCtx, snapshot, lastBlockedPkgShown)
@@ -789,7 +797,7 @@ object FocusOverlayLockManager {
     private fun bindSnapshotToOverlay(
         appCtx: Context,
         snapshot: FocusSessionSnapshot,
-        @Suppress("UNUSED_PARAMETER") blockedPackage: String
+        blockedPackage: String
     ) {
         val statusColor = when {
             snapshot.isPaused -> Color.parseColor("#B45309")
@@ -811,9 +819,17 @@ object FocusOverlayLockManager {
             )
         }
 
-        // Legacy per-app blocking badges are deliberately hidden.
+        // Legacy per-app attempts badge stays hidden; the notice banner now carries the lock
+        // message whenever a specific app was just intercepted (and stays hidden otherwise).
         attemptsBadgeText?.visibility = View.GONE
-        blockedBannerText?.visibility = View.GONE
+        blockedBannerText?.apply {
+            if (blockedPackage.isNotBlank()) {
+                text = "Focus timer is on — you cannot use this app until it reaches 00:00."
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.GONE
+            }
+        }
 
         sessionLabelText?.text = snapshot.label.ifBlank { "Deep Focus" }
         timerDigitsText?.text = formatCountdownClock(snapshot.remainingSeconds)

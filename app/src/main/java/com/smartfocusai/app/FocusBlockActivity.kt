@@ -426,6 +426,13 @@ private fun FocusBlockScreen(
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
+                Text(
+                    text = "Focus timer is on — you cannot use this app until it reaches 00:00.",
+                    color = FocusPalette.TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center
+                )
             }
 
             Surface(

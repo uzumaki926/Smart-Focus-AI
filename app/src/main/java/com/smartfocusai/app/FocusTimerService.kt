@@ -409,6 +409,9 @@ class FocusTimerService : Service() {
     private var watchdogThread: HandlerThread? = null
     private var watchdogHandler: Handler? = null
     @Volatile
+    private var watchdogQueued = false
+    private var lastShieldRelaunchRt = 0L
+    @Volatile
     private var isDestroyed = false
     private var inForeground = false
     private var lastWidgetMinuteBucket: Int = -1
@@ -477,13 +480,43 @@ class FocusTimerService : Service() {
             } else if (hasOverlay) {
                 runOnMain { FocusOverlayLockManager.showAllowedAppReturnPill(this, snapshot) }
             }
-        } else if (hasOverlay && !FocusOverlayLockManager.isFullScreenShowing) {
+        } else if (hasOverlay && !FocusOverlayLockManager.isFullScreenReallyShowing) {
             runOnMain { FocusOverlayLockManager.showFullScreenLock(this, snapshot) }
+        } else if (!hasOverlay) {
+            // No-overlay fallback: when the block screen died with the Recents task (or its
+            // accessibility event fired before the swipe), re-launch the shield for the blocked
+            // app the user is actually inside. Fresh observations only — launcher/allowed apps
+            // evaluate to ALLOW and are skipped — with a debounce so it can't relaunch-hammer.
+            val fgPkg = AppBlockerService.lastObservedWindowPackage
+            val freshMs = SystemClock.elapsedRealtime() - AppBlockerService.lastEventRealtimeMs
+            if (fgPkg.isNotEmpty() &&
+                fgPkg != this.packageName &&
+                freshMs in 0L..4_000L &&
+                AccessibilityHelper.evaluatePackageDuringFocus(
+                    context = this,
+                    packageName = fgPkg,
+                    className = "",
+                    blockMode = snapshot.blockMode
+                ) != PackageLockAction.ALLOW
+            ) {
+                val nowRt = SystemClock.elapsedRealtime()
+                if (nowRt - lastShieldRelaunchRt >= 1_500L) {
+                    lastShieldRelaunchRt = nowRt
+                    runOnMain {
+                        FocusTimerService.launchBlockShield(
+                            this@FocusTimerService,
+                            fgPkg,
+                            snapshot.sessionBlockedAttempts
+                        )
+                    }
+                }
+            }
         }
     }
 
     private val watchdogRunnable = object : Runnable {
         override fun run() {
+            watchdogQueued = false
             if (isDestroyed) return
             try {
                 val snapshot = FocusSessionStore.getSnapshot(this@FocusTimerService)
@@ -509,11 +542,13 @@ class FocusTimerService : Service() {
     private fun scheduleWatchdog(delayMs: Long = 350L) {
         val wh = watchdogHandler ?: return
         wh.removeCallbacks(watchdogRunnable)
+        watchdogQueued = true
         wh.postDelayed(watchdogRunnable, delayMs)
     }
 
     private fun cancelWatchdog() {
         watchdogHandler?.removeCallbacks(watchdogRunnable)
+        watchdogQueued = false
     }
 
     private val timerRunnable = object : Runnable {
@@ -557,6 +592,13 @@ class FocusTimerService : Service() {
                 if (canPostNotifications(this@FocusTimerService)) {
                     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     manager.notify(NOTIFICATION_ID, buildOngoingNotification(snapshot))
+                }
+
+                // Self-heal: guarantee the lock watchdog stays armed even if the session
+                // started through a path that skipped scheduling (e.g. overlay permission
+                // granted mid-session) — the lock screen must come back after a Recents swipe.
+                if (!watchdogQueued && AccessibilityHelper.hasOverlayPermission(this@FocusTimerService)) {
+                    scheduleWatchdog(150L)
                 }
 
                 handler.postDelayed(this, 1000L)
