@@ -124,6 +124,13 @@ object FocusSessionStore {
 
     const val KEY_LOCAL_SESSION_LOGS = "local_focus_session_logs"
 
+    /**
+     * Incremented whenever the log list is cleared. Dashboard charts cache getSessionLogs()
+     * behind remember() keys that clearSessionLogs() alone would never invalidate (streak and
+     * all-time totals intentionally survive a clear), so composables use this revision too.
+     */
+    const val KEY_LOCAL_SESSION_LOGS_REV = "local_focus_session_logs_rev"
+
     private const val MAX_SESSION_LOGS = 200
     const val DEFAULT_LABEL = "Deep Study"
     const val DEFAULT_DURATION_MIN = 25
@@ -938,9 +945,17 @@ object FocusSessionStore {
     fun getSessionLogs(context: Context): List<FocusSessionRecord> =
         parseSessionLogs(prefs(context).getString(KEY_LOCAL_SESSION_LOGS, "[]"))
 
+    /** Monotonic log-list revision; bumps on clear. Safe to read as a remember() key. */
+    fun localLogsRevision(context: Context): Int =
+        prefs(context).getInt(KEY_LOCAL_SESSION_LOGS_REV, 0)
+
     fun clearSessionLogs(context: Context) {
         prefs(context).edit()
             .putString(KEY_LOCAL_SESSION_LOGS, "[]")
+            .putInt(
+                KEY_LOCAL_SESSION_LOGS_REV,
+                prefs(context).getInt(KEY_LOCAL_SESSION_LOGS_REV, 0) + 1
+            )
             .apply()
     }
 

@@ -619,10 +619,15 @@ internal fun FocusHubPage(
     )
     val elapsedFraction = (1f - animatedRemaining).coerceIn(0f, 1f)
 
-    val sessionLogs = remember(snapshot.todayFocusSeconds, snapshot.totalCompletedSessions) {
+    val dayEpoch = rememberLocalDayEpoch()
+    val sessionLogs = remember(
+        snapshot.todayFocusSeconds,
+        snapshot.totalCompletedSessions,
+        FocusSessionStore.localLogsRevision(context)
+    ) {
         FocusSessionStore.getSessionLogs(context)
     }
-    val weeklyBuckets = remember(sessionLogs, snapshot.todayFocusSeconds) {
+    val weeklyBuckets = remember(sessionLogs, snapshot.todayFocusSeconds, dayEpoch) {
         buildCurrentWeekFocusBuckets(sessionLogs, snapshot.todayFocusSeconds)
     }
 
@@ -1562,7 +1567,7 @@ internal fun FocusHubPage(
     // stack. The classic block stays untouched; the toggle switches between them.
     // =========================================================================
     if (usingNewUi) {
-        val neoTodayLabel = remember {
+        val neoTodayLabel = remember(dayEpoch) {
             SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date())
         }
         Column(

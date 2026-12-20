@@ -69,6 +69,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -693,21 +695,26 @@ fun SmartFocusApp(
     // visiting Focus afterwards still shows the full FocusCompletionView exactly as before.
     val completionSnackbarHostState = remember { SnackbarHostState() }
     var lastSnackbarCompletionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val completionPollerLifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         while (true) {
-            val snap = FocusSessionStore.getSnapshot(context)
-            val completion = snap.lastCompletion
-            if (snap.completedBannerPending && completion != null && selectedPage != "Focus") {
-                val key = "${completion.todayCompletedSessions}_${completion.minutes}_${completion.label}"
-                if (key != lastSnackbarCompletionKey) {
-                    lastSnackbarCompletionKey = key
-                    completionSnackbarHostState.showSnackbar(
-                        message = "Session complete - ${completion.minutes} min of ${completion.label}. Open Focus to see details.",
-                        duration = SnackbarDuration.Long
-                    )
+            delay(1000L)
+            // The composition survives onStop, so without this STARTED guard the prefs poll
+            // would keep waking once per second while the app sits in the background.
+            if (completionPollerLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                val snap = FocusSessionStore.getSnapshot(context)
+                val completion = snap.lastCompletion
+                if (snap.completedBannerPending && completion != null && selectedPage != "Focus") {
+                    val key = "${completion.todayCompletedSessions}_${completion.minutes}_${completion.label}"
+                    if (key != lastSnackbarCompletionKey) {
+                        lastSnackbarCompletionKey = key
+                        completionSnackbarHostState.showSnackbar(
+                            message = "Session complete - ${completion.minutes} min of ${completion.label}. Open Focus to see details.",
+                            duration = SnackbarDuration.Long
+                        )
+                    }
                 }
             }
-            delay(1000L)
         }
     }
 

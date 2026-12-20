@@ -22,7 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +33,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -630,7 +635,8 @@ internal fun WeeklyStudyReportCard(
     logs: List<FocusSessionRecord>,
     currentStreakDays: Int
 ) {
-    val report = remember(logs) { computeWeeklyStudyReport(logs) }
+    val dayEpoch = rememberLocalDayEpoch()
+    val report = remember(logs, dayEpoch) { computeWeeklyStudyReport(logs) }
     val maxMin = (report.days.maxOfOrNull { it.minutes } ?: 0).coerceAtLeast(30)
     val totalStr = if (report.totalMinutes >= 60) {
         "${report.totalMinutes / 60}h ${report.totalMinutes % 60}m"
@@ -755,4 +761,27 @@ private fun WeeklyStatChip(label: String, value: String, modifier: Modifier = Mo
             Text(text = label, color = FocusPalette.TextMuted, fontSize = 10.sp, maxLines = 1)
         }
     }
+}
+
+/**
+ * Local calendar-day token (epoch day) that flips at device-local midnight. Key remember()
+ * blocks on it so date labels and "today" markers never keep serving yesterday's date when a
+ * screen stays composed across midnight; a once-a-day wakeup forces the recomposition that a
+ * screen without its own ticker would otherwise never get.
+ */
+@Composable
+internal fun rememberLocalDayEpoch(): Long {
+    var epoch by remember { mutableLongStateOf(LocalDate.now().toEpochDay()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val nextMidnight = LocalDate.now().plusDays(1)
+                .atStartOfDay(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            delay((nextMidnight - now).coerceAtLeast(1_000L) + 250L)
+            epoch = LocalDate.now().toEpochDay()
+        }
+    }
+    return epoch
 }

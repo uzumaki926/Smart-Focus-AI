@@ -327,13 +327,14 @@ internal fun DailyRoutinePage(
     var editTime by remember { mutableStateOf("") }
     var editDur by remember { mutableIntStateOf(25) }
 
-    val todayDate = remember { LocalDate.now() }
+    val dayEpoch = rememberLocalDayEpoch()
+    val todayDate = remember(dayEpoch) { LocalDate.now() }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
     val selectedDateKey = selectedDate.toString()
     val weekDays = remember(selectedDate, todayDate) { buildWeekStrip(selectedDate, todayDate, selectedDate) }
     // Show only tasks for the viewed date plus undated daily tasks (legacy behaviour).
     val tasks = allTasks.filter { it.dateKey.isBlank() || it.dateKey == selectedDateKey }
-    val greetingEyebrow = remember {
+    val greetingEyebrow = remember(dayEpoch) {
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greet = when {
             hr < 12 -> "GOOD MORNING"
