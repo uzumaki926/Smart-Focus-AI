@@ -161,6 +161,19 @@ class FocusBlockActivity : ComponentActivity() {
                 applySystemBarsForTheme(resolvedDark)
             }
             MaterialTheme(colorScheme = FocusPalette.ColorScheme) {
+                // The block screen must die with the session: nothing else finishes this
+                // activity when the timer completes, which used to leave a frozen lock screen
+                // (and a hard block on every other app) after the countdown reached 00:00.
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        val snap = FocusSessionStore.getSnapshot(this@FocusBlockActivity)
+                        if (!snap.isActive || snap.remainingMs <= 0L) {
+                            finish()
+                            return@LaunchedEffect
+                        }
+                        kotlinx.coroutines.delay(400L)
+                    }
+                }
                 FocusBlockScreen(
                     blockedPackage = blockedPackageState,
                     attemptHint = attemptCountState,

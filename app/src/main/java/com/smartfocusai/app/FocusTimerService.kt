@@ -464,6 +464,10 @@ class FocusTimerService : Service() {
             val leftAllowedApp = allowedPkg != null &&
                 fg.isNotEmpty() && fg != allowedPkg &&
                 !FocusSessionStore.isAllowedLaunchInGraceWindow() &&
+                // Only a fresh accessibility observation can prove the user actually left the
+                // allowed app — a stale window package (missed event) must not slam the lock
+                // back over the slot/essential app they are still using.
+                (SystemClock.elapsedRealtime() - AppBlockerService.lastEventRealtimeMs) < 4_000L &&
                 AccessibilityHelper.evaluatePackageDuringFocus(
                     context = this,
                     packageName = fg,

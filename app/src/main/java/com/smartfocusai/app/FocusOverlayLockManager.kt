@@ -118,6 +118,18 @@ object FocusOverlayLockManager {
         runOnMain {
             cancelPendingHide()
             hideReturnPillInternal(appCtx)
+
+            // Never stack the lock window over our own foreground screen: FocusBlockActivity
+            // (6 slots + essentials) IS the lock surface — covering it made every tap dead and
+            // the screen look frozen. Any blocked-app event arriving while our screen is front
+            // must not re-add a window on top of it.
+            if (MainActivity.isForeground || FocusBlockActivity.isForeground) {
+                if (isFullScreenShowing) {
+                    hideFullScreenInternal(appCtx)
+                }
+                return@runOnMain
+            }
+
             val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@runOnMain
 
             if (blockedPackage.isNotBlank()) {
